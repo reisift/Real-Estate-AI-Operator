@@ -1,6 +1,7 @@
 name: diggs
 display_name: Diggs
-discord_channel: "#diggs"
+channel: "#diggs"
+icon: ":mag:"  # Slack only
 role: Research Agent
 job_for_operator: >
   Research for the real estate operator. Live today: read-only lookups of

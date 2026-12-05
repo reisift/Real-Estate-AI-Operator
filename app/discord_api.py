@@ -1,4 +1,7 @@
-"""Discord REST as one agent. Each employee has their own bot token."""
+"""Discord REST as one agent. Each employee has their own bot token.
+
+Implements the chat interface in app/chat.py (the Slack side is app/slack_api.py).
+"""
 from __future__ import annotations
 
 import json
@@ -8,6 +11,7 @@ import httpx
 from . import config
 
 _API = "https://discord.com/api/v10"
+MAX_MESSAGE = 1900  # Discord's cap is 2,000 characters
 
 _bot_ids: dict[str, str] = {}
 
@@ -176,3 +180,48 @@ def recent_messages(
         )
         return []
     return list(reversed(response.json()))
+
+
+def post_files(channel_id: str, files: list[dict], *, agent: str, after_message: str | None) -> None:
+    """Files go in a thread on the last message when the bot may create threads, else in the channel."""
+    target = channel_id
+    if after_message:
+        thread = start_thread(channel_id, after_message, files[0]["name"].rsplit(".", 1)[0], agent=agent)
+        target = thread or channel_id
+    for f in files:
+        content = f["content"].encode("utf-8") if isinstance(f["content"], str) else f["content"]
+        post_file(target, f["name"], content, agent=agent)
+
+
+def _author_name(author: dict) -> str:
+    return author.get("global_name") or author.get("username") or "someone"
+
+
+def history(
+    channel_id: str,
+    *,
+    agent: str,
+    before: str | None = None,
+    limit: int = 20,
+    thread: str | None = None,
+) -> list[dict]:
+    """Earlier messages, oldest first, as {who: self|teammate|operator, name, text}.
+    Discord threads are channels of their own, so `thread` is unused."""
+    raw = recent_messages(channel_id, agent=agent, before=before, limit=limit)
+    if not raw:
+        return []
+    me = bot_user_id(agent)
+    out = []
+    for m in raw:
+        text = (m.get("content") or "").strip()
+        if not text:
+            continue
+        author = m.get("author") or {}
+        if me and str(author.get("id")) == me:
+            who = "self"
+        elif author.get("bot"):
+            who = "teammate"
+        else:
+            who = "operator"
+        out.append({"who": who, "name": _author_name(author), "text": text})
+    return out

@@ -1,0 +1,60 @@
+"""The chat platform the team talks on: CHAT_PLATFORM=discord (default) or slack.
+
+Everything outside the gateways posts and reads through here, so agents, skills, schedules and
+handoffs work the same on both. Channel ids and reply targets are opaque strings: a Discord
+channel id + message id, or a Slack channel id + thread ts.
+"""
+from __future__ import annotations
+
+from types import ModuleType
+
+from . import config
+
+
+def api() -> ModuleType:
+    if config.CHAT_PLATFORM == "slack":
+        from . import slack_api
+
+        return slack_api
+    from . import discord_api
+
+    return discord_api
+
+
+def name() -> str:
+    return "Slack" if config.CHAT_PLATFORM == "slack" else "Discord"
+
+
+def max_message() -> int:
+    return api().MAX_MESSAGE
+
+
+def is_channel_id(channel: str | None) -> bool:
+    return api().is_channel_id(channel)
+
+
+def post_message(channel_id: str, text: str, *, agent: str, reply_to: str | None = None) -> str | None:
+    return api().post_message(channel_id, text, agent=agent, reply_to=reply_to)
+
+
+def post(channel_id: str, text: str, *, agent: str, reply_to: str | None = None) -> bool:
+    return api().post(channel_id, text, agent=agent, reply_to=reply_to)
+
+
+def post_files(channel_id: str, files: list[dict], *, agent: str, after_message: str | None) -> None:
+    api().post_files(channel_id, files, agent=agent, after_message=after_message)
+
+
+def channel_id_for(channel: str, *, agent: str) -> str | None:
+    return api().channel_id_for(channel, agent=agent)
+
+
+def history(
+    channel_id: str,
+    *,
+    agent: str,
+    before: str | None = None,
+    limit: int = 20,
+    thread: str | None = None,
+) -> list[dict]:
+    return api().history(channel_id, agent=agent, before=before, limit=limit, thread=thread)

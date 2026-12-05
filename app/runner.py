@@ -1,6 +1,6 @@
 """Run an agent task.
 
-  operator_message  Discord chat → agent model (Anthropic), then the skill's model after a skill runs
+  operator_message  chat (Discord or Slack) → agent model (Anthropic), then the skill's model after a skill runs
   introduce_self    Hello World intro, deterministic, then hand the mic to next_teammate
 """
 from __future__ import annotations
@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, discord_api, llm, skills
+from . import chat, config, llm, skills
 from .hello import CHAIN
 from .registry import Agent
 
@@ -67,7 +67,7 @@ def _hello_intro(agent: Agent, payload: dict) -> RunResult:
     )
 
 
-# ── Discord chat ──────────────────────────────────────────────────────────────
+# ── Chat ──────────────────────────────────────────────────────────────
 
 def _read(path: Path) -> str:
     try:
@@ -76,13 +76,28 @@ def _read(path: Path) -> str:
         return ""
 
 
-def _chat_system(agent: Agent, room: str, tools: list[skills.Tool], handed_off_by: str | None) -> str:
-    if room == "general":
-        where = "#general, the shared room. You were the one addressed, so answer as yourself only."
-    elif room == agent.name:
-        where = f"#{agent.name}, your own channel. The operator is talking only to you."
-    else:
-        where = f"#{room}, {room.title()}'s channel."
+def _room_kind(agent: Agent, payload: dict) -> str:
+    """team | agent | shared. Older payloads only carry the room name."""
+    room = payload.get("room") or agent.name
+    return payload.get("room_kind") or ("agent" if room == agent.name else "team" if room in ("general", "ai-team") else "shared")
+
+
+def _where(agent: Agent, payload: dict) -> str:
+    room = payload.get("room") or agent.name
+    kind = _room_kind(agent, payload)
+    if kind == "team":
+        return f"#{room}, the main team chat. Everyone's here, but you were the one addressed, so answer as yourself only."
+    if room == agent.name or (kind == "agent" and agent.name in (payload.get("members") or [])):
+        return f"#{room}, your own channel. The operator is talking only to you."
+    if kind == "agent":
+        return f"#{room}, {room.title()}'s channel."
+    others = [m.title() for m in payload.get("members") or [] if m != agent.name]
+    with_whom = f" with {', '.join(others)}" if others else ""
+    return f"#{room}, a shared channel{with_whom}. You were the one addressed, so answer as yourself only."
+
+
+def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_off_by: str | None) -> str:
+    where = _where(agent, payload)
     if handed_off_by:
         where += (
             f" {handed_off_by.title()} handed you this request. Answer the operator directly. "
@@ -103,7 +118,7 @@ def _chat_system(agent: Agent, room: str, tools: list[skills.Tool], handed_off_b
         f"You are {agent.label}, {agent.role}, on a real estate operator's AI team.\n"
         f"Your job: {agent.job_for_operator.strip()}\n"
         f"You are in {where}\n"
-        "This is a live Discord conversation. Earlier messages show the operator as "
+        f"This is a live {chat.name()} conversation. Earlier messages show the operator as "
         "'Operator (<name>):' and teammates as '<Name> (teammate):'.\n"
         f"{tool_line}\n"
         "Keep replies under 1500 characters. Plain sentences, no tables.",
@@ -119,30 +134,16 @@ def _chat_system(agent: Agent, room: str, tools: list[skills.Tool], handed_off_b
     return "\n\n---\n\n".join(parts)
 
 
-def _author_name(author: dict) -> str:
-    return author.get("global_name") or author.get("username") or "someone"
-
-
-def _history(agent: Agent, channel_id: str, before: str | None) -> list[dict]:
-    """Recent channel messages as Anthropic turns: this bot = assistant, everyone else = user."""
-    raw = discord_api.recent_messages(
-        channel_id, agent=agent.name, before=before, limit=config.DISCORD_HISTORY_MESSAGES
-    )
-    if not raw:
-        return []
-    me = discord_api.bot_user_id(agent.name)
+def _history(agent: Agent, channel_id: str, before: str | None, thread: str | None) -> list[dict]:
+    """Recent channel messages as Anthropic turns: this agent = assistant, everyone else = user."""
     turns: list[dict] = []
-    for m in raw:
-        content = (m.get("content") or "").strip()
-        if not content:
-            continue
-        author = m.get("author") or {}
-        if me and str(author.get("id")) == me:
-            turns.append({"role": "assistant", "content": content})
-        elif author.get("bot"):
-            turns.append({"role": "user", "content": f"{_author_name(author)} (teammate): {content}"})
+    for m in chat.history(channel_id, agent=agent.name, before=before, limit=config.CHAT_HISTORY_MESSAGES, thread=thread):
+        if m["who"] == "self":
+            turns.append({"role": "assistant", "content": m["text"]})
+        elif m["who"] == "teammate":
+            turns.append({"role": "user", "content": f"{m['name']} (teammate): {m['text']}"})
         else:
-            turns.append({"role": "user", "content": f"Operator ({_author_name(author)}): {content}"})
+            turns.append({"role": "user", "content": f"Operator ({m['name']}): {m['text']}"})
     return turns
 
 
@@ -177,14 +178,13 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
         )
 
     heard = (payload.get("text") or "").strip() or "(empty message)"
-    room = payload.get("room") or "channel"
     channel_id = payload.get("channel_id") or ""
     handed_off_by = payload.get("handed_off_by")
     handoff: dict = {}
     tools = skills.tools_for(agent) + [skills.handoff_tool(agent, handoff)]
     by_name = {t.name: t for t in tools}
 
-    turns = _history(agent, channel_id, payload.get("first_message_id"))
+    turns = _history(agent, channel_id, payload.get("first_message_id"), payload.get("thread"))
     if handed_off_by:
         turns.append(
             {"role": "user", "content": f"{handed_off_by.title()} (teammate) handed you this from the operator: {heard}"}
@@ -193,7 +193,7 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
         turns.append({"role": "user", "content": f"Operator: {heard}"})
     messages: list[dict] = _merge_turns(turns)
 
-    system = _chat_system(agent, room, tools, handed_off_by)
+    system = _chat_system(agent, payload, tools, handed_off_by)
     schemas = [t.schema for t in tools]
     models = [agent.model_spec]
     calls: list[dict] = []
@@ -238,9 +238,12 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                         "task_type": "operator_message",
                         "payload": {
                             "text": handoff["request"],
-                            "room": room,
+                            "room": payload.get("room") or agent.name,
+                            "room_kind": _room_kind(agent, payload),
+                            "members": payload.get("members") or [],
                             "channel_id": channel_id,
                             "first_message_id": payload.get("first_message_id"),
+                            "thread": payload.get("thread"),
                             "handed_off_by": agent.name,
                         },
                     },
@@ -295,7 +298,7 @@ def _scheduled_skill(agent: Agent, payload: dict, skill_models: list[str] | None
     ]
     response = llm.complete_with_fallback(
         skill_models or skills.skill_models(agent, skill),
-        system=_chat_system(agent, payload.get("room") or agent.name, all_tools, None),
+        system=_chat_system(agent, payload, all_tools, None),
         messages=messages,
         tools=[t.schema for t in all_tools],
         tool_choice={"type": "none"},

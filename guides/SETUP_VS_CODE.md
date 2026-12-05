@@ -38,9 +38,9 @@ Haven't made the accounts yet? Skip this step. You can come back after Hello Wor
 Open [`STARTER_PROMPT.md`](../STARTER_PROMPT.md), copy the text inside the box, paste it into the Claude Code panel and press Enter. Claude asks you a few questions, then walks you through:
 
 - creating your `.env` file (you paste the keys in yourself; Claude never needs to see them)
-- creating the four Discord bots
+- creating the four Discord bots, or the one Slack app
 - installing and starting the team
-- testing `hello world` in Discord
+- testing `hello world` in the team chat
 
 **When Claude asks for permission** to run a command or edit a file, read the one-line description and click **Yes**. That's normal. It's how it builds the team for you.
 
@@ -49,7 +49,7 @@ Open [`STARTER_PROMPT.md`](../STARTER_PROMPT.md), copy the text inside the box, 
 The team runs while this command is running in a terminal:
 
 ```text
-python -m app.discord_gateway
+python -m app.gateway
 ```
 
 Close the terminal or let your computer sleep, and the team goes offline. To keep it online all the time, ask Claude: "Deploy this to Fly following README.md."

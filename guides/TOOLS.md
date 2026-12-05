@@ -7,11 +7,11 @@ Every product this project uses: what it is, what it does here, and roughly what
 ## The big picture
 
 ```text
-You type in Discord
+You type in Discord or Slack
    → your AI employees (this code) read the message
    → they think using Claude (Anthropic API key) or a cheaper model (OpenRouter)
    → they pull data from DataSift
-   → they reply in Discord
+   → they reply in the same chat
 
 Where the code runs:  your computer (to start)  or  Fly.io (24/7 in the cloud)
 Where the to-do list lives:  memory (on your computer)  or  Supabase (in the cloud)
@@ -34,6 +34,12 @@ How you build and change it:  an AI coding assistant (Claude Code or Cursor) tha
 **Here:** it's the office. Each employee is a separate Discord **bot** with its own channel (`#atlas`, `#diggs`, `#roma`, `#quinn`), and they all share `#general`.
 **Account:** free. You create a server, then make four bot "applications" in the [Developer Portal](https://discord.com/developers/applications). Each bot gives you a token (`DISCORD_BOT_TOKEN_ATLAS`, and so on).
 **Cost:** free.
+
+### Slack (instead of Discord)
+**What:** the chat app many businesses already use for work.
+**Here:** same office, different building. One Slack **app** called AI Team posts as each employee with their own name and icon, in the same channels. Pick Slack or Discord during setup (`CHAT_PLATFORM`), not both.
+**Account:** a workspace where you can add apps (your company's, or a free one at [slack.com](https://slack.com)). You create the app from a pasted manifest and copy two tokens: [`HOW_TO_CREATE_THE_SLACK_APP.md`](HOW_TO_CREATE_THE_SLACK_APP.md).
+**Cost:** the free Slack plan works; it only keeps 90 days of history.
 
 ### Anthropic API (Claude)
 **What:** the company that makes Claude. The **API** is how a program (not a person) talks to Claude.
@@ -62,7 +68,7 @@ On your computer, the whole team runs from one terminal window. It stops when yo
 
 ### Supabase
 **What:** a hosted database (Postgres).
-**Here:** the team's shared to-do list. Every Discord message becomes a "task" row that a worker picks up, so nothing gets lost if a machine restarts. It also remembers that Roma already posted today's report.
+**Here:** the team's shared to-do list. Every chat message becomes a "task" row that a worker picks up, so nothing gets lost if a machine restarts. It also remembers that Roma already posted today's report.
 **Setup:** create a project, then run `supabase/schema.sql` once. Your AI can do this for you through the Supabase connection (MCP) your setup guide adds.
 **Cost:** the free tier is plenty.
 

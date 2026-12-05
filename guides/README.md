@@ -12,7 +12,9 @@ New? Start with [`AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md`](../AI_AGEN
 | [`SETUP_VS_CODE.md`](SETUP_VS_CODE.md) | Set up VS Code + Claude Code (recommended) |
 | [`SETUP_CLAUDE_DESKTOP.md`](SETUP_CLAUDE_DESKTOP.md) | Set up the Claude desktop app (Code tab) |
 | [`SETUP_CURSOR.md`](SETUP_CURSOR.md) | Set up Cursor |
-| [`HOW_TO_CREATE_THE_DISCORD_BOTS.md`](HOW_TO_CREATE_THE_DISCORD_BOTS.md) | Create the four bots, invite them, make the channels |
+| [`HOW_TO_CREATE_THE_DISCORD_BOTS.md`](HOW_TO_CREATE_THE_DISCORD_BOTS.md) | Discord: create the four bots, invite them, make the channels |
+| [`HOW_TO_CREATE_THE_SLACK_APP.md`](HOW_TO_CREATE_THE_SLACK_APP.md) | Slack instead: one app from a manifest, two tokens, invite it to the channels |
+| [`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md) | Name the team chat, change an employee's channel, add a shared channel like `#marketing` (Discord or Slack) |
 | [`API_KEYS_AND_SECRETS.md`](API_KEYS_AND_SECRETS.md) | See every key, where it comes from, where it goes |
 | [`MAKE_IT_YOURS.md`](MAKE_IT_YOURS.md) | Change the settings that are still the original builder's (time zone, Fly app name, test addresses) |
 
@@ -28,7 +30,7 @@ New? Start with [`AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md`](../AI_AGEN
 
 | Guide | Use it to |
 |---|---|
-| [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) | Teach an employee a new job, from idea to live in Discord |
+| [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) | Teach an employee a new job, from idea to live in chat |
 | [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md) | Make a skill run on its own at a time of day, or change an existing schedule |
 | [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md) | Hand a skill from one employee to another |
 | [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md) | Hire a new employee |

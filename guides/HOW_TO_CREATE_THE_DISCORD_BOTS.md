@@ -1,5 +1,7 @@
 # How to create the Discord bots
 
+Using Slack instead? Follow [`HOW_TO_CREATE_THE_SLACK_APP.md`](HOW_TO_CREATE_THE_SLACK_APP.md).
+
 Each employee is its own Discord bot, so it posts with its own name and picture. You make four: **Atlas, Diggs, Roma, Quinn**. About 15 minutes. Do one bot completely, then repeat for the others.
 
 You need a Discord server you own. To make one: Discord → the **+** at the bottom of the server list → **Create My Own**.
@@ -42,9 +44,13 @@ Create these text channels in your server:
 
 If a channel is private, open its settings → **Permissions** → add the bot.
 
+Different team chat name, or a channel shared by a few employees (like `#marketing`): [`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md).
+
+In `.env`, keep `CHAT_PLATFORM=discord` (the default).
+
 ## 4. Check it
 
-1. Start the team: `python -m app.discord_gateway` (your AI can run it).
+1. Start the team: `python -m app.gateway` (your AI can run it).
 2. All four bots should show **online** in the member list.
 3. Type `hello world` in `#general`. All four introduce themselves in order.
 

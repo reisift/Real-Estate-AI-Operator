@@ -1,6 +1,7 @@
 name: quinn
 display_name: Quinn
-discord_channel: "#quinn"
+channel: "#quinn"
+icon: ":white_check_mark:"  # Slack only
 role: Operations Agent
 job_for_operator: >
   Operations for the real estate operator: process, QA, and SOPs.

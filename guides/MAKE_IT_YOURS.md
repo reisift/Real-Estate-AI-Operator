@@ -19,7 +19,8 @@ After changing anything under `Skills/`, run `python scripts/install_skill.py <s
 
 | What | Where |
 |---|---|
-| Get @-mentioned when Roma finds a problem | `config.json` → `discord.mention_user_id`: your Discord user id (Discord → Settings → Advanced → Developer Mode on, then right-click your name → Copy User ID) |
+| Get @-mentioned when Roma finds a problem | `config.json` → `discord.mention_user_id` (used on Slack too): your Discord user id (Settings → Advanced → Developer Mode on, then right-click your name → Copy User ID) or Slack member ID (your profile → **⋮** → Copy member ID) |
+| Team chat name, shared channels like `#marketing` | `channels.yaml`: [`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md) |
 | Your company name on Roma's dashboard | `config.json` → `account_name` |
 | Only your lead managers should own leads | `config.json` → `lead_manager_user_ids`: the DataSift user ids. Turns on the "assignee isn't a lead manager" check. |
 | Renamed boards, statuses or task presets | `config.json` → `boards`, `status_roles`, `phase_roles`, `task_roles`. Only needed if you changed the Bootcamp defaults. Anything Roma can't match shows up as **Unmapped status** in her report, so you'll know. |

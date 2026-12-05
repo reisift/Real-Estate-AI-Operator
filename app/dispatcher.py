@@ -1,8 +1,8 @@
-"""Worker: scheduler tick → claim → run → optional handoff → complete → post to Discord.
+"""Worker: scheduler tick → claim → run → optional handoff → complete → post to chat (Discord or Slack).
 
   python -m app.dispatcher
 
-With the memory bus on, the Discord gateway runs this loop in-process instead.
+With the memory bus on, the chat gateway (app/gateway.py) runs this loop in-process instead.
 """
 from __future__ import annotations
 
@@ -12,17 +12,15 @@ import socket
 import threading
 import traceback
 
-from . import bus, config, discord_api, scheduler
+from . import bus, chat, config, scheduler
 from .registry import Agent, load_agents
 from .runner import run_agent
 
 WORKER_ID = f"{socket.gethostname()}-{os.getpid()}"
 
-_DISCORD_CHUNK = 1900
 
-
-def _chunks(text: str, size: int = _DISCORD_CHUNK) -> list[str]:
-    """Split on paragraph, then line, then hard boundaries so each piece fits one Discord message."""
+def _chunks(text: str, size: int) -> list[str]:
+    """Split on paragraph, then line, then hard boundaries so each piece fits one chat message."""
     text = (text or "").strip()
     out: list[str] = []
     while len(text) > size:
@@ -78,34 +76,22 @@ def _post(agent: Agent, task: dict, text: str, reply_to: str | None) -> str | No
     """Post as the agent; the message id, or None. On a handoff the agent's bot may not be in
     that channel (or has no token yet), so the teammate who handed off relays it."""
     channel = task.get("slack_channel") or ""
-    msg_id = discord_api.post_message(channel, text, agent=agent.name, reply_to=reply_to)
+    msg_id = chat.post_message(channel, text, agent=agent.name, reply_to=reply_to)
     if msg_id:
         return msg_id
     relay = (task.get("payload") or {}).get("handed_off_by")
     if relay and relay != agent.name:
-        return discord_api.post_message(channel, f"**{agent.label}:** {text}", agent=relay, reply_to=reply_to)
+        return chat.post_message(channel, f"**{agent.label}:** {text}", agent=relay, reply_to=reply_to)
     return None
-
-
-def _post_files(agent: Agent, task: dict, files: list[dict], after_message: str | None) -> None:
-    """Files go in a thread on the last message when the bot may create threads, else in the channel."""
-    channel = task.get("slack_channel") or ""
-    target = channel
-    if after_message:
-        thread = discord_api.start_thread(channel, after_message, files[0]["name"].rsplit(".", 1)[0], agent=agent.name)
-        target = thread or channel
-    for f in files:
-        content = f["content"].encode("utf-8") if isinstance(f["content"], str) else f["content"]
-        discord_api.post_file(target, f["name"], content, agent=agent.name)
 
 
 def _deliver(agent: Agent, task: dict, text: str, files: list[dict] | None = None) -> None:
     reply_to = task.get("slack_thread")
     last = None
-    for i, piece in enumerate(_chunks(text, _DISCORD_CHUNK - 40)):
+    for i, piece in enumerate(_chunks(text, chat.max_message() - 40)):
         last = _post(agent, task, piece, reply_to if i == 0 else None) or last
     if files:
-        _post_files(agent, task, files, last)
+        chat.post_files(task.get("slack_channel") or "", files, agent=agent.name, after_message=last)
 
 
 def _notify_failure(agent: Agent, task: dict, msg: str) -> None:

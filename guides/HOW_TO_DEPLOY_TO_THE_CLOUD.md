@@ -59,12 +59,12 @@ fly secrets set MEMORY_BUS=0 -a <your-app>
 
 ```text
 fly deploy --ha=false -a <your-app>
-fly scale count web=1 worker=1 discord=1 -a <your-app>
+fly scale count web=1 worker=1 chat=1 -a <your-app>
 ```
 
-The first deploy takes a few minutes. Fly runs three small machines: `web` (health page), `worker` (the employees and Roma's schedule) and `discord` (the bots).
+The first deploy takes a few minutes. Fly runs three small machines: `web` (health page), `worker` (the employees and Roma's schedule) and `chat` (the connection to Discord or Slack).
 
-**Stop the team on your computer now** (Ctrl+C in the terminal running `app.discord_gateway`). If both run at once, every message gets answered twice.
+**Stop the team on your computer now** (Ctrl+C in the terminal running `app.gateway`). If both run at once, every message gets answered twice.
 
 ## 5. Check it
 
@@ -74,7 +74,7 @@ curl https://<your-app>.fly.dev/health
 
 Or open that address in your browser. It lists the employees, their skills, Roma's schedule, which keys are loaded (`true`/`false`, never the values) and which bots are connected. Then:
 
-- `hello world` in `#general` gets all four intros.
+- `hello world` in the team chat gets all four intros.
 - Run Roma's report now instead of waiting for tomorrow:
   `fly ssh console -a <your-app> --process-group worker -C "python scripts/run_schedule_now.py roma lead-management-kpi-qa"`
 

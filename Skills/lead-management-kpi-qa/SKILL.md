@@ -130,7 +130,7 @@ If the account has no dialer integration and nobody increments Call Attempts, Ro
 - `boards`: board names, only if the account renamed them.
 - `status_roles` / `phase_roles` / `task_roles`: only for custom names the defaults don't catch. Map a name to a role. Statuses: `new_lead`, `unqualified`, `cold`, `warm`, `hot`, `terminal`. Phases: `new_lead`, `no_contact`, `nurture`, `cold`, `warm`, `hot`, `needs_review`, `handoff`, `terminal`. Tasks: the phase role whose task it is (`"task_roles": {"Lukewarm Check-In": "warm"}`). Example: `"status_roles": {"Lukewarm": "warm"}`.
 - `lead_manager_user_ids`: turns on `ASSIGNEE_NOT_LEAD_MANAGER` when filled in.
-- `discord.mention_user_id`: the Discord user id to @ when there's a callout. Blank means no mention.
+- `discord.mention_user_id`: the user to @ when there's a callout: a Discord user id or a Slack member ID (the key is named `discord` on both). Blank means no mention.
 
 The channel and time live in `agents/roma/agent.yaml`, not here. Any status on a Lead Management card that resolves to no role is flagged **Unmapped status** (section 4.3), never silently dropped.
 

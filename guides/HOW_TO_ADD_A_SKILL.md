@@ -1,6 +1,6 @@
 # How to create a skill and add it to an agent
 
-A **skill** is one job an employee can do (look up a record, run the morning lead report). Each skill belongs to exactly one agent. This is the whole path from idea to "it's live in Discord", in order. Don't skip steps: the install script refuses a skill that hasn't been through step 6.
+A **skill** is one job an employee can do (look up a record, run the morning lead report). Each skill belongs to exactly one agent. This is the whole path from idea to "it's live in chat", in order. Don't skip steps: the install script refuses a skill that hasn't been through step 6.
 
 Two reference builds to copy:
 
@@ -40,7 +40,7 @@ One agent per skill. Check `TEAM.md` for who does what. If the job doesn't fit a
 `Skills/<skill>/scripts/<name>.py`:
 
 - Expose one function that returns a JSON-serializable dict (`build_dossier(address)`, `run_safely()`).
-- Keep a CLI (`argparse`) so you can run it without Discord.
+- Keep a CLI (`argparse`) so you can run it without chat.
 - Read keys from the environment (`DATASIFT_API_KEY`, ...). Never hardcode or print them.
 - DataSift: use `clients/datasift_crm.py`, read [`reference/datasift-api.md`](../reference/datasift-api.md), and check https://developers.datasift.ai/ before adding a call. Don't invent endpoints.
 - **If the job is counting and rules** (reports, audits, KPIs): do all of it in the script, including rendering the final dashboard. The model should never retype a number.
@@ -89,7 +89,7 @@ _ADAPTERS = {..., "my-skill": _my_skill}
 Extras a tool result can carry (see `_lead_kpi_qa`):
 
 - `_attach_text`: posted **verbatim** under the agent's reply (dashboards, tables).
-- `_attach_files`: `[{"name": "x.csv", "content": "..."}]`, uploaded to Discord.
+- `_attach_files`: `[{"name": "x.csv", "content": "..."}]`, uploaded to the chat (Discord or Slack).
 - Neither is shown to the model, so keep what the model sees small: counts and top items, not raw lists.
 
 ### 5. Write the A/B cases
@@ -179,10 +179,10 @@ fly deploy --ha=false -a <your-app>
 curl https://<your-app>.fly.dev/health     # tool listed under the owner; schedule listed
 ```
 
-- Ask for it in the owner's Discord channel.
+- Ask for it in the owner's channel.
 - Scheduled: force a run now ([`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md) → step 3).
 
-Running only on your computer? Skip the Fly lines: restart `python -m app.discord_gateway` and test in Discord.
+Running only on your computer? Skip the Fly lines: restart `python -m app.gateway` and test in chat.
 
 ---
 
@@ -201,4 +201,4 @@ Running only on your computer? Skip the Fly lines: restart `python -m app.discor
 - [ ] Scheduled (if needed) and force-run once
 - [ ] New secrets in `.env.example`, `guides/API_KEYS_AND_SECRETS.md`, Fly
 - [ ] `ruff check .` and `python scripts/check.py` pass
-- [ ] Pushed (GitHub check green), deployed; `/health` shows it; tested in Discord
+- [ ] Pushed (GitHub check green), deployed; `/health` shows it; tested in chat

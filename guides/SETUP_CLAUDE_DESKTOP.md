@@ -42,7 +42,7 @@ Open [`STARTER_PROMPT.md`](../STARTER_PROMPT.md) in any text viewer (or ask Clau
 
 ## 5. Running it day to day
 
-The team runs while Claude keeps `python -m app.discord_gateway` running. For a team that stays online when the app is closed, ask Claude: "Deploy this to Fly following README.md."
+The team runs while Claude keeps `python -m app.gateway` running. For a team that stays online when the app is closed, ask Claude: "Deploy this to Fly following README.md."
 
 ---
 

@@ -12,7 +12,8 @@ from . import config
 class Agent:
     name: str
     cwd: Path
-    discord_channel: str | None = None
+    channel: str | None = None  # own chat room; default the agent's name
+    icon: str = ""  # Slack emoji the team app posts with, e.g. ":compass:"
     model: str | None = None
     display_name: str | None = None
     role: str = ""
@@ -55,7 +56,8 @@ def _load_one(folder: Path) -> Agent | None:
     return Agent(
         name=data["name"],
         cwd=folder.resolve(),
-        discord_channel=data.get("discord_channel"),
+        channel=data.get("channel") or data.get("discord_channel"),
+        icon=data.get("icon") or "",
         model=data.get("model"),
         display_name=data.get("display_name"),
         role=data.get("role", ""),
@@ -78,12 +80,3 @@ def load_agents() -> dict[str, Agent]:
                 agents[a.name] = a
     return agents
 
-
-def agent_for_room(channel: str) -> Agent | None:
-    """Match a Discord room by configured channel name, then by bare agent name."""
-    norm = channel.lstrip("#").lower()
-    for a in load_agents().values():
-        configured = (a.discord_channel or "").lstrip("#").lower()
-        if norm in {configured, a.name.lower()}:
-            return a
-    return None

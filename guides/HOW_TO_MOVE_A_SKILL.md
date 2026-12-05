@@ -21,4 +21,4 @@ Each skill belongs to exactly one employee. To hand a job from one to another, s
 7. **Check it:** `python scripts/run_schedule_now.py --list` shows the schedule under the new owner. Ask the new owner for it in their channel.
 8. **Cloud:** commit and `git push` (with [auto-deploy](HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md)), or `fly deploy --ha=false -a <your-app>`, then check `/health` lists the skill under the new owner.
 
-The new owner's bot needs the same Discord permissions the old one had in the channel it posts to (for reports with files: **Attach Files**, and **Create Public Threads** for threads).
+Slack: nothing to do, one app posts for everyone. Discord: the new owner's bot needs the same permissions the old one had in the channel it posts to (for reports with files: **Attach Files**, and **Create Public Threads** for threads).
