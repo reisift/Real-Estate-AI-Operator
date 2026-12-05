@@ -42,7 +42,7 @@ Paste your keys into `.env` yourself, not into the chat. When the Agent asks to 
 
 ## 5. Running it day to day
 
-The team runs while `python -m app.discord_gateway` is running in a terminal. To keep it online all the time, ask the Agent: "Deploy this to Fly following README.md."
+The team runs while `python -m app.gateway` is running in a terminal. To keep it online all the time, ask the Agent: "Deploy this to Fly following README.md."
 
 ---
 

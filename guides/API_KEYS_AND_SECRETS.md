@@ -20,10 +20,12 @@
 |---------|---------|-------|
 | `ANTHROPIC_API_KEY` | Every agent reply; default + fallback model | From [platform.claude.com](https://platform.claude.com) → API Keys |
 | `OPENROUTER_API_KEY` | Skill-level models picked by A/B test ([`reference/models.md`](../reference/models.md)) | From [openrouter.ai/keys](https://openrouter.ai/keys) |
-| `DISCORD_BOT_TOKEN_ATLAS` | Atlas bot | One Discord app per employee, Message Content Intent on |
+| `DISCORD_BOT_TOKEN_ATLAS` | Atlas bot (Discord only) | One Discord app per employee, Message Content Intent on: [`HOW_TO_CREATE_THE_DISCORD_BOTS.md`](HOW_TO_CREATE_THE_DISCORD_BOTS.md) |
 | `DISCORD_BOT_TOKEN_DIGGS` | Diggs bot | |
 | `DISCORD_BOT_TOKEN_ROMA` | Roma bot | |
 | `DISCORD_BOT_TOKEN_QUINN` | Quinn bot | |
+| `SLACK_BOT_TOKEN` | Slack only: posting and reading as the team app | `xoxb-…` from **Install App**: [`HOW_TO_CREATE_THE_SLACK_APP.md`](HOW_TO_CREATE_THE_SLACK_APP.md) |
+| `SLACK_APP_TOKEN` | Slack only: the Socket Mode connection | `xapp-…` App-Level Token with `connections:write` |
 | `DATASIFT_API_KEY` | Every DataSift skill (Diggs `datasift-record-lookup`, Roma `lead-management-kpi-qa`) | DataSift Open API key. `REISIFT_API_KEY` is read only as a legacy fallback. |
 | `DATABASE_URL` | Cloud task bus | Supabase Database URI. Omit locally. |
 
@@ -32,10 +34,9 @@
 | Env var | Default | What it does |
 |---------|---------|--------------|
 | `MEMORY_BUS` | `0` | `1` = in-process task bus (local). Also on automatically when `DATABASE_URL` is unset. |
-| `DISCORD_GENERAL_CHANNEL` | `general` | Shared room name |
-| `DISCORD_AI_TEAM_CHANNEL` | `ai-team` | Second shared room name |
-| `DISCORD_DEBOUNCE_SECONDS` | `4` | Quiet period before an agent answers a burst of messages |
-| `DISCORD_HISTORY_MESSAGES` | `20` | Earlier channel messages each agent sees |
+| `CHAT_PLATFORM` | `discord` | `discord` or `slack`. Channel names live in [`channels.yaml`](../channels.yaml), not here ([`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md)) |
+| `CHAT_DEBOUNCE_SECONDS` | `4` | Quiet period before an agent answers a burst of messages |
+| `CHAT_HISTORY_MESSAGES` | `20` | Earlier channel messages each agent sees |
 | `AGENT_MODEL` | `claude-sonnet-4-6` | Fallback when an `agent.yaml` has no `model` |
 | `CHAT_MAX_TOKENS` | `1200` | Max reply length per Anthropic call |
 | `CHAT_MAX_TOOL_ROUNDS` | `4` | Tool calls allowed per message (agents with skills) |
@@ -67,10 +68,13 @@ One key for the whole team. New DataSift skills for any agent reuse `DATASIFT_AP
 ```bash
 MEMORY_BUS=1
 ANTHROPIC_API_KEY=
-DISCORD_BOT_TOKEN_ATLAS=
+CHAT_PLATFORM=discord          # or slack
+DISCORD_BOT_TOKEN_ATLAS=       # Discord: one per employee
 DISCORD_BOT_TOKEN_DIGGS=
 DISCORD_BOT_TOKEN_ROMA=
 DISCORD_BOT_TOKEN_QUINN=
+SLACK_BOT_TOKEN=               # Slack: these two instead
+SLACK_APP_TOKEN=
 DATASIFT_API_KEY=
 OPENROUTER_API_KEY=
 ```
@@ -79,4 +83,4 @@ OPENROUTER_API_KEY=
 
 Send everything in `.env` to Fly in one go, without typing or printing a key: [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md) step 3. It skips `MEMORY_BUS` and sets it to `0` on Fly. Check with `fly secrets list -a <your-app>`, which shows names only.
 
-The `worker` process needs Anthropic, DataSift, Discord tokens (to post replies), and the DB. The `discord` process needs the Discord tokens and the DB. Setting all secrets app-wide covers both.
+The `worker` process needs Anthropic, DataSift, the chat tokens (to post replies), and the DB. The `chat` process needs `CHAT_PLATFORM`, the chat tokens, and the DB. Setting all secrets app-wide covers both.

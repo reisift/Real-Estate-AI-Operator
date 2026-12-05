@@ -17,11 +17,24 @@ First move for anything: paste the error into your AI assistant and say "fix thi
 
 | You see | Fix |
 |---|---|
-| Bot shows offline | The gateway isn't running (`python -m app.discord_gateway`), or that bot's token in `.env` is wrong. Reset the token in the Developer Portal and paste it again. |
+| Bot shows offline | The gateway isn't running (`python -m app.gateway`), or that bot's token in `.env` is wrong. Reset the token in the Developer Portal and paste it again. |
 | Bot is online but never replies | Turn on **Message Content Intent** for that bot (Developer Portal → Bot), and make sure the bot was invited to that channel with **Read Message History**. |
-| Only some employees introduce themselves on `hello world` | The missing ones have no token in `.env`, or weren't invited to `#general`. |
+| Only some employees introduce themselves on `hello world` | The missing ones have no token in `.env`, or weren't invited to the team chat. |
+| Nobody answers in a channel | It isn't in `channels.yaml` or anyone's `channel:`, so it's ignored on purpose ([`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md)). Shared channel: the first listed employee with a token must be able to see it. |
 | Roma's CSV doesn't show up | The Roma bot needs **Attach Files** in `#roma`. |
 | `PrivilegedIntentsRequired` / "requesting privileged intents" in the terminal | Message Content Intent is off on one of the bots. Turn it on in the Developer Portal → Bot. |
+
+## Slack
+
+| You see | Fix |
+|---|---|
+| `missing SLACK_BOT_TOKEN and SLACK_APP_TOKEN — sleeping` | Paste both tokens into `.env` ([`HOW_TO_CREATE_THE_SLACK_APP.md`](HOW_TO_CREATE_THE_SLACK_APP.md) step 2) and restart. |
+| `invalid_auth` / `not_authed` | A token is wrong or was regenerated. `xoxb-` goes in `SLACK_BOT_TOKEN`, `xapp-` in `SLACK_APP_TOKEN`. |
+| Connected, but nobody answers | The app isn't in that channel: type `/invite @AI Team` there. Also check the channel is in `channels.yaml` or someone's `channel:`. |
+| `not_in_channel` / `channel_not_found` when posting | Invite the app to the channel. A scheduled report's `channel:` must be a channel the app is in. |
+| `missing_scope` | Scopes changed in the manifest: **Install App** → **Reinstall to Workspace**. |
+| Every message answered twice | Two copies are connected (your computer and Fly). Stop one. |
+| Posts show as "AI Team" instead of the employee | `chat:write.customize` is missing. Add it under **OAuth & Permissions** and reinstall. |
 
 ## Keys
 

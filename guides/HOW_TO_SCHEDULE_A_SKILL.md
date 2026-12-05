@@ -14,7 +14,7 @@ schedules:
     at: "08:54"                      # 24-hour clock: "07:30", "16:00"
     timezone: America/New_York       # yours: America/Chicago, America/Denver, America/Los_Angeles, ...
     days: [mon, tue, wed, thu, fri]  # leave out for every day
-    channel: roma                    # Discord channel to post in (name without #, or the channel id)
+    channel: roma                    # channel to post in (name without #, or the channel id), Discord or Slack
 ```
 
 One employee can have several schedules: add another `- skill:` block. Time zone names: [the full list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones).
@@ -39,7 +39,7 @@ This posts in the schedule's channel exactly as the real run would, and doesn't 
 
 ## 4. Make it live
 
-- **On your computer:** it fires while `python -m app.discord_gateway` is running. If your computer is asleep at that time, it doesn't run.
+- **On your computer:** it fires while `python -m app.gateway` is running. If your computer is asleep at that time, it doesn't run.
 - **In the cloud:** `git push` (with [auto-deploy](HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md)), or `fly deploy --ha=false -a <your-app>`. Then `https://<your-app>.fly.dev/health` lists the schedule under `schedules`. To force a cloud run:
   `fly ssh console -a <your-app> --process-group worker -C "python scripts/run_schedule_now.py <employee> <skill>"`
 

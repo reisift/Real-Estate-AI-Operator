@@ -21,7 +21,8 @@ sys.path.insert(0, str(REPO))
 
 APP_MODULES = [
     "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.skills", "app.runner",
-    "app.scheduler", "app.dispatcher", "app.discord_api", "app.discord_gateway", "app.hello", "app.main",
+    "app.scheduler", "app.dispatcher", "app.hello", "app.main", "app.channels", "app.chat", "app.inbox",
+    "app.gateway", "app.discord_api", "app.discord_gateway", "app.slack_api", "app.slack_gateway",
 ]
 _DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -94,17 +95,49 @@ def check_schedules(agents: dict) -> None:
 
 
 def check_team(agents: dict) -> None:
-    from app import config, hello
+    from app import hello
 
     for agent in agents.values():
+        if agent.cwd.name != agent.name:
+            problem(f"agents/{agent.cwd.name}/agent.yaml says name: {agent.name}. The folder and the name must match")
         if agent.next_teammate and agent.next_teammate not in agents:
             problem(f"agents/{agent.name}/agent.yaml: next_teammate '{agent.next_teammate}' isn't an agent")
     for name in hello.CHAIN:
         if name not in agents:
             problem(f"app/hello.py CHAIN lists '{name}', but there's no agents/{name}/agent.yaml")
-    for name in agents:
-        if name not in config.DISCORD_AGENTS:
-            problem(f"agents/{name} exists but isn't in app/config.py DISCORD_AGENTS, so its bot never starts")
+
+
+def check_channels(agents: dict) -> None:
+    from app import channels
+
+    try:
+        yaml.safe_load(channels.CHANNELS_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        problem("channels.yaml is missing (guides/HOW_TO_SET_UP_CHANNELS.md)")
+        return
+    except yaml.YAMLError as e:
+        problem(f"channels.yaml isn't valid YAML: {e}")
+        return
+    data = channels.load()
+    if not data["team"]["channels"]:
+        problem("channels.yaml: team.channels is empty, so there's no main team chat")
+    if data["team"]["lead"] not in agents:
+        problem(f"channels.yaml: team.lead '{data['team']['lead']}' isn't an agent")
+    owners: dict[str, str] = {c: "team" for c in data["team"]["channels"]}
+    for name, members in data["shared"].items():
+        if not members:
+            problem(f"channels.yaml: shared channel '{name}' lists no agents")
+        for m in members:
+            if m not in agents:
+                problem(f"channels.yaml: shared channel '{name}' lists '{m}', but there's no agents/{m}/agent.yaml")
+        if name in owners:
+            problem(f"channels.yaml: '{name}' is both a {owners[name]} channel and a shared channel")
+        owners[name] = "shared"
+    for agent in agents.values():
+        own = channels.norm(agent.channel) or agent.name
+        if own in owners:
+            problem(f"agents/{agent.name}/agent.yaml: channel '{own}' is already a {owners[own]} channel in channels.yaml")
+        owners[own] = f"{agent.name}'s own"
 
 
 def check_no_secrets_tracked() -> None:
@@ -128,6 +161,7 @@ def main() -> int:
     check_skills(agents)
     check_schedules(agents)
     check_team(agents)
+    check_channels(agents)
     check_no_secrets_tracked()
 
     if problems:

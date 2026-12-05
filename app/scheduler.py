@@ -5,7 +5,7 @@
       at: "08:54"                    # 24h clock in `timezone`
       timezone: America/New_York     # default America/New_York
       days: [mon, tue, wed, thu, fri, sat, sun]   # default every day
-      channel: roma                  # Discord channel name or id to post in
+      channel: roma                  # channel name or id to post in (Discord or Slack)
 
 The dispatcher calls tick() in its loop. A run fires once per day per schedule (claimed in
 kv_state, so several workers never double-post), within CATCHUP after its time if the worker
@@ -17,7 +17,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import bus, discord_api, skills, state
+from . import bus, chat, skills, state
 from .registry import Agent, load_agents
 
 DEFAULT_TZ = "America/New_York"
@@ -47,20 +47,27 @@ def _days(schedule: dict) -> set[str]:
 
 
 def resolve_channel(agent: Agent, schedule: dict) -> str | None:
-    channel = str(schedule.get("channel") or agent.discord_channel or agent.name)
-    if discord_api.is_channel_id(channel):
+    channel = str(schedule.get("channel") or agent.channel or agent.name).lstrip("#")
+    if chat.is_channel_id(channel):
         return channel
-    return discord_api.channel_id_for(channel, agent=agent.name)
+    return chat.channel_id_for(channel, agent=agent.name)
 
 
 def enqueue(agent: Agent, schedule: dict, *, reason: str) -> dict | None:
     channel_id = resolve_channel(agent, schedule)
     if not channel_id:
-        _log(f"{agent.name}/{schedule['skill']}: can't find Discord channel '{schedule.get('channel')}'")
+        _log(f"{agent.name}/{schedule['skill']}: can't find {chat.name()} channel '{schedule.get('channel')}'")
     task = bus.enqueue(
         target_agent=agent.name,
         task_type="scheduled_skill",
-        payload={"skill": schedule["skill"], "room": agent.name, "channel_id": channel_id or "", "reason": reason},
+        payload={
+            "skill": schedule["skill"],
+            "room": agent.name,
+            "room_kind": "agent",
+            "members": [agent.name],
+            "channel_id": channel_id or "",
+            "reason": reason,
+        },
         source="scheduler",
         slack_channel=channel_id,
     )

@@ -19,9 +19,9 @@ jobs:
     name: Lint and project check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -60,7 +60,7 @@ jobs:
           echo "::error::FLY_API_TOKEN is set but the FLY_APP_NAME variable isn't. Run: gh variable set FLY_APP_NAME --body <your-app>"
           exit 1
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: env.FLY_API_TOKEN != ''
 
       - uses: superfly/flyctl-actions/setup-flyctl@master

@@ -1,0 +1,20 @@
+# Which agents work in which chat channels. Same file for Discord and Slack.
+# Guide: guides/HOW_TO_SET_UP_CHANNELS.md
+# Channel names: lowercase, no "#".
+
+# The main team chat. Every agent is here.
+#   "hello world" starts the meet-the-team chain.
+#   A message that names an agent ("diggs, look up ...") goes to that agent.
+#   Anything else goes to `lead`.
+team:
+  channels: [general, ai-team]
+  lead: atlas
+
+# Each agent's own channel is `channel:` in agents/<name>/agent.yaml.
+# Without it, the channel is the agent's name (#atlas, #diggs, ...).
+
+# Shared channels: only the agents listed work there.
+#   The first agent listed answers unless the message names another one on the list.
+#   "hello world" there introduces just those agents.
+shared:
+  # marketing: [atlas, quinn]

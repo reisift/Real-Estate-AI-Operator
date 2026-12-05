@@ -12,11 +12,11 @@ You are helping a **real estate operator** build an AI employee team. This file 
 | **Diggs** | Research | `datasift-record-lookup` (read-only DataSift record lookup) |
 | **Roma** | Sales Assistant | `lead-management-kpi-qa` (read-only Lead Management KPI + STAB'M QA report, scheduled 8:54 AM ET → `#roma`) |
 | **Quinn** | Operations | none |
-- The operator talks to them in **Discord** only. Agents chat and route on **Anthropic**; after a skill runs, the skill's A/B-picked model (often via OpenRouter) writes the reply.
+- The operator talks to them in **Discord or Slack** (`CHAT_PLATFORM`; rooms in `channels.yaml`). Agents chat and route on **Anthropic**; after a skill runs, the skill's A/B-picked model (often via OpenRouter) writes the reply.
 - **DataSift** is the one external system, used by Diggs's and Roma's skills, through `DATASIFT_API_KEY`.
 - Nothing else is wired up yet: no Slack, Google Drive, underwriting, or buyer finder.
 
-**How it runs:** `app/discord_gateway.py` (one bot per agent) → task bus (`app/bus.py`: memory locally, Supabase Postgres in the cloud) → `app/dispatcher.py` → `app/runner.py` → reply posted by that agent's bot. `app/scheduler.py` runs inside the dispatcher loop and enqueues each agent's `schedules:` (from `agent.yaml`) once per day.
+**How it runs:** `app/gateway.py` → `app/discord_gateway.py` (one bot per agent) or `app/slack_gateway.py` (one Socket Mode app posting as each agent) → `app/inbox.py` routes by room (`app/channels.py`) → task bus (`app/bus.py`: memory locally, Supabase Postgres in the cloud) → `app/dispatcher.py` → `app/runner.py` → reply posted as that agent through `app/chat.py` (`discord_api.py` / `slack_api.py`). Code outside the gateways must use `app/chat.py`, never a platform module directly. `app/scheduler.py` runs inside the dispatcher loop and enqueues each agent's `schedules:` (from `agent.yaml`) once per day.
 
 The runner builds each agent's system prompt from `agent.yaml` + root `TEAM.md` + `agents/<name>/CLAUDE.md` + any installed `SKILL.md`. Installed skills with an adapter in `app/skills.py` become Anthropic tools.
 
@@ -36,6 +36,8 @@ The runner builds each agent's system prompt from `agent.yaml` + root `TEAM.md` 
 | `guides/HOW_TO_CREATE_THE_DISCORD_BOTS.md` | Four bots, intents, permissions, channels |
 | `guides/API_KEYS_AND_SECRETS.md` | Where every key goes |
 | `guides/MAKE_IT_YOURS.md` | Per-user changes: Fly app name, Roma's time zone, test addresses, Roma `config.json` |
+| `guides/HOW_TO_CREATE_THE_SLACK_APP.md` | Slack setup: manifest, `SLACK_BOT_TOKEN` + `SLACK_APP_TOKEN`, invite the app |
+| `guides/HOW_TO_SET_UP_CHANNELS.md` + `channels.yaml` | Team chat name, own channels, shared channels (which agents answer where), both platforms |
 | `guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md` | User's own private repo (`upstream` = Bootcamp, `origin` = theirs); `.github/workflows/ci.yml` lints + `scripts/check.py` on every push, deploys `main` to Fly |
 | `guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md` | Supabase schema, Fly app, secrets via stdin (never printed), deploy, verify |
 | `guides/HOW_TO_ADD_A_SKILL.md` | Create a skill and add it to an agent (full walkthrough) |

@@ -1,6 +1,6 @@
 # AI Agent Team — Real Estate AI Operator Bootcamp
 
-**Start here.** You're setting up four AI employees (**Atlas, Diggs, Roma and Quinn**) that work inside your **DataSift** account and talk to you in **Discord**. You don't need to know how to code. An AI coding assistant does the technical work while you follow along and paste in your keys.
+**Start here.** You're setting up four AI employees (**Atlas, Diggs, Roma and Quinn**) that work inside your **DataSift** account and talk to you in **Discord or Slack** (you pick during setup). You don't need to know how to code. An AI coding assistant does the technical work while you follow along and paste in your keys.
 
 ---
 
@@ -57,13 +57,13 @@ The starter prompt then makes it **your own private repo** on your GitHub. Every
 |---|---|---|
 | **GitHub** ([github.com/signup](https://github.com/signup)), free | Your own private copy of the project, automatic checks and deploys | Yes |
 | **DataSift** with an Open API key | The data the team works on | Yes |
-| **Discord** (a server you own) | Where you talk to the team | Yes |
+| **Discord** (a server you own) **or Slack** (a workspace where you can add apps) | Where you talk to the team. Already on Slack at work? Use Slack. Otherwise Discord is free and simple. | One of them |
 | **Anthropic Console** ([platform.claude.com](https://platform.claude.com)) | The API key that powers the bots' replies | Yes |
 | **Claude Pro** or higher (or **Cursor**) | Your AI coding assistant | Yes |
 | **OpenRouter** ([openrouter.ai](https://openrouter.ai)) | Cheaper models for skills ([`reference/cost-savings.md`](reference/cost-savings.md)) | Optional |
 | **Supabase** + **Fly.io** | Running 24/7 in the cloud (about $10–15/month on Fly) | Optional, later |
 
-There are two different Anthropic things. Your **Claude plan** pays for the coding assistant you chat with. The **Anthropic API key** pays for the bots' replies in Discord. You need both. [`guides/TOOLS.md`](guides/TOOLS.md) explains every product in plain English.
+There are two different Anthropic things. Your **Claude plan** pays for the coding assistant you chat with. The **Anthropic API key** pays for the employees' replies in chat. You need both. [`guides/TOOLS.md`](guides/TOOLS.md) explains every product in plain English.
 
 **On your computer or in the cloud?** Start on your computer. The team works while a terminal window runs. Once Hello World works, move it to the cloud so it runs 24/7: [`guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md`](guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md).
 

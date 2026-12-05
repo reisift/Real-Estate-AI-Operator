@@ -1,4 +1,4 @@
-"""Web: health + task inspection. Never runs agents. Discord traffic comes in through app.discord_gateway.
+"""Web: health + task inspection. Never runs agents. Chat traffic (Discord or Slack) comes in through app.gateway.
 
   uvicorn app.main:app --host 0.0.0.0 --port 8080
 """
@@ -7,7 +7,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
-from . import bus, config
+from . import bus, channels, config
 from .registry import load_agents
 from .skills import tools_for
 
@@ -29,7 +29,10 @@ def health():
         "memory_bus": bus._use_memory(),
         "anthropic_key": bool(config.ANTHROPIC_API_KEY),
         "openrouter_key": bool(config.OPENROUTER_API_KEY),
+        "chat_platform": config.CHAT_PLATFORM,
         "discord_bots": sorted(n for n, t in config.DISCORD_BOT_TOKENS.items() if t),
+        "slack_tokens": bool(config.SLACK_BOT_TOKEN and config.SLACK_APP_TOKEN),
+        "channels": channels.load(),
     }
 
 
