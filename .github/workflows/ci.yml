@@ -1,4 +1,4 @@
-# Every push and pull request: lint + project check. Push to main: deploy to your Fly app.
+# Every push to main and every pull request: lint + project check. Push to main: deploy to your Fly app.
 # Setup (one time): guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md
 #   repo secret   FLY_API_TOKEN  (fly tokens create deploy -a <your-app> | gh secret set FLY_API_TOKEN)
 #   repo variable FLY_APP_NAME   (gh variable set FLY_APP_NAME --body <your-app>)
@@ -7,6 +7,7 @@ name: Check and deploy
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

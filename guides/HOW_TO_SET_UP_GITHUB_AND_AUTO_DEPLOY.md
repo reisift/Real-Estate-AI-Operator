@@ -27,7 +27,7 @@ Change `my-ai-team` to any name you like. Your repo is now at `https://github.co
 
 ## 2. Watch the first check run
 
-Open your repo on GitHub → **Actions** tab. The run **Check and deploy** starts on every push:
+Open your repo on GitHub → **Actions** tab. The run **Check and deploy** starts on every push to `main` and on every pull request:
 
 | Job | What it does |
 |---|---|
