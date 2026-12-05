@@ -1,4 +1,4 @@
-app = "re-ai-operator-bootcamp"
+app = "your-app-name"  # pick your own: guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md step 2
 primary_region = "iad"
 
 [build]

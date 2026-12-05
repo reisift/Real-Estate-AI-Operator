@@ -1,0 +1,81 @@
+# Every push and pull request: lint + project check. Push to main: deploy to your Fly app.
+# Setup (one time): guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md
+#   repo secret   FLY_API_TOKEN  (fly tokens create deploy -a <your-app> | gh secret set FLY_API_TOKEN)
+#   repo variable FLY_APP_NAME   (gh variable set FLY_APP_NAME --body <your-app>)
+# Without FLY_API_TOKEN the deploy job is skipped, so the checks still run on any copy of the repo.
+name: Check and deploy
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lint and project check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -r requirements.txt ruff==0.17.6
+
+      - name: Lint (ruff.toml)
+        run: ruff check . --output-format github
+
+      - name: Compile every Python file
+        run: python -m compileall -q app clients scripts Skills
+
+      - name: Project check (scripts/check.py)
+        run: python scripts/check.py
+
+  deploy:
+    name: Deploy to Fly
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: fly-deploy
+      cancel-in-progress: false
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      FLY_APP_NAME: ${{ vars.FLY_APP_NAME }}
+    steps:
+      - name: Skip when Fly isn't connected
+        if: env.FLY_API_TOKEN == ''
+        run: echo "::notice::No FLY_API_TOKEN secret on this repo, so nothing was deployed. See guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md"
+
+      - name: Need the app name
+        if: env.FLY_API_TOKEN != '' && env.FLY_APP_NAME == ''
+        run: |
+          echo "::error::FLY_API_TOKEN is set but the FLY_APP_NAME variable isn't. Run: gh variable set FLY_APP_NAME --body <your-app>"
+          exit 1
+
+      - uses: actions/checkout@v4
+        if: env.FLY_API_TOKEN != ''
+
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        if: env.FLY_API_TOKEN != ''
+
+      - name: fly deploy
+        if: env.FLY_API_TOKEN != ''
+        # --ha=false: exactly one machine per process. Two discord machines would answer every message twice.
+        run: flyctl deploy --remote-only --ha=false -a "$FLY_APP_NAME"
+
+      - name: Health check
+        if: env.FLY_API_TOKEN != ''
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS "https://$FLY_APP_NAME.fly.dev/health"; then exit 0; fi
+            sleep 10
+          done
+          echo "::error::https://$FLY_APP_NAME.fly.dev/health didn't answer after the deploy. Run: fly logs -a $FLY_APP_NAME"
+          exit 1

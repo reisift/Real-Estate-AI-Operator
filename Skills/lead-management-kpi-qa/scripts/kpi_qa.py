@@ -311,7 +311,6 @@ def phase_entered(events: list[dict], column_uuid: str, fallback: datetime | Non
 def diagnose(rec: dict, res: Resolver) -> tuple[str, str]:
     flags = set(rec["flags"])
     events = rec["events"]
-    expected = rec["expected_task"]
     expected_label = rec["expected_task_label"] or "the phase's preset"
     last_status = next((e for e in events if e.get("event_type") == "property.status.updated"), None)
     last_move = next((e for e in events if e.get("event_type") == "card.moved"), None)
@@ -516,7 +515,7 @@ def run_report(*, now: datetime | None = None, previous: dict | None = None, con
     # ── analyze ──
     lead_managers = set(cfg.get("lead_manager_user_ids") or [])
     records: list[dict] = []
-    for base, d in zip(scope, details):
+    for base, d in zip(scope, details, strict=True):
         rec = {**base, "events": d["events"], "notes": d["notes"]}
         srole = res.status_role(base["status"])
         prole = base["phase_role"]

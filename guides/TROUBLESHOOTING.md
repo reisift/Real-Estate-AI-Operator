@@ -1,0 +1,58 @@
+# Troubleshooting
+
+First move for anything: paste the error into your AI assistant and say "fix this, following CLAUDE.md." Below are the common ones and what they mean.
+
+---
+
+## Installing
+
+| You see | Fix |
+|---|---|
+| `python is not recognized` / `command not found: python` | Python isn't installed or isn't on your PATH. Reinstall from python.org and tick **Add python.exe to PATH** (Windows). On Mac, try `python3` instead of `python`. Close and reopen the terminal afterwards. |
+| `fly is not recognized` / `command not found: fly` | Close and reopen the terminal after installing the Fly CLI. Still missing? Rerun the install command from [the Bootcamp start page](../AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md). |
+| `.venv\Scripts\activate cannot be loaded because running scripts is disabled` (Windows) | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, answer `Y`, then try again. |
+| `pip install` fails building a package | Your Python is too old. Check with `python --version` (needs 3.12 or newer). |
+
+## Discord
+
+| You see | Fix |
+|---|---|
+| Bot shows offline | The gateway isn't running (`python -m app.discord_gateway`), or that bot's token in `.env` is wrong. Reset the token in the Developer Portal and paste it again. |
+| Bot is online but never replies | Turn on **Message Content Intent** for that bot (Developer Portal → Bot), and make sure the bot was invited to that channel with **Read Message History**. |
+| Only some employees introduce themselves on `hello world` | The missing ones have no token in `.env`, or weren't invited to `#general`. |
+| Roma's CSV doesn't show up | The Roma bot needs **Attach Files** in `#roma`. |
+| `PrivilegedIntentsRequired` / "requesting privileged intents" in the terminal | Message Content Intent is off on one of the bots. Turn it on in the Developer Portal → Bot. |
+
+## Keys
+
+| You see | Fix |
+|---|---|
+| `401` / `authentication_error` from Anthropic | Wrong `ANTHROPIC_API_KEY`, or no credits left at platform.claude.com → Billing. |
+| Replies work, but `/health` shows `openrouter_key: false`, or skills cost the same as Claude | `OPENROUTER_API_KEY` is missing or expired. Make a new key with **no expiry**. Locally, put it in `.env`. On Fly, push it again (README → Fly). |
+| Diggs says DataSift rejected the request | Wrong or revoked `DATASIFT_API_KEY`. Make a new Open API key in DataSift. |
+
+## Cloud (Supabase + Fly)
+
+| You see | Fix |
+|---|---|
+| `fly deploy`: app not found / not authorized | The app name in `fly.toml` (or after `-a`) isn't one you created, or it's still `your-app-name`. Change `app =` in `fly.toml` to yours ([`MAKE_IT_YOURS.md`](MAKE_IT_YOURS.md)) and run `fly apps create <your-name>`. |
+| Worker logs: `relation "tasks" does not exist` | `supabase/schema.sql` was never run. Ask your AI: "Run supabase/schema.sql on my Supabase project." |
+| Roma's report never posts on Fly | Check that the worker machine is running (`fly status`), that `/health` lists Roma's schedule, and that the `kv_state` table exists (it's in `schema.sql`). |
+| Supabase or Fly MCP shows "needs auth" or "failed" | Sign in again: `/mcp` → Authenticate (Claude Code), or Settings → Tools & MCP (Cursor). Then restart the editor. |
+| The AI can't see your Supabase project | You picked the wrong organization when signing in. Disconnect and sign in again, choosing the org your project is in. |
+
+## GitHub
+
+| You see | Fix |
+|---|---|
+| Red X on **Lint and project check** | Open the run and read the failed step. `scripts/check.py` says exactly what to run, e.g. `python scripts/install_skill.py <skill> <agent>` when an installed skill doesn't match `Skills/`. Run `ruff check .` and `python scripts/check.py` locally until both pass, then push again. |
+| **Deploy to Fly** says "No FLY_API_TOKEN secret" | Auto-deploy isn't connected yet: [`HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md`](HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md) step 3. |
+| **Deploy to Fly** fails with `unauthorized` | The deploy token is for a different app, or it expired. Rerun step 3's first command. |
+| `gh repo create`: "remote origin already exists" | Run `git remote rename origin upstream` first (step 1). |
+| `git push` asks for a password | Run `gh auth login`, then `gh auth setup-git`. |
+
+## Checking what's live
+
+- **On your computer:** the terminal running the gateway prints every message and error.
+- **On Fly:** `curl https://<your-app>.fly.dev/health` lists the employees, their skills, schedules, and which keys and bots are loaded. `fly logs -a <your-app>` shows errors.
+- **Run Roma's report now instead of waiting:** `python scripts/run_schedule_now.py roma lead-management-kpi-qa`. It takes a few minutes on a large account.

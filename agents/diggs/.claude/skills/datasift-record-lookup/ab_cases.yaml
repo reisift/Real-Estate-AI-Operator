@@ -3,18 +3,12 @@
 agent: diggs
 tool: datasift_record_lookup
 
-# Baseline = what the skill ran on before A/B. Candidates come from the
-# Artificial Analysis shortlist in reference/models.md (cheap, tool-capable).
+# Baseline = Claude on the Anthropic key. Candidate = the Artificial Analysis pick for this
+# task type, found with the steps in reference/models.md (2026-12-04: Muse Ember, index 36, $0.14/task).
+task_type: Look up / summarize
 baseline: anthropic:claude-sonnet-4-6
 candidates:
-  - anthropic:claude-sonnet-5-5
-  - anthropic:claude-haiku-5-5
-  - openrouter:anthropic/claude-haiku-5.5
-  - openrouter:openai/gpt-6-luna
   - openrouter:meta/muse-ember
-  - openrouter:deepseek/deepseek-v4.1-flash-1017
-  - openrouter:minimax/minimax-m3.1-flash
-  - openrouter:xiaomi/mimo-v2.6-flash
 
 cases:
   - name: full address, spelled out

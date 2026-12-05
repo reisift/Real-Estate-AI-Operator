@@ -1,12 +1,13 @@
 # Shared documentation (all AI employees)
 
-Every agent (**Atlas, Diggs, Roma, Quinn, Candyman**) should treat this folder as the **team library**. Skills add playbooks; this folder holds **shared product docs** everyone must follow.
+Every agent (**Atlas, Diggs, Roma, Quinn**) should treat this folder as the **team library**. Skills add playbooks; this folder holds **shared product docs** everyone must follow.
 
 | Doc | What it is |
 |-----|------------|
 | [`datasift-api.md`](datasift-api.md) | The single DataSift reference — portal URL, auth via env secrets, rules for all agents |
 | [`models.md`](models.md) | Which LLM runs each skill. Artificial Analysis picks, OpenRouter, A/B rule |
-| [`API_KEYS_AND_SECRETS.md`](../API_KEYS_AND_SECRETS.md) | Where keys live (Fly / `.env`) |
+| [`cost-savings.md`](cost-savings.md) | Savings table: each skill's A/B winner vs Claude, auto-updated by `--apply` |
+| [`API_KEYS_AND_SECRETS.md`](../guides/API_KEYS_AND_SECRETS.md) | Where keys live (Fly / `.env`) |
 
 **Live skills:** `Skills/datasift-record-lookup` (Diggs — read-only CRM record lookup).
 

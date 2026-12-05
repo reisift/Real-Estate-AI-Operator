@@ -31,7 +31,11 @@ def _conn():
     conn = bus._pg()
     if not _ready:
         with conn.cursor() as cur:
-            cur.execute(_DDL)
+            # Look first: Postgres checks CREATE on the schema even for "if not exists", and app
+            # roles (Supabase bootcamp_app) usually can't create tables. supabase/schema.sql has it.
+            cur.execute("select to_regclass('kv_state') is not null as present")
+            if not cur.fetchone()["present"]:
+                cur.execute(_DDL)
         conn.commit()
         _ready = True
     return conn

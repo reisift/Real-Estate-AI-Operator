@@ -1,0 +1,106 @@
+# The tools, in plain English
+
+Every product this project uses: what it is, what it does here, and roughly what it costs. Prices are approximate as of December 2026 and change often, so check each site.
+
+---
+
+## The big picture
+
+```text
+You type in Discord
+   → your AI employees (this code) read the message
+   → they think using Claude (Anthropic API key) or a cheaper model (OpenRouter)
+   → they pull data from DataSift
+   → they reply in Discord
+
+Where the code runs:  your computer (to start)  or  Fly.io (24/7 in the cloud)
+Where the to-do list lives:  memory (on your computer)  or  Supabase (in the cloud)
+
+How you build and change it:  an AI coding assistant (Claude Code or Cursor) that edits these files for you
+```
+
+---
+
+## Things the AI employees use
+
+### DataSift
+**What:** your CRM, where your leads, properties, owners, tasks and boards live.
+**Here:** Diggs looks up property records. Roma runs the daily Lead Management KPI and QA report. Both are **read-only**, so nothing in your account gets changed.
+**Account:** your DataSift account → create an **Open API key**. That's `DATASIFT_API_KEY`.
+**Docs:** [developers.datasift.ai](https://developers.datasift.ai/)
+
+### Discord
+**What:** a free chat app, like Slack.
+**Here:** it's the office. Each employee is a separate Discord **bot** with its own channel (`#atlas`, `#diggs`, `#roma`, `#quinn`), and they all share `#general`.
+**Account:** free. You create a server, then make four bot "applications" in the [Developer Portal](https://discord.com/developers/applications). Each bot gives you a token (`DISCORD_BOT_TOKEN_ATLAS`, and so on).
+**Cost:** free.
+
+### Anthropic API (Claude)
+**What:** the company that makes Claude. The **API** is how a program (not a person) talks to Claude.
+**Here:** every employee thinks and writes with Claude. This is the default brain and the backup brain.
+**Account:** [platform.claude.com](https://platform.claude.com) → API Keys. That's `ANTHROPIC_API_KEY`. You prepay credits.
+**Cost:** pay per use. A chat reply is usually 1–5 cents. $10 of credit lasts a long time while you're testing.
+
+> **The API key is not your Claude subscription.** Your Claude Pro or Max plan is for *you* chatting with Claude, including Claude Code. The API key is for the *bots*. They're billed separately, and you need both.
+
+### OpenRouter (optional)
+**What:** one account that gives you access to hundreds of AI models from many companies.
+**Here:** after a skill runs, a cheaper model writes the reply, picked by an A/B test against Claude. Today that saves 96–97% on the skill step ([`reference/cost-savings.md`](../reference/cost-savings.md)). Without this key, everything runs on Claude and still works.
+**Account:** [openrouter.ai/keys](https://openrouter.ai/keys). That's `OPENROUTER_API_KEY`. When you create the key, **don't set an expiry**, or the savings stop when it runs out.
+**Cost:** pay per use, usually fractions of a cent per reply.
+
+### Artificial Analysis
+**What:** a free website that ranks AI models on quality, speed and price.
+**Here:** it's where we look up the candidate model for each new skill before A/B testing it ([`reference/models.md`](../reference/models.md)). Nothing to install or sign up for.
+**Site:** [artificialanalysis.ai](https://artificialanalysis.ai/models)
+
+---
+
+## Where it runs (cloud, optional)
+
+On your computer, the whole team runs from one terminal window. It stops when you close that window or your computer sleeps. To run it 24/7, you need these two:
+
+### Supabase
+**What:** a hosted database (Postgres).
+**Here:** the team's shared to-do list. Every Discord message becomes a "task" row that a worker picks up, so nothing gets lost if a machine restarts. It also remembers that Roma already posted today's report.
+**Setup:** create a project, then run `supabase/schema.sql` once. Your AI can do this for you through the Supabase connection (MCP) your setup guide adds.
+**Cost:** the free tier is plenty.
+
+### Fly.io
+**What:** a hosting company that runs your code on its servers.
+**Here:** it runs three small machines: `web` (a health-check page), `worker` (the employees and the daily schedule) and `discord` (the bots listening for messages).
+**Setup:** [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md). Install the `fly` command (see [the Bootcamp start page](../AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md)), run `fly auth login`, then deploy. Your keys go into **Fly secrets**, never into the code.
+**Cost:** about $10–15 a month for the three machines. Needs a credit card.
+
+---
+
+## The AI coding assistant (how you build it)
+
+You don't write code. You tell an AI assistant what you want, and it reads and edits the files in this folder and runs the commands. Pick one ([the Bootcamp start page](../AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md) → Step 0):
+
+| Tool | What it is | Cost |
+|---|---|---|
+| **VS Code + Claude Code extension** (recommended) | Free code editor from Microsoft, with Anthropic's Claude Code built into a side panel. | VS Code is free. Claude Code needs Claude Pro (about $20/mo) or higher. |
+| **Claude desktop app → Code tab** | The Claude app you may already have. The **Code** tab is Claude Code with no editor around it. | Claude Pro or higher |
+| **Cursor** | A code editor with AI built in, based on VS Code. | Free tier; Pro about $20/mo |
+
+All three read `CLAUDE.md` in this folder. That's the instruction file that tells the AI how this project works and what not to break.
+
+### MCP: plugging the AI into your accounts
+**What:** MCP (Model Context Protocol) lets your AI coding assistant use outside services directly. With Supabase connected, you can say "run the schema on my Supabase project" and it does it. You don't copy and paste SQL.
+**Here:** this folder ships with Supabase and Fly already listed in `.mcp.json`, which every form of Claude Code reads. Cursor users paste the same two lines into Cursor's settings ([`SETUP_CURSOR.md`](SETUP_CURSOR.md)). Each person signs in with their **own** account the first time, through a browser window. No keys are stored in these files.
+- **Supabase MCP:** creates tables, runs SQL, checks logs.
+- **Fly MCP:** checks app status, logs and machines. Deploying still uses the `fly` command in the terminal, which your AI runs for you.
+
+---
+
+## The pieces inside this folder
+
+| Thing | What it is |
+|---|---|
+| **Python** | The programming language this project is written in. You install it once. |
+| **`.env`** | A file on your computer that holds your keys. It never gets shared or uploaded. You make it from `.env.example`. |
+| **Agent** (`agents/<name>/`) | One employee: name, role, personality, channel. |
+| **Skill** (`Skills/<name>/`) | One job an employee knows how to do, like "look up a record" or "run the KPI report". [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) |
+| **Schedule** | A skill that runs on its own at a set time, like Roma's report every morning. Set in `agents/<name>/agent.yaml`. |
+| **`CLAUDE.md`** | Instructions for the AI coding assistant. Each agent also has its own `CLAUDE.md`, which is that employee's job description. |

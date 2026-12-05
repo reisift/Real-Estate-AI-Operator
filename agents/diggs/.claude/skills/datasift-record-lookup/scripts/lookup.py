@@ -430,7 +430,7 @@ def main() -> int:
             "found": False,
             "error": "auth",
             "detail": str(e),
-            "fix": "Set DATASIFT_API_KEY (Fly secret or local .env). See API_KEYS_AND_SECRETS.md.",
+            "fix": "Set DATASIFT_API_KEY (Fly secret or local .env). See guides/API_KEYS_AND_SECRETS.md.",
         }, indent=2))
         return 2
     except CRMError as e:

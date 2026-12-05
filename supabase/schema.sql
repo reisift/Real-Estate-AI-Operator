@@ -45,12 +45,16 @@ create table if not exists events (
 );
 
 -- Scheduler run claims (one post per schedule per day) and day-over-day skill state.
--- app/state.py also creates it on first use.
+-- app/state.py creates it on first use only if the app's role may create tables.
 create table if not exists kv_state (
   key        text primary key,
   value      jsonb,
   updated_at timestamptz not null default now()
 );
+-- If the app connects as its own role (e.g. bootcamp_app), mirror the tasks table:
+--   alter table kv_state enable row level security;
+--   grant select, insert, update, delete on kv_state to bootcamp_app;
+--   create policy app_all on kv_state for all to bootcamp_app using (true) with check (true);
 
 create or replace function claim_task(p_agent text, p_worker text)
 returns setof tasks
@@ -86,8 +90,7 @@ insert into agents (name, cwd, display_name, slack_channel, description) values
   ('atlas', 'agents/atlas', 'Atlas', '#atlas', 'Analysis'),
   ('diggs', 'agents/diggs', 'Diggs', '#diggs', 'Research'),
   ('roma',  'agents/roma',  'Roma',  '#roma', 'Sales Assistant'),
-  ('quinn', 'agents/quinn', 'Quinn', '#quinn', 'Operations'),
-  ('candyman', 'agents/candyman', 'Candyman', '#candyman', 'Dispositions')
+  ('quinn', 'agents/quinn', 'Quinn', '#quinn', 'Operations')
 on conflict (name) do update
   set cwd = excluded.cwd,
       display_name = excluded.display_name,

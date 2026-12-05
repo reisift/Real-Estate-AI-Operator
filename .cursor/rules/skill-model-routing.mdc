@@ -10,9 +10,9 @@ Building a skill, changing one, or adding one to an agent? Follow `reference/mod
 1. Build the skill in `Skills/<skill>/` (plus its adapter in `app/skills.py`).
 2. Find the Artificial Analysis pick for the skill's task type using the steps in `reference/models.md`. Check https://artificialanalysis.ai/leaderboards/models live, not from memory.
 3. Write `Skills/<skill>/ab_cases.yaml` with `task_type`, `baseline` (Claude via Anthropic), `candidates` (the Artificial Analysis pick on OpenRouter), and cases with checks.
-4. Run `python scripts/ab_test_skill.py <skill> --apply` (add `--tool-cache` for slow skills). It writes `model.primary` and `model.fallback` into `SKILL.md`, logs a row in `reference/models.md`, and deletes its scratch in `ab-testing/`. Never create other A/B folders or files; everything temporary goes in `ab-testing/`.
+4. Run `python scripts/ab_test_skill.py <skill> --apply` (add `--tool-cache` for slow skills). It writes `model.primary` and `model.fallback` into `SKILL.md`, logs a row in `reference/models.md`, updates the savings table in `reference/cost-savings.md`, and deletes its scratch in `ab-testing/`. Never create other A/B folders or files; everything temporary goes in `ab-testing/`.
 5. Install only with `python scripts/install_skill.py <skill> <agent>`. Never copy skill folders into `agents/*/.claude/skills/` by hand.
 6. Show the operator the cost comparison before deploying.
-7. Full walkthrough for humans: `HOW_TO_ADD_A_SKILL.md`.
+7. Full walkthrough for humans: `guides/HOW_TO_ADD_A_SKILL.md`.
 
 Agent-level chat stays on Claude (`ANTHROPIC_API_KEY`). Model choice happens at the skill level only. A skill without `model.primary` is switched off at runtime.

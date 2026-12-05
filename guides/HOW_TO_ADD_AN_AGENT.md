@@ -1,6 +1,6 @@
-# Real Estate AI Operator Bootcamp — Adding a team member
+# How to add an agent (a new employee)
 
-How to add a new AI employee next to Atlas, Diggs, Roma, Quinn, and Candyman.
+How to add a new AI employee next to Atlas, Diggs, Roma, and Quinn. The example below hires **Casey**. Easiest way: tell your AI "Add a new employee named `<name>`, role `<role>`, following guides/HOW_TO_ADD_AN_AGENT.md." It does steps 1, 2 and 5. You do the Discord part (step 3).
 
 Add a person when a job is big enough to deserve its own owner. Smaller capabilities are **skills** under an existing employee — see [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md).
 
@@ -28,7 +28,7 @@ introduction: >
   Casey (Acquisitions). Right now I'm a clean slate you can talk to.
 next_teammate: null          # who speaks after Casey in Hello World (null = last)
 model: claude-sonnet-4-6     # Casey's chat/routing model (Anthropic). Skills pick their own.
-schedules: []                # optional, see section 5
+schedules: []                # optional: guides/HOW_TO_SCHEDULE_A_SKILL.md
 ```
 
 `CLAUDE.md`: copy a blank-slate agent's file (e.g. `agents/quinn/CLAUDE.md`) and change the name and role.
@@ -41,42 +41,31 @@ schedules: []                # optional, see section 5
 | `app/hello.py` | Add the name to `CHAIN` where Casey should speak in Hello World |
 | `agents/<previous>/agent.yaml` | Point the previous speaker's `next_teammate` at `casey`, and set Casey's `next_teammate` to whoever followed them. The last intro line ("Casey, you're up.") is in each `introduction`, so update that text too. |
 | `TEAM.md` | Add a row to **Employees** |
-| `.env.example` + `API_KEYS_AND_SECRETS.md` | Add `DISCORD_BOT_TOKEN_CASEY` |
+| `.env.example` + [`API_KEYS_AND_SECRETS.md`](API_KEYS_AND_SECRETS.md) | Add `DISCORD_BOT_TOKEN_CASEY` |
 | `supabase/schema.sql` | Add Casey to the `agents` seed |
 
 `app/registry.py` auto-loads `agents/*/agent.yaml`; the dispatcher claims by agent name and the scheduler reads `schedules:`. No other code changes are needed.
 
 ## 3. Discord
 
-1. New application "Casey" in the [developer portal](https://discord.com/developers/applications). Bot → Reset Token, **Message Content Intent** on.
-2. Invite it with the same permissions as the others (see `README.md`, integer `70643726273536`). If Casey will post scheduled reports with files and you want them threaded, add **Create Public Threads** (integer `70678086011904`); without it the file posts right under the report.
-3. Create `#casey` and invite the bot. Invite it to `#general` too for Hello World.
-4. Set `DISCORD_BOT_TOKEN_CASEY` in `.env`, and on Fly:
-   `fly secrets set DISCORD_BOT_TOKEN_CASEY=... -a re-ai-operator-bootcamp` (restarts the machines).
+1. Create the bot exactly like the first four: [`HOW_TO_CREATE_THE_DISCORD_BOTS.md`](HOW_TO_CREATE_THE_DISCORD_BOTS.md) steps 1–2 (Message Content Intent on, same permissions). If Casey will post scheduled reports with files and you want them threaded, add **Create Public Threads**.
+2. Create `#casey` and invite the bot. Invite it to `#general` too for Hello World.
+3. Paste the token into `.env` after `DISCORD_BOT_TOKEN_CASEY=`.
+4. Cloud only: send it to Fly without printing it (this restarts the machines):
+   - Windows: `Select-String -Path .env -Pattern '^DISCORD_BOT_TOKEN_CASEY=' | ForEach-Object { $_.Line } | fly secrets import -a <your-app>`
+   - Mac: `grep '^DISCORD_BOT_TOKEN_CASEY=' .env | fly secrets import -a <your-app>`
 
 ## 4. Hello World
 
 `hello world` / `meet the team` in `#general` walks `CHAIN` in `app/hello.py`. Each agent posts its own `introduction` from `agent.yaml`. No LLM call, so it works before any skill exists. Keep each intro to one or two sentences: name, role, what they do today, then hand to `next_teammate`.
 
-## 5. Scheduled skills (optional)
+## 5. Give Casey a job
 
-When one of Casey's skills should run on its own at a time of day, add it to `schedules:`:
+A new employee starts as a blank slate who can chat. Teach them skills: [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md). Have one run on its own every day: [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md).
 
-```yaml
-schedules:
-  - skill: some-skill            # folder name under agents/casey/.claude/skills/
-    at: "07:30"                  # 24h clock
-    timezone: America/New_York   # default
-    days: [mon, tue, wed, thu, fri]   # default every day
-    channel: casey               # Discord channel name or id to post in
-```
+## 6. Go live and prove it
 
-- The dispatcher's scheduler (`app/scheduler.py`) checks every 20 seconds and fires each schedule **once per day** (claimed in the `kv_state` table, so several workers never double-post). If the worker was down at the time, it still fires within 2 hours.
-- Only **active** skills fire: installed with `scripts/install_skill.py` and routed (`model.primary` in `SKILL.md`). Inactive ones log a warning and are skipped.
-- A scheduled run calls the skill's tool directly, then the skill's model writes the agent's summary. Long runs go on their own thread so chat keeps working.
-- See every schedule: `python scripts/run_schedule_now.py --list`. Fire one now: `python scripts/run_schedule_now.py casey some-skill`.
-
-## 6. Prove it
+Restart `python -m app.discord_gateway`. In the cloud, `git push` (with [auto-deploy](HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md)) or `fly deploy --ha=false -a <your-app>`. Then:
 
 - [ ] `GET /health` lists `casey`, its tools, and the bot under `discord_bots`
 - [ ] A message in `#casey` gets a reply

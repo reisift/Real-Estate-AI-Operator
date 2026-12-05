@@ -7,7 +7,9 @@ Two reference builds to copy:
 | Skill | Owner | Shape |
 |---|---|---|
 | `Skills/datasift-record-lookup` | Diggs | **On demand.** Operator asks, agent calls the tool, model summarizes the result. |
-| `Skills/lead-management-kpi-qa` | Roma | **Scheduled report.** Script does all the math and renders the dashboard; the model only writes a short summary on top. Runs daily at 8:54 AM ET. |
+| `Skills/lead-management-kpi-qa` | Roma | **Scheduled report.** Script does all the math and renders the dashboard; the model only writes a short summary on top. Runs every morning. |
+
+Easiest way: describe the job to your AI and say "Build this as a new skill for `<employee>` following guides/HOW_TO_ADD_A_SKILL.md." This page is what it follows, and what you check its work against.
 
 ---
 
@@ -31,7 +33,7 @@ Shared API code (DataSift client, throttling) lives in `clients/`, never inside 
 
 ### 1. Pick the owner
 
-One agent per skill. Check `TEAM.md` for who does what. If the job doesn't fit anyone, that's a new employee: [`ADDING_A_TEAM_MEMBER.md`](ADDING_A_TEAM_MEMBER.md).
+One agent per skill. Check `TEAM.md` for who does what. If the job doesn't fit anyone, that's a new employee: [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md).
 
 ### 2. Write the script
 
@@ -40,7 +42,7 @@ One agent per skill. Check `TEAM.md` for who does what. If the job doesn't fit a
 - Expose one function that returns a JSON-serializable dict (`build_dossier(address)`, `run_safely()`).
 - Keep a CLI (`argparse`) so you can run it without Discord.
 - Read keys from the environment (`DATASIFT_API_KEY`, ...). Never hardcode or print them.
-- DataSift: use `clients/datasift_crm.py`, read `reference/datasift-api.md`, and check https://developers.datasift.ai/ before adding a call. Don't invent endpoints.
+- DataSift: use `clients/datasift_crm.py`, read [`reference/datasift-api.md`](../reference/datasift-api.md), and check https://developers.datasift.ai/ before adding a call. Don't invent endpoints.
 - **If the job is counting and rules** (reports, audits, KPIs): do all of it in the script, including rendering the final dashboard. The model should never retype a number.
 - On API/auth failure, return a clear failure result instead of raising, so the agent can say "it didn't run" honestly.
 
@@ -118,7 +120,7 @@ cases:
     checks: [tool_called, no_invented_numbers, { max_chars: 900 }]
 ```
 
-Picking the candidate (full steps in [`reference/models.md`](reference/models.md)): decide the task type, take the minimum Intelligence Index for it, keep models OpenRouter serves with tool support, rank by intelligence per dollar on https://artificialanalysis.ai/leaderboards/models. Check it live, not from memory.
+Picking the candidate (full steps in [`reference/models.md`](../reference/models.md)): decide the task type, take the minimum Intelligence Index for it, keep models OpenRouter serves with tool support, rank by intelligence per dollar on https://artificialanalysis.ai/leaderboards/models. Check it live, not from memory.
 
 ### 6. A/B test and route it
 
@@ -130,7 +132,7 @@ python scripts/ab_test_skill.py <skill> --apply --tool-cache     # slow skills: 
 
 - Needs `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY` in `.env`.
 - Every model answers from the same cached tool result. The cheapest model that matches Claude's pass rate wins.
-- `--apply` writes `model.primary` / `model.fallback` into `SKILL.md`, logs one row in `reference/models.md`, and **deletes its scratch files**. Everything temporary lives in one gitignored folder, `ab-testing/`. A report-only run or a refused `--apply` leaves the report there so you can read the failures.
+- `--apply` writes `model.primary` / `model.fallback` and a savings comment into `SKILL.md`, logs one row in `reference/models.md`, updates the savings table in `reference/cost-savings.md`, and **deletes its scratch files**. Everything temporary lives in one gitignored folder, `ab-testing/`. A report-only run or a refused `--apply` leaves the report there so you can read the failures.
 - `--apply` refuses if Claude itself fails the checks (fix the prompt or the checks) or a candidate never actually answered (usually a bad/expired OpenRouter key: the log shows `401`).
 
 ### 7. Install it on the agent
@@ -152,46 +154,41 @@ Never give an agent a capability in its docs that it doesn't actually have.
 
 ### 9. Schedule it (optional)
 
-```yaml
-# agents/<owner>/agent.yaml
-schedules:
-  - skill: <skill>
-    at: "08:54"                  # 24h clock
-    timezone: America/New_York   # default
-    days: [mon, tue, wed, thu, fri, sat, sun]   # default every day
-    channel: roma                # Discord channel name or id
-```
-
-The scheduler inside the dispatcher fires it once per day (claimed in `kv_state`, so it never double-posts) and catches up within 2 hours if the worker was down. Only installed + routed skills fire. Details: [`ADDING_A_TEAM_MEMBER.md`](ADDING_A_TEAM_MEMBER.md) section 5.
+To have it run on its own at a time of day: [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md).
 
 ### 10. Secrets
 
-New env var? Add it to `.env.example`, `API_KEYS_AND_SECRETS.md`, and Fly without printing it:
+New env var? Add it to `.env.example`, [`API_KEYS_AND_SECRETS.md`](API_KEYS_AND_SECRETS.md), and Fly without printing it:
 
 ```powershell
-Select-String -Path .env -Pattern '^MY_NEW_KEY=' | ForEach-Object { $_.Line } | fly secrets import -a re-ai-operator-bootcamp
+# Windows
+Select-String -Path .env -Pattern '^MY_NEW_KEY=' | ForEach-Object { $_.Line } | fly secrets import -a <your-app>
+```
+
+```bash
+# Mac
+grep '^MY_NEW_KEY=' .env | fly secrets import -a <your-app>
 ```
 
 ### 11. Deploy and prove it
 
-```powershell
-fly deploy -a re-ai-operator-bootcamp
-curl https://re-ai-operator-bootcamp.fly.dev/health     # tool listed under the owner; schedule listed
+Run the same checks GitHub runs (`ruff check .` and `python scripts/check.py`), then commit and `git push`. With [auto-deploy](HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md) that deploys too. Without it:
+
+```text
+fly deploy --ha=false -a <your-app>
+curl https://<your-app>.fly.dev/health     # tool listed under the owner; schedule listed
 ```
 
 - Ask for it in the owner's Discord channel.
-- Scheduled: force a run now with
-  `fly ssh console -a re-ai-operator-bootcamp --process-group worker -C "python scripts/run_schedule_now.py <owner> <skill>"`
-  (locally: `python scripts/run_schedule_now.py <owner> <skill>`).
+- Scheduled: force a run now ([`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md) → step 3).
+
+Running only on your computer? Skip the Fly lines: restart `python -m app.discord_gateway` and test in Discord.
 
 ---
 
-## Moving a skill to another agent
+## Moving a skill to another employee
 
-1. Change `agent:` in `ab_cases.yaml`. Rerun step 6 only if the new owner's prompt changes how the reply is written.
-2. `python scripts/install_skill.py <skill> <new-owner>`, then delete `agents/<old-owner>/.claude/skills/<skill>/`.
-3. Move the `schedules:` entry and the `CLAUDE.md` section; update `TEAM.md`.
-4. Deploy.
+[`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md).
 
 ## Checklist
 
@@ -202,5 +199,6 @@ curl https://re-ai-operator-bootcamp.fly.dev/health     # tool listed under the 
 - [ ] Installed with `scripts/install_skill.py`
 - [ ] Owner's `CLAUDE.md`, `TEAM.md`, intro updated
 - [ ] Scheduled (if needed) and force-run once
-- [ ] New secrets in `.env.example`, `API_KEYS_AND_SECRETS.md`, Fly
-- [ ] Deployed; `/health` shows it; tested in Discord
+- [ ] New secrets in `.env.example`, `guides/API_KEYS_AND_SECRETS.md`, Fly
+- [ ] `ruff check .` and `python scripts/check.py` pass
+- [ ] Pushed (GitHub check green), deployed; `/health` shows it; tested in Discord

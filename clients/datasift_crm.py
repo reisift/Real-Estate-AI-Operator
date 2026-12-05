@@ -90,10 +90,10 @@ class CRMClient:
         except urllib.error.HTTPError as e:
             body_txt = e.read().decode("utf-8", "replace")[:400]
             if e.code == 401:
-                raise DataSiftAuthError(f"DataSift rejected the API key on {method} {path}. {body_txt}")
-            raise CRMError(f"HTTP {e.code} on {method} {path}: {body_txt}")
+                raise DataSiftAuthError(f"DataSift rejected the API key on {method} {path}. {body_txt}") from e
+            raise CRMError(f"HTTP {e.code} on {method} {path}: {body_txt}") from e
         except urllib.error.URLError as e:
-            raise CRMError(f"Network error on {method} {path}: {e}")
+            raise CRMError(f"Network error on {method} {path}: {e}") from e
 
     # ---------- search ----------
 

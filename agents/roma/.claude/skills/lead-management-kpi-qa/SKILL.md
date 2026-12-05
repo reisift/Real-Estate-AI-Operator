@@ -3,7 +3,8 @@ name: lead-management-kpi-qa
 description: "Roma's daily 8:54 AM Lead Management KPI and QA check. Counts and buckets every lead on the DataSift Lead Management board, STAB'Ms each one, scores yesterday's follow-up, and posts the dashboard to #roma."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
 # rules in reference/models.md
-# A/B result: reference/models.md log, 2026-12-04.
+# A/B result 2026-12-04: 97% cheaper on the skill step than anthropic:claude-sonnet-4-6 (69% whole run).
+# Savings table: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:meta/muse-ember
   fallback: anthropic:claude-sonnet-4-6
@@ -11,7 +12,7 @@ model:
 
 # Lead Management KPI and QA Skill
 
-**Owner:** Roma (Tyler's lead management agent)
+**Owner:** Roma (the lead management agent)
 **Runs:** every day at 8:54 AM America/New_York, unattended (schedule lives in `agents/roma/agent.yaml`)
 **Delivers:** Roma's summary + the dashboard in `#roma` (plus the flagged-records CSV in a thread, or right under it if the bot can't open threads)
 **Mode:** read-only. Roma reports and recommends fixes. She never changes a status, task, assignee, board or note in this skill.
@@ -157,7 +158,7 @@ From the Lead Management board cards:
    - No Contact New Lead (daily)
    - Nurture New Lead (weekly)
    - Any other unqualified status the config lists, each on its own line
-   Also show the **mix** against Tyler's healthy steady state: about 5% New Lead, 25% No Contact, 70% Nurture (of New Lead + Unqualified). Call it out only when No Contact is above about 30% or the No Contact count reaches the warning threshold (default 30 records). That means the team is slipping.
+   Also show the **mix** against the Bootcamp's healthy steady state: about 5% New Lead, 25% No Contact, 70% Nurture (of New Lead + Unqualified). Call it out only when No Contact is above about 30% or the No Contact count reaches the warning threshold (default 30 records). That means the team is slipping.
 4. **Qualified breakdown:** Cold, Warm, Hot.
 
 ### 4.3 STAB'M every lead
@@ -173,7 +174,7 @@ Run this on **every** card on the Lead Management board, every orphan lead and e
 - `MISSING_TASK`: zero open tasks. This is the most important flag in the report. "Leads Missing Tasks" must be zero.
 - `DUPLICATE_TASKS`: two or more open tasks. Matches the QC Boards "2+ tasks" filter.
 - `WRONG_TASK`: the one open task isn't the expected preset for the phase. Example: a Hot phase card with a COLD Follow-Up task, or a Cold card still carrying Call New Lead. When status and phase disagree, say which one the task matches. That's the clue to what happened.
-- `CUSTOM_TASK`: the open task isn't from a preset (free-typed name like "call in 45 days"). Tyler's rule: use presets, never custom tasks, or filters stop working. Match on the normalized title (section 6.1), so an older copy of a renamed preset doesn't count.
+- `CUSTOM_TASK`: the open task isn't from a preset (free-typed name like "call in 45 days"). Bootcamp rule: use presets, never custom tasks, or filters stop working. Match on the normalized title (section 6.1), so an older copy of a renamed preset doesn't count.
 - `OVERDUE_TASK`: the open task's due date has passed. Report the count by bucket, not every record, unless it's a New Lead.
 - `NEW_LEAD_NOT_CALLED`: New Lead bucket, Call New Lead task overdue, and **no call attempt since the card entered the New Lead phase**. List every one by address. Speed to lead is the whole game.
 - `NEW_LEAD_CALLED_NOT_MOVED`: New Lead bucket, Call New Lead task overdue, but there **is** a call attempt since it entered New Lead. Someone dialed and never moved the card to No Contact or a qualified phase. Different problem, different fix.
@@ -187,7 +188,7 @@ Run this on **every** card on the Lead Management board, every orphan lead and e
 - `ORPHAN_LEAD`: lead status, not on any board.
 - `ON_BOTH_BOARDS`: on Lead Management and Acquisitions at the same time.
 - `STALE_NO_CONTACT`: in the No Contact New Lead phase longer than `no_contact_max_days` (default 5). It should have been moved to Nurture by hand. Use the date it entered the phase from the activity log.
-- `STALE_HOT`: in the Hot phase longer than `hot_max_days` (default 30) with no send to Acquisitions. Tyler's rule: demote it.
+- `STALE_HOT`: in the Hot phase longer than `hot_max_days` (default 30) with no send to Acquisitions. Bootcamp rule: demote it.
 - `NEEDS_REVIEW_WAITING`: in Needs Review and its Send Back to LM task is overdue.
 
 **M – Messages**
@@ -196,7 +197,7 @@ Run this on **every** card on the Lead Management board, every orphan lead and e
 
 ### 4.4 Diagnose, don't just flag
 
-For every record with a Status, Task or Board flag, Roma reads that record's activity log (last 30 days, newest first) and writes **one line** on what most likely happened and the fix, the way Tyler does it in the STAB'M video. Use these patterns:
+For every record with a Status, Task or Board flag, Roma reads that record's activity log (last 30 days, newest first) and writes **one line** on what most likely happened and the fix, the way the STAB'M video teaches it. Use these patterns:
 
 | What the log shows | Likely cause | Suggested fix |
 |---|---|---|
@@ -207,7 +208,7 @@ For every record with a Status, Task or Board flag, Roma reads that record's act
 | Moved to a terminal phase, still on the board | CLEAR sequence didn't finish | Remove the card |
 | No call events ever, status set by hand | Never worked | Reset to New Lead so it gets called |
 
-Tyler's guidance on the fix: when unsure, the safe move is "set status to New Lead, then move to the right phase." Worst case the lead gets re-called and re-qualified, which is fine. Roma **recommends** it; she doesn't do it.
+Bootcamp guidance on the fix: when unsure, the safe move is "set status to New Lead, then move to the right phase." Worst case the lead gets re-called and re-qualified, which is fine. Roma **recommends** it; she doesn't do it.
 
 ---
 
@@ -240,7 +241,7 @@ Report, for **New Lead, Unqualified and Qualified** separately:
 
 Then the total: **leads followed up yesterday** (unique records across all buckets).
 
-Also show for context, one line: **tasks that were due in the window** (by bucket) vs **completed**, so Tyler can see whether the queue got cleared. The end-of-day standard is: everything overdue or due today is completed or rescheduled.
+Also show for context, one line: **tasks that were due in the window** (by bucket) vs **completed**, so the operator can see whether the queue got cleared. The end-of-day standard is: everything overdue or due today is completed or rescheduled.
 
 ### 5.4 Tasks completed without a call attempt
 
@@ -279,7 +280,7 @@ Pull into `snapshot-YYYY-MM-DD.json`:
 
 The script does no bucketing and no judgment. If an endpoint doesn't exist for a field, the script writes `null` for that field and lists the gap in meta, and Roma skips that check and says so once.
 
-### 6.1 Verified in the smoke test (FCRE account, 2026-12-04)
+### 6.1 Verified in the smoke test (2026-12-04)
 
 Base `https://apiv2.reisift.io/api/internal/`, header `authorization: Api-Key <key>`. All GET, all paginated with `limit`/`offset` and a `next` link.
 
@@ -383,7 +384,7 @@ Full list in thread ↓
 
 ### 8.3 Mentions
 
-Mention Tyler (`mention_user_id`) only when there's a callout. A clean day posts quietly.
+Mention the operator (`mention_user_id`) only when there's a callout. A clean day posts quietly.
 
 ### 8.4 Failure message
 
@@ -397,7 +398,7 @@ No numbers reported, so nothing here is a guess. I'll try again at the next sche
 
 ## 9. Guardrails
 
-- **Read-only.** No status changes, task changes, card moves, assignments, notes or texts. Fixing is a separate skill Tyler hasn't approved yet.
+- **Read-only.** No status changes, task changes, card moves, assignments, notes or texts. Fixing is a separate skill that hasn't been approved yet.
 - **Don't contact sellers.** Nothing in this skill sends anything to a lead.
 - **Timezone** is America/New_York for every date and every "same day" check.
 - **Trust the config over this file** when the account's names differ from the defaults here.
