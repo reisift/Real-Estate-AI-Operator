@@ -1,0 +1,44 @@
+# Guides
+
+One guide per task. Each one works on its own. You can also hand any of them to your AI: "Do this following guides/<guide>.md."
+
+New? Start with [`AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md`](../AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md) in the main folder.
+
+## Get set up
+
+| Guide | Use it to |
+|---|---|
+| [`TOOLS.md`](TOOLS.md) | Understand every product we use, in plain English, with rough costs |
+| [`SETUP_VS_CODE.md`](SETUP_VS_CODE.md) | Set up VS Code + Claude Code (recommended) |
+| [`SETUP_CLAUDE_DESKTOP.md`](SETUP_CLAUDE_DESKTOP.md) | Set up the Claude desktop app (Code tab) |
+| [`SETUP_CURSOR.md`](SETUP_CURSOR.md) | Set up Cursor |
+| [`HOW_TO_CREATE_THE_DISCORD_BOTS.md`](HOW_TO_CREATE_THE_DISCORD_BOTS.md) | Create the four bots, invite them, make the channels |
+| [`API_KEYS_AND_SECRETS.md`](API_KEYS_AND_SECRETS.md) | See every key, where it comes from, where it goes |
+| [`MAKE_IT_YOURS.md`](MAKE_IT_YOURS.md) | Change the settings that are still the original builder's (time zone, Fly app name, test addresses) |
+
+## Run it
+
+| Guide | Use it to |
+|---|---|
+| [`HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md`](HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md) | Make your own private repo; automatic checks on every push; auto-deploy to Fly from `main`; get Bootcamp updates |
+| [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md) | Run the team 24/7 on Supabase + Fly |
+| [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) | Fix common errors |
+
+## Grow the team
+
+| Guide | Use it to |
+|---|---|
+| [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) | Teach an employee a new job, from idea to live in Discord |
+| [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md) | Make a skill run on its own at a time of day, or change an existing schedule |
+| [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md) | Hand a skill from one employee to another |
+| [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md) | Hire a new employee |
+
+## Reference (for the AI and the curious)
+
+| File | What's in it |
+|---|---|
+| [`reference/models.md`](../reference/models.md) | How each skill's AI model gets picked (A/B test rules) |
+| [`reference/cost-savings.md`](../reference/cost-savings.md) | What each skill saves vs Claude, updated automatically |
+| [`reference/datasift-api.md`](../reference/datasift-api.md) | DataSift API rules |
+| [`CLAUDE.md`](../CLAUDE.md) | The AI's instruction file for this project |
+| [`TEAM.md`](../TEAM.md) | Who does what. Every employee reads it. |

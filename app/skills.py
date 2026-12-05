@@ -173,12 +173,20 @@ def _lead_kpi_qa(agent: Agent) -> Tool:
 
     def run(args: dict) -> dict:
         kpi = _load_module(script)
-        result = kpi.run_safely(previous=state.get(state_key), config=kpi.load_config(script.parents[1] / "config.json"))
+        try:
+            previous = state.get(state_key)
+        except Exception as e:  # noqa: BLE001 — no kv_state yet: report without the +/- vs yesterday line
+            print(f"[skills] {agent.name}: kv_state unavailable, skipping day-over-day ({type(e).__name__})", file=sys.stderr, flush=True)
+            previous = None
+        result = kpi.run_safely(previous=previous, config=kpi.load_config(script.parents[1] / "config.json"))
         attach_text = result.get("dashboard") or ""
         if not result.get("ok"):
             return {"ok": False, "exit_code": result.get("exit_code", 1), "error": result.get("error"),
                     "_attach_text": attach_text}
-        state.put(state_key, result["state"])
+        try:
+            state.put(state_key, result["state"])
+        except Exception as e:  # noqa: BLE001
+            print(f"[skills] {agent.name}: couldn't save day-over-day state ({type(e).__name__})", file=sys.stderr, flush=True)
         metrics = {
             **result["metrics"],
             "window": _compact_window(result["metrics"]["window"]),

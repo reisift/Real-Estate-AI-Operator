@@ -1,31 +1,59 @@
-# Real Estate AI Operator Bootcamp — Starter prompt
+# Starter prompt
 
-Root [`CLAUDE.md`](CLAUDE.md) is what the AI loads first. This file is the paste-in prompt that tells Cursor to get the team running.
-
-Open **this folder** as the Cursor workspace root. Paste into the Agent:
+Copy everything inside the box below and paste it into your AI assistant: the Claude Code panel in VS Code, the Code tab in the Claude desktop app, or Cursor's Agent. Open **this folder** first. Your setup guide in [`guides/`](guides/README.md) covers how.
 
 ---
 
 ```text
-Help me get the Real Estate AI Operator team running in Discord.
-Root CLAUDE.md is your source of truth — follow it.
+Help me get the Real Estate AI Operator team running. I'm a beginner, so go one
+step at a time, explain each step in a sentence, and wait for me to confirm
+before moving on. Root CLAUDE.md is your source of truth; follow it.
 
-Goal: I talk to Atlas, Diggs, Roma, Quinn, and Candyman in Discord. Each replies
-through Anthropic. Diggs can look up property records in my DataSift account.
-In #general, "hello world" makes all five introduce themselves in order.
+Before doing anything, ask me these questions (one message, multiple choice
+where possible):
+1. Which tool am I using: VS Code + Claude Code, the Claude desktop app, or
+   Cursor?
+2. Mac or Windows?
+3. Run on my computer only for now, or also deploy to the cloud (Supabase +
+   Fly)? If I don't know, recommend my computer first.
+4. What time zone am I in, and what time should Roma post her daily report?
+5. Which accounts do I already have: GitHub, DataSift Open API key, Discord
+   server, Anthropic API key, OpenRouter key, Supabase, Fly?
+Then give me a short checklist of what we'll do, based on my answers.
 
-Do this with me step by step:
+Goal: I talk to Atlas, Diggs, Roma and Quinn in Discord. "hello world" in
+#general makes all four introduce themselves. Diggs looks up property records
+in my DataSift account. Roma posts the Lead Management KPI and QA report daily.
 
-1. Confirm the file tree (app/, agents/*, clients/, Skills/datasift-record-lookup).
-2. Create .env from .env.example. I'll paste ANTHROPIC_API_KEY, DATASIFT_API_KEY,
-   and the five DISCORD_BOT_TOKEN_* values myself. Never print them back.
-3. Walk me through the Discord setup in README.md: five apps, Message Content
-   Intent, Read Message History, invite all five, channels #atlas #diggs #roma
-   #quinn #candyman #general.
-4. pip install -r requirements.txt, then run: python -m app.discord_gateway
-5. Test: "hello world" in #general, a question in #atlas, and
-   "look up <address>" in #diggs.
-6. Optional cloud: supabase/schema.sql + Fly per README.md.
+Steps:
+1. Check Python 3.12+ is installed. Create a virtual environment and install
+   requirements.txt. Use the right commands for my operating system.
+2. Create .env from .env.example. I paste the keys myself in a text editor.
+   Never ask me to paste keys into chat, and never print, echo or read back
+   any key.
+3. Walk me through guides/HOW_TO_CREATE_THE_DISCORD_BOTS.md, one bot at a
+   time, including Message Content Intent and the invite link.
+4. Apply guides/MAKE_IT_YOURS.md → "Must change": Roma's time and time zone
+   from my answer, and the Diggs test addresses (ask me for an address that's
+   in my DataSift account). Skip the Fly app name unless I'm deploying.
+5. Start the team: python -m app.discord_gateway
+6. Test with me: "hello world" in #general, a question in #atlas,
+   "look up <my address>" in #diggs, then run Roma's report now with
+   python scripts/run_schedule_now.py roma lead-management-kpi-qa
+7. Make it my own private GitHub repo:
+   guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md steps 1-2 (install and log
+   in to the gh CLI if needed). Commit my changes from step 4 first, and check
+   that .env is not committed. Show me the green check in the Actions tab.
+8. Only if I chose the cloud: make sure Supabase and Fly are connected (MCP,
+   per my setup guide in guides/), then follow
+   guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md step by step, then
+   guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md steps 3-4 so every push to
+   main checks and deploys on its own.
 
-Don't add skills unless I ask.
+From then on, after each change that works: run `ruff check .` and
+`python scripts/check.py`, commit, and push.
+
+If anything fails or needs my approval, tell me right away in plain words and
+use guides/TROUBLESHOOTING.md. Don't add skills or change how the project works
+unless I ask.
 ```

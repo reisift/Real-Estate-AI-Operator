@@ -1,0 +1,9 @@
+# Lint run by .github/workflows/ci.yml (and `ruff check .` locally).
+# Only rules that catch real breakage: syntax errors, undefined names, unused imports, likely bugs.
+target-version = "py312"
+line-length = 140
+extend-exclude = ["ab-testing", "agents/*/.claude/skills"]  # installed copies mirror Skills/, which is linted
+
+[lint]
+select = ["E9", "F", "B"]
+ignore = ["B008"]

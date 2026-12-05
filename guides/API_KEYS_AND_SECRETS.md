@@ -19,12 +19,11 @@
 | Env var | Used by | Notes |
 |---------|---------|-------|
 | `ANTHROPIC_API_KEY` | Every agent reply; default + fallback model | From [platform.claude.com](https://platform.claude.com) → API Keys |
-| `OPENROUTER_API_KEY` | Skill-level models picked by A/B test ([`reference/models.md`](reference/models.md)) | From [openrouter.ai/keys](https://openrouter.ai/keys) |
+| `OPENROUTER_API_KEY` | Skill-level models picked by A/B test ([`reference/models.md`](../reference/models.md)) | From [openrouter.ai/keys](https://openrouter.ai/keys) |
 | `DISCORD_BOT_TOKEN_ATLAS` | Atlas bot | One Discord app per employee, Message Content Intent on |
 | `DISCORD_BOT_TOKEN_DIGGS` | Diggs bot | |
 | `DISCORD_BOT_TOKEN_ROMA` | Roma bot | |
 | `DISCORD_BOT_TOKEN_QUINN` | Quinn bot | |
-| `DISCORD_BOT_TOKEN_CANDYMAN` | Candyman bot | |
 | `DATASIFT_API_KEY` | Every DataSift skill (Diggs `datasift-record-lookup`, Roma `lead-management-kpi-qa`) | DataSift Open API key. `REISIFT_API_KEY` is read only as a legacy fallback. |
 | `DATABASE_URL` | Cloud task bus | Supabase Database URI. Omit locally. |
 
@@ -46,8 +45,8 @@
 ## DataSift key
 
 1. In DataSift, create or copy an **Open API key**.
-2. Local: `DATASIFT_API_KEY=...` in `.env`. Prod: `fly secrets set DATASIFT_API_KEY=... -a re-ai-operator-bootcamp`.
-3. Header format and endpoints: [`reference/datasift-api.md`](reference/datasift-api.md) and https://developers.datasift.ai/ (always check the portal for fresh info).
+2. Paste it into `.env` after `DATASIFT_API_KEY=`. Cloud: send it to Fly with [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md) step 3.
+3. Header format and endpoints: [`reference/datasift-api.md`](../reference/datasift-api.md) and https://developers.datasift.ai/ (always check the portal for fresh info).
 
 One key for the whole team. New DataSift skills for any agent reuse `DATASIFT_API_KEY` — don't create per-agent copies.
 
@@ -58,7 +57,7 @@ One key for the whole team. New DataSift skills for any agent reuse `DATASIFT_AP
 1. Name the env var in that skill's `SKILL.md` under **Required secret(s)**.
 2. Add a row to the table above (name only, never the value).
 3. Add an empty line for it in `.env.example`.
-4. Set it in `.env` and `fly secrets set NEW_KEY=...`.
+4. Set it in `.env`, and on Fly without printing it ([`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) step 10).
 5. The script reads `os.environ["NEW_KEY"]`.
 
 ---
@@ -72,24 +71,12 @@ DISCORD_BOT_TOKEN_ATLAS=
 DISCORD_BOT_TOKEN_DIGGS=
 DISCORD_BOT_TOKEN_ROMA=
 DISCORD_BOT_TOKEN_QUINN=
-DISCORD_BOT_TOKEN_CANDYMAN=
 DATASIFT_API_KEY=
+OPENROUTER_API_KEY=
 ```
 
 ## Fly secrets
 
-```bash
-fly secrets set \
-  DATABASE_URL="postgresql://..." \
-  MEMORY_BUS=0 \
-  ANTHROPIC_API_KEY="sk-ant-..." \
-  DATASIFT_API_KEY="..." \
-  DISCORD_BOT_TOKEN_ATLAS="..." \
-  DISCORD_BOT_TOKEN_DIGGS="..." \
-  DISCORD_BOT_TOKEN_ROMA="..." \
-  DISCORD_BOT_TOKEN_QUINN="..." \
-  DISCORD_BOT_TOKEN_CANDYMAN="..." \
-  -a re-ai-operator-bootcamp
-```
+Send everything in `.env` to Fly in one go, without typing or printing a key: [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md) step 3. It skips `MEMORY_BUS` and sets it to `0` on Fly. Check with `fly secrets list -a <your-app>`, which shows names only.
 
 The `worker` process needs Anthropic, DataSift, Discord tokens (to post replies), and the DB. The `discord` process needs the Discord tokens and the DB. Setting all secrets app-wide covers both.

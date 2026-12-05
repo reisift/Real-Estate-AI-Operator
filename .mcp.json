@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "supabase": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp"
+    },
+    "fly": {
+      "type": "http",
+      "url": "https://mcp.fly.io"
+    }
+  }
+}

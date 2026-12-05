@@ -12,8 +12,9 @@ everything after the tool result. Tool results are cached per input so every mod
 from the same data.
 
 Writes ab-testing/<skill>-<date>.md (gitignored scratch) and prints the summary. --apply writes
-the winner into SKILL.md (canonical + every installed copy), logs one row in reference/models.md,
-and deletes that skill's files from ab-testing/. The models.md row is the permanent record.
+the winner and its savings into SKILL.md (canonical + every installed copy), logs one row in
+reference/models.md, updates the savings table in reference/cost-savings.md, and deletes that
+skill's files from ab-testing/. Those two files are the permanent record.
 Models without an API key are skipped and given a projected cost from the baseline's tokens.
 """
 from __future__ import annotations
@@ -25,7 +26,6 @@ import json
 import re
 import shutil
 import sys
-import tempfile
 import time
 from dataclasses import dataclass, field
 from datetime import date
@@ -225,7 +225,7 @@ def _fmt_usd(x: float) -> str:
 _MODEL_BLOCK_RE = re.compile(r"(?m)^(# Model for[^\n]*\n(?:#[^\n]*\n)*)?model:\n(?:[ \t]+[^\n]*\n)*")
 
 
-def set_model_block(skill_md: Path, primary: str, fallback: str, tested_on: str | None) -> None:
+def set_model_block(skill_md: Path, primary: str, fallback: str, result_note: str | None) -> None:
     """Write (or replace) the `model:` block in SKILL.md frontmatter."""
     text = skill_md.read_text(encoding="utf-8")
     if not text.startswith("---\n"):
@@ -233,7 +233,7 @@ def set_model_block(skill_md: Path, primary: str, fallback: str, tested_on: str 
     end = text.index("\n---", 4) + 1
     front, body = text[:end], text[end:]
     front = _MODEL_BLOCK_RE.sub("", front)
-    note = f"# A/B result: reference/models.md log, {tested_on}.\n" if tested_on else ""
+    note = "".join(f"# {line}\n" for line in result_note.splitlines()) if result_note else ""
     block = (
         "# Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;\n"
         "# rules in reference/models.md\n" + note +
@@ -270,23 +270,83 @@ def cleanup(skill: str) -> None:
         AB_DIR.rmdir()
 
 
+def _pct_cheaper(base_cost: float, winner_cost: float) -> float:
+    return (1 - winner_cost / base_cost) * 100 if base_cost else 0.0
+
+
+def _sample(spec: dict, winner: dict) -> str:
+    return f"{len(spec['cases'])} cases × {winner['n'] // max(len(spec['cases']), 1)} runs"
+
+
+def savings_note(base: dict, winner: dict) -> str:
+    """The comment stamped above the model block in SKILL.md."""
+    return (
+        f"A/B result {date.today().isoformat()}: {_pct_cheaper(base['skill_cost'], winner['skill_cost']):.0f}% "
+        f"cheaper on the skill step than {base['model']} "
+        f"({_pct_cheaper(base['cost'], winner['cost']):.0f}% whole run).\n"
+        "Savings table: reference/cost-savings.md. Log: reference/models.md."
+    )
+
+
 def log_result(skill: str, spec: dict, base: dict, winner: dict) -> None:
     models_md = REPO / "reference" / "models.md"
     text = models_md.read_text(encoding="utf-8")
     today = date.today().isoformat()
     prefix = f"| {today} | `{skill}` |"
     lines = [ln for ln in text.splitlines() if not ln.startswith(prefix)]
-    turn_pct = (1 - winner["cost"] / base["cost"]) * 100 if base["cost"] else 0.0
-    skill_pct = (1 - winner["skill_cost"] / base["skill_cost"]) * 100 if base["skill_cost"] else 0.0
+    turn_pct = _pct_cheaper(base["cost"], winner["cost"])
+    skill_pct = _pct_cheaper(base["skill_cost"], winner["skill_cost"])
     picks = ", ".join(f"`{m}`" for m in spec["candidates"])
     lines.append(
         f"{prefix} {spec.get('task_type', '—')} | `{base['model']}` | {picks} "
         f"| Winner `{winner['model']}` ({winner['pass_rate']:.0%} vs baseline {base['pass_rate']:.0%}). "
         f"Skill phase {_fmt_usd(base['skill_cost'])} → {_fmt_usd(winner['skill_cost'])} ({skill_pct:.0f}% cheaper). "
         f"Whole turn {_fmt_usd(base['cost'])} → {_fmt_usd(winner['cost'])} ({turn_pct:.0f}% cheaper). "
-        f"{len(spec['cases'])} cases × {winner['n'] // max(len(spec['cases']), 1)} runs. |"
+        f"{_sample(spec, winner)}. |"
     )
     models_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+SAVINGS_MD = REPO / "reference" / "cost-savings.md"
+
+
+def _replace_block(text: str, name: str, keep, new_row: str) -> str:
+    """Rewrite the table between <!-- savings:<name>:start/end -->: header + kept rows + new_row."""
+    start, end = f"<!-- savings:{name}:start -->", f"<!-- savings:{name}:end -->"
+    if start not in text or end not in text:
+        raise SystemExit(f"{SAVINGS_MD.relative_to(REPO).as_posix()} is missing the {name} markers")
+    head, rest = text.split(start, 1)
+    block, tail = rest.split(end, 1)
+    rows = [ln for ln in block.strip().splitlines() if ln.startswith("|")]
+    header, rows = rows[:2], [r for r in rows[2:] if keep(r)]
+    rows.append(new_row)
+    if name == "current":
+        rows.sort()
+    return head + start + "\n" + "\n".join(header + rows) + "\n" + end + tail
+
+
+def log_savings(skill: str, spec: dict, base: dict, winner: dict) -> None:
+    """Upsert the skill's row in cost-savings.md (Current) and add today's row (History)."""
+    today = date.today().isoformat()
+    skill_pct = _pct_cheaper(base["skill_cost"], winner["skill_cost"])
+    turn_pct = _pct_cheaper(base["cost"], winner["cost"])
+    per_1000 = (base["cost"] - winner["cost"]) * 1000
+    saved = f"${per_1000:,.2f}" if per_1000 >= 0 else f"-${-per_1000:,.2f}"
+    current = (
+        f"| `{skill}` | {spec['agent']} | {today} | `{base['model']}` | `{winner['model']}` "
+        f"| {winner['pass_rate']:.0%} vs {base['pass_rate']:.0%} "
+        f"| {_fmt_usd(base['skill_cost'])} → {_fmt_usd(winner['skill_cost'])} | {skill_pct:.0f}% "
+        f"| {_fmt_usd(base['cost'])} → {_fmt_usd(winner['cost'])} | {turn_pct:.0f}% "
+        f"| {saved} | {_sample(spec, winner)} |"
+    )
+    history = (
+        f"| {today} | `{skill}` | `{base['model']}` | `{winner['model']}` "
+        f"| {skill_pct:.0f}% | {turn_pct:.0f}% | {saved} |"
+    )
+    text = SAVINGS_MD.read_text(encoding="utf-8")
+    text = _replace_block(text, "current", lambda r: not r.startswith(f"| `{skill}` |"), current)
+    text = _replace_block(text, "history", lambda r: not r.startswith(f"| {today} | `{skill}` |"), history)
+    SAVINGS_MD.write_text(text, encoding="utf-8")
 
 
 def main() -> int:
@@ -453,11 +513,13 @@ def main() -> int:
     if args.apply:
         targets = [REPO / "Skills" / args.skill / "SKILL.md"]
         targets += sorted((REPO / "agents").glob(f"*/.claude/skills/{args.skill}/SKILL.md"))
+        note = savings_note(base, winner)
         for path in targets:
-            set_model_block(path, winner["model"], baseline, date.today().isoformat())
+            set_model_block(path, winner["model"], baseline, note)
             print(f"Routed {path.relative_to(REPO).as_posix()} → {winner['model']} (fallback {baseline})")
         log_result(args.skill, spec, base, winner)
-        print("Logged in reference/models.md")
+        log_savings(args.skill, spec, base, winner)
+        print("Logged in reference/models.md and reference/cost-savings.md")
         cleanup(args.skill)
         print(f"Cleaned up {AB_DIR.name}/ (the models.md row is the record)")
     return 0

@@ -7,10 +7,9 @@ Each employee is their own bot:
   DISCORD_BOT_TOKEN_DIGGS
   DISCORD_BOT_TOKEN_ROMA
   DISCORD_BOT_TOKEN_QUINN
-  DISCORD_BOT_TOKEN_CANDYMAN
 
 Rooms:
-  #atlas #diggs #roma #quinn #candyman — operator is talking to that agent only.
+  #atlas #diggs #roma #quinn — operator is talking to that agent only.
   #general (and #ai-team) — shared. Every bot can speak to the operator and,
   on a hello, to each other.
 
@@ -210,7 +209,7 @@ async def _run() -> None:
         raise SystemExit(
             "No Discord bot tokens. Set DISCORD_BOT_TOKEN_ATLAS, "
             "DISCORD_BOT_TOKEN_DIGGS, DISCORD_BOT_TOKEN_ROMA, "
-            "DISCORD_BOT_TOKEN_QUINN, and DISCORD_BOT_TOKEN_CANDYMAN."
+            "and DISCORD_BOT_TOKEN_QUINN."
         )
     await asyncio.gather(*started)
 

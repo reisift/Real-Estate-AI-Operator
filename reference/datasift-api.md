@@ -1,6 +1,6 @@
 # DataSift API — shared reference (all agents)
 
-**Audience:** Atlas, Diggs, Roma, Quinn, Candyman, and any future AI employee
+**Audience:** Atlas, Diggs, Roma, Quinn, and any future AI employee
 **Product:** DataSift (formerly REISift) is the **system of record** for this team. Any skill that touches customer or property data reads or writes through DataSift.
 
 ---
@@ -44,7 +44,7 @@ Authorization: Api-Key <DATASIFT_API_KEY>
 Accept: application/json
 ```
 
-Where keys live: [`../API_KEYS_AND_SECRETS.md`](../API_KEYS_AND_SECRETS.md). Never paste keys or tokens into Discord.
+Where keys live: [`guides/API_KEYS_AND_SECRETS.md`](../guides/API_KEYS_AND_SECRETS.md). Never paste keys or tokens into Discord.
 
 ---
 
@@ -85,7 +85,7 @@ There is no SiftMap client yet and no write methods. Add them when a skill needs
 | When | Do this |
 |------|---------|
 | Portal shows a new or changed endpoint | Update the affected skills/clients; note it in the changelog below |
-| Auth format changes | Update this file + `API_KEYS_AND_SECRETS.md` the same day |
+| Auth format changes | Update this file + `guides/API_KEYS_AND_SECRETS.md` the same day |
 | New agent joins | Their `CLAUDE.md` must say: read `reference/datasift-api.md` and check https://developers.datasift.ai/ for fresh info |
 
 ### Changelog

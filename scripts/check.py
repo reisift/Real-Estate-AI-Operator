@@ -1,0 +1,144 @@
+"""Project health check: the mistakes that break the team without a Python error.
+
+    python scripts/check.py
+
+Run by .github/workflows/ci.yml on every push and pull request, before anything deploys.
+Needs no API keys. Exits 1 and lists every problem it finds.
+"""
+from __future__ import annotations
+
+import importlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+APP_MODULES = [
+    "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.skills", "app.runner",
+    "app.scheduler", "app.dispatcher", "app.discord_api", "app.discord_gateway", "app.hello", "app.main",
+]
+_DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+problems: list[str] = []
+
+
+def problem(msg: str) -> None:
+    problems.append(msg)
+
+
+def check_imports() -> None:
+    for name in APP_MODULES:
+        try:
+            importlib.import_module(name)
+        except Exception as e:  # noqa: BLE001 - any import failure is the finding
+            problem(f"{name} doesn't import: {type(e).__name__}: {e}")
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {
+        p.relative_to(folder).as_posix(): p.read_bytes().replace(b"\r\n", b"\n")
+        for p in folder.rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts
+    }
+
+
+def check_skills(agents: dict) -> None:
+    from app import skills
+
+    for agent in agents.values():
+        for skill in agent.installed_skills():
+            where = f"agents/{agent.name}/.claude/skills/{skill}"
+            canonical = REPO / "Skills" / skill
+            if not canonical.is_dir():
+                problem(f"{where} has no canonical copy in Skills/{skill}")
+            elif _files(canonical) != _files(agent.skills_dir / skill):
+                problem(f"{where} doesn't match Skills/{skill}. Run: python scripts/install_skill.py {skill} {agent.name}")
+            try:
+                front = skills.skill_frontmatter(agent, skill)
+            except yaml.YAMLError as e:
+                problem(f"{where}/SKILL.md frontmatter isn't valid YAML (quote values containing ': '): {e}")
+                continue
+            if not (front.get("model") or {}).get("primary"):
+                problem(f"{where} has no model.primary, so it's switched off. Run: python scripts/ab_test_skill.py {skill} --apply")
+            if skill not in skills._ADAPTERS:
+                problem(f"{where} has no tool adapter in app/skills.py _ADAPTERS (guides/HOW_TO_ADD_A_SKILL.md step 4)")
+
+
+def check_schedules(agents: dict) -> None:
+    for agent in agents.values():
+        installed = set(agent.installed_skills())
+        for i, s in enumerate(agent.schedules):
+            where = f"agents/{agent.name}/agent.yaml schedules[{i}]"
+            if s.get("skill") not in installed:
+                problem(f"{where}: skill '{s.get('skill')}' isn't installed on {agent.name}")
+            if not _TIME.match(str(s.get("at", ""))):
+                problem(f"{where}: at must be a quoted 24-hour time like \"08:54\", got {s.get('at')!r}")
+            tz = s.get("timezone")
+            if tz:
+                try:
+                    ZoneInfo(str(tz))
+                except (ZoneInfoNotFoundError, ValueError):
+                    problem(f"{where}: unknown timezone {tz!r} (use a name like America/Chicago)")
+            days = s.get("days")
+            if isinstance(days, list):
+                bad = [d for d in days if str(d).lower()[:3] not in _DAYS]
+                if bad:
+                    problem(f"{where}: unknown days {bad} (use mon, tue, wed, thu, fri, sat, sun)")
+
+
+def check_team(agents: dict) -> None:
+    from app import config, hello
+
+    for agent in agents.values():
+        if agent.next_teammate and agent.next_teammate not in agents:
+            problem(f"agents/{agent.name}/agent.yaml: next_teammate '{agent.next_teammate}' isn't an agent")
+    for name in hello.CHAIN:
+        if name not in agents:
+            problem(f"app/hello.py CHAIN lists '{name}', but there's no agents/{name}/agent.yaml")
+    for name in agents:
+        if name not in config.DISCORD_AGENTS:
+            problem(f"agents/{name} exists but isn't in app/config.py DISCORD_AGENTS, so its bot never starts")
+
+
+def check_no_secrets_tracked() -> None:
+    try:
+        tracked = subprocess.run(["git", "ls-files"], cwd=REPO, capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return
+    for path in tracked.splitlines():
+        name = Path(path).name
+        if name != ".env.example" and (name == ".env" or name.startswith(".env.") or name.endswith(".env")):
+            problem(f"{path} is committed to git. Remove it (git rm --cached {path}) and rotate every key in it.")
+
+
+def main() -> int:
+    from app.registry import load_agents
+
+    check_imports()
+    agents = load_agents()
+    if not agents:
+        problem("no agents found in agents/*/agent.yaml")
+    check_skills(agents)
+    check_schedules(agents)
+    check_team(agents)
+    check_no_secrets_tracked()
+
+    if problems:
+        print(f"{len(problems)} problem(s):")
+        for p in problems:
+            print(f"  - {p}")
+        return 1
+    print(f"OK: {len(agents)} agents, {sum(len(a.installed_skills()) for a in agents.values())} installed skills, "
+          f"{sum(len(a.schedules) for a in agents.values())} schedules")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -10,8 +10,11 @@ Then copies Skills/<skill> to agents/<agent>/.claude/skills/<skill>. Rules: refe
 """
 from __future__ import annotations
 
+import os
 import shutil
+import stat
 import sys
+import time
 from pathlib import Path
 
 import yaml
@@ -40,6 +43,22 @@ def routing_problems(skill: str) -> list[str]:
     return problems
 
 
+def _clear_readonly_and_retry(func, path, _exc) -> None:
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def remove_tree(path: Path) -> None:
+    """rmtree that survives OneDrive / Windows marking folders read-only."""
+    for _ in range(10):
+        try:
+            shutil.rmtree(path, onexc=_clear_readonly_and_retry)
+            return
+        except PermissionError:
+            time.sleep(0.5)  # OneDrive can hold a lock for a moment
+    shutil.rmtree(path, onexc=_clear_readonly_and_retry)
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         print(__doc__)
@@ -57,7 +76,7 @@ def main() -> int:
         return 3
     dest = agent_dir / ".claude" / "skills" / skill
     if dest.exists():
-        shutil.rmtree(dest)
+        remove_tree(dest)
     shutil.copytree(REPO / "Skills" / skill, dest, ignore=shutil.ignore_patterns("__pycache__"))
     print(f"Installed {skill} on {agent} → {dest.relative_to(REPO).as_posix()}")
     print("Next: add its adapter in app/skills.py (if new), update the agent's CLAUDE.md and TEAM.md, then deploy.")

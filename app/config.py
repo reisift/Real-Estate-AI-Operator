@@ -21,7 +21,7 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 MEMORY_BUS = os.environ.get("MEMORY_BUS", "0").lower() in ("1", "true", "yes")
 
 # One Discord application per employee.
-DISCORD_AGENTS = ("atlas", "diggs", "roma", "quinn", "candyman")
+DISCORD_AGENTS = ("atlas", "diggs", "roma", "quinn")
 DISCORD_BOT_TOKENS = {
     name: os.environ.get(f"DISCORD_BOT_TOKEN_{name.upper()}", "").strip()
     for name in DISCORD_AGENTS

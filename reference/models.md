@@ -10,7 +10,7 @@
 2. **Models are picked per skill, not per agent.** When an agent uses a skill, the rest of that turn (reading the skill's result and writing the reply) runs on that skill's model.
 3. **Cheapest model that doesn't lose quality.** For each skill, take what Artificial Analysis recommends for that kind of task and run it through OpenRouter (`OPENROUTER_API_KEY`). The skill uses the cheapest model that matches the Anthropic baseline on the skill's quality checks.
 4. **Every new skill gets an A/B test before it ships.** It runs on the Anthropic baseline and on the Artificial Analysis pick, using the same inputs and checks, and the results are compared on cost.
-5. **Write down the result.** The chosen model goes in the skill's `SKILL.md` frontmatter, with one line in the log below. That line is the permanent record; the full report is scratch in `ab-testing/` and is deleted once `--apply` routes the skill.
+5. **Write down the result.** The chosen model and its savings go in the skill's `SKILL.md` frontmatter, with one line in the log below and one row in the savings table, [`cost-savings.md`](cost-savings.md). Those are the permanent record; the full report is scratch in `ab-testing/` and is deleted once `--apply` routes the skill.
 6. **No routing, no install.** A skill doesn't get added to any agent until it has been through this page. The code enforces it:
    - `scripts/install_skill.py` refuses to install a skill that has no `ab_cases.yaml`, no A/B report, or no `model.primary`.
    - `app/skills.py` keeps any installed skill without `model.primary` switched off. The agent doesn't get the tool or its `SKILL.md`.

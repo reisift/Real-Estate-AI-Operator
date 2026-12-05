@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from . import bus, discord_api
 
-CHAIN = ["atlas", "diggs", "roma", "quinn", "candyman"]
+CHAIN = ["atlas", "diggs", "roma", "quinn"]
 
 _HELLO_TRIGGERS = (
     "hello world",
@@ -29,10 +29,10 @@ def is_hello_trigger(text: str) -> bool:
 
 
 def start_meet_the_team(channel_id: str, reply_to: str | None) -> dict:
-    """Atlas says hello → Diggs → Roma → Quinn → Candyman, replying in the same channel."""
+    """Atlas says hello → Diggs → Roma → Quinn, replying in the same channel."""
     discord_api.post(
         channel_id,
-        "Hello World. Waking Atlas, Diggs, Roma, Quinn, and Candyman — they'll "
+        "Hello World. Waking Atlas, Diggs, Roma, and Quinn — they'll "
         "introduce themselves and pass the mic.",
         agent="atlas",
         reply_to=reply_to,
