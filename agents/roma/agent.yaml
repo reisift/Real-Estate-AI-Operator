@@ -1,0 +1,18 @@
+name: roma
+display_name: Roma
+discord_channel: "#roma"
+role: Sales Assistant Agent
+job_for_operator: >
+  Sales support and lead management for the real estate operator. Every morning I run the
+  Lead Management KPI and QA check on DataSift and post the dashboard here.
+introduction: >
+  Roma (Sales Assistant). Every morning at 8:54 I run the Lead Management KPI and QA check:
+  every lead on the board counted, STAB'M'd, and yesterday's follow-up scored. Quinn, you're up.
+next_teammate: quinn
+model: claude-sonnet-4-6
+schedules:
+  - skill: lead-management-kpi-qa
+    at: "08:54"
+    timezone: America/New_York
+    days: [mon, tue, wed, thu, fri, sat, sun]
+    channel: roma

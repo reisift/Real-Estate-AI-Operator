@@ -1,0 +1,16 @@
+{
+  "account_name": "",
+  "timezone": "America/New_York",
+  "boards": { "lead_management": "Lead Management", "acquisitions": "Acquisitions" },
+  "status_roles": {},
+  "phase_roles": {},
+  "task_roles": {},
+  "lead_manager_user_ids": [],
+  "thresholds": {
+    "no_contact_max_days": 5,
+    "hot_max_days": 30,
+    "no_contact_queue_warning": 30,
+    "healthy_mix": { "new_lead": 0.05, "no_contact": 0.25, "nurture": 0.7 }
+  },
+  "discord": { "mention_user_id": "" }
+}

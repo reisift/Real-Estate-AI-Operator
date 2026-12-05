@@ -1,0 +1,11 @@
+fastapi>=0.110
+# 1.46 made LoggerProvider.get_logger keyword-only and breaks FastAPI 0.165 request telemetry.
+opentelemetry-api>=1.44.0,<1.46.0
+uvicorn[standard]>=0.29
+psycopg[binary]>=3.1
+pyyaml>=6.0
+httpx>=0.27
+python-dotenv>=1.0
+discord.py>=2.3
+# zoneinfo data for the scheduler (Windows and slim images have none)
+tzdata>=2024.1

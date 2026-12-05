@@ -1,0 +1,63 @@
+"""Web: health + task inspection. Never runs agents. Discord traffic comes in through app.discord_gateway.
+
+  uvicorn app.main:app --host 0.0.0.0 --port 8080
+"""
+from __future__ import annotations
+
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+
+from . import bus, config
+from .registry import load_agents
+from .skills import tools_for
+
+app = FastAPI(title="Real Estate AI Operator Bootcamp", version="0.2.0")
+
+
+@app.get("/health")
+def health():
+    agents = load_agents()
+    return {
+        "ok": True,
+        "agents": sorted(agents),
+        "skills": {name: [t.name for t in tools_for(a)] for name, a in sorted(agents.items())},
+        "schedules": {
+            name: [f"{s.get('skill')} {s.get('at')} {s.get('timezone', 'America/New_York')} #{s.get('channel')}" for s in a.schedules]
+            for name, a in sorted(agents.items())
+            if a.schedules
+        },
+        "memory_bus": bus._use_memory(),
+        "anthropic_key": bool(config.ANTHROPIC_API_KEY),
+        "openrouter_key": bool(config.OPENROUTER_API_KEY),
+        "discord_bots": sorted(n for n, t in config.DISCORD_BOT_TOKENS.items() if t),
+    }
+
+
+@app.get("/debug/memory")
+def debug_memory():
+    if not bus._use_memory():
+        return JSONResponse({"error": "memory bus off — query Supabase tasks"}, status_code=404)
+    return bus.memory_snapshot()
+
+
+@app.get("/threads/{thread_id}")
+def thread_status(thread_id: str):
+    tasks = bus.tasks_for_thread(thread_id)
+    return {
+        "thread_id": thread_id,
+        "count": len(tasks),
+        "tasks": [
+            {
+                "id": t["id"],
+                "agent": t["target_agent"],
+                "type": t["task_type"],
+                "status": t["status"],
+                "hop": t.get("hop"),
+                "source": t.get("source"),
+                "result_preview": (t.get("result") or {}).get("text", "")[:400]
+                if isinstance(t.get("result"), dict)
+                else None,
+            }
+            for t in tasks
+        ],
+    }

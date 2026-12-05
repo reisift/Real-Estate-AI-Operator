@@ -1,0 +1,68 @@
+"""Install a skill on an agent — only after it's been routed to the cheapest model that holds quality.
+
+    python scripts/install_skill.py datasift-record-lookup diggs
+
+Refuses unless Skills/<skill> has:
+  - ab_cases.yaml (the A/B cases)
+  - a row for it in the reference/models.md A/B log
+  - `model.primary` in SKILL.md frontmatter (written by scripts/ab_test_skill.py --apply)
+Then copies Skills/<skill> to agents/<agent>/.claude/skills/<skill>. Rules: reference/models.md.
+"""
+from __future__ import annotations
+
+import shutil
+import sys
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def routing_problems(skill: str) -> list[str]:
+    src = REPO / "Skills" / skill
+    problems = []
+    if not (src / "SKILL.md").is_file():
+        return [f"Skills/{skill}/SKILL.md not found"]
+    if not (src / "ab_cases.yaml").is_file():
+        problems.append(f"no Skills/{skill}/ab_cases.yaml — write the A/B cases (see datasift-record-lookup)")
+    models_md = (REPO / "reference" / "models.md").read_text(encoding="utf-8")
+    if f"| `{skill}` |" not in models_md:
+        problems.append(f"no A/B row for {skill} in reference/models.md — run: python scripts/ab_test_skill.py {skill} --apply")
+    text = (src / "SKILL.md").read_text(encoding="utf-8")
+    try:
+        front = yaml.safe_load(text.split("\n---", 1)[0].removeprefix("---")) if text.startswith("---") else {}
+    except yaml.YAMLError as e:
+        problems.append(f"SKILL.md frontmatter isn't valid YAML (quote any value containing ': '): {e.problem}")
+        return problems
+    if not ((front or {}).get("model") or {}).get("primary"):
+        problems.append(f"SKILL.md has no model.primary — run: python scripts/ab_test_skill.py {skill} --apply")
+    return problems
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        print(__doc__)
+        return 1
+    skill, agent = sys.argv[1], sys.argv[2].lower()
+    agent_dir = REPO / "agents" / agent
+    if not (agent_dir / "agent.yaml").is_file():
+        print(f"No agent '{agent}' in agents/")
+        return 1
+    problems = routing_problems(skill)
+    if problems:
+        print(f"Not installing {skill} on {agent}. It hasn't been routed to a model yet (reference/models.md):")
+        for p in problems:
+            print(f"  - {p}")
+        return 3
+    dest = agent_dir / ".claude" / "skills" / skill
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(REPO / "Skills" / skill, dest, ignore=shutil.ignore_patterns("__pycache__"))
+    print(f"Installed {skill} on {agent} → {dest.relative_to(REPO).as_posix()}")
+    print("Next: add its adapter in app/skills.py (if new), update the agent's CLAUDE.md and TEAM.md, then deploy.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

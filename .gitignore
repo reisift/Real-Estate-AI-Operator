@@ -1,0 +1,17 @@
+# Secrets: every .env file except the template
+.env
+.env.*
+*.env
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Scratch
+*.log
+ab-testing/
+.DS_Store

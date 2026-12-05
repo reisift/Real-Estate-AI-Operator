@@ -1,0 +1,87 @@
+"""Small persistent key/value store.
+
+  claim_once("schedule:roma:lead-management-kpi-qa:2026-12-05")  → True for exactly one caller
+  get / put("skill:roma:lead-management-kpi-qa:last", {...})      → day-over-day state for a skill
+
+Postgres table kv_state (created on first use) when the bus is on Postgres; memory otherwise.
+"""
+from __future__ import annotations
+
+import json
+import threading
+from typing import Any
+
+from . import bus
+
+_DDL = """
+create table if not exists kv_state (
+  key        text primary key,
+  value      jsonb,
+  updated_at timestamptz not null default now()
+)
+"""
+
+_lock = threading.Lock()
+_mem: dict[str, Any] = {}
+_ready = False
+
+
+def _conn():
+    global _ready
+    conn = bus._pg()
+    if not _ready:
+        with conn.cursor() as cur:
+            cur.execute(_DDL)
+        conn.commit()
+        _ready = True
+    return conn
+
+
+def claim_once(key: str, value: Any = None) -> bool:
+    """Atomically record `key`. True only for the first caller, across every process and machine."""
+    if bus._use_memory():
+        with _lock:
+            if key in _mem:
+                return False
+            _mem[key] = value
+            return True
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "insert into kv_state (key, value) values (%s, %s::jsonb) on conflict (key) do nothing returning key",
+                (key, json.dumps(value, default=str)),
+            )
+            won = cur.fetchone() is not None
+        conn.commit()
+    return won
+
+
+def get(key: str) -> Any:
+    if bus._use_memory():
+        with _lock:
+            return _mem.get(key)
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("select value from kv_state where key = %s", (key,))
+            row = cur.fetchone()
+    if not row:
+        return None
+    value = row["value"]
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def put(key: str, value: Any) -> None:
+    if bus._use_memory():
+        with _lock:
+            _mem[key] = value
+        return
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                insert into kv_state (key, value, updated_at) values (%s, %s::jsonb, now())
+                on conflict (key) do update set value = excluded.value, updated_at = now()
+                """,
+                (key, json.dumps(value, default=str)),
+            )
+        conn.commit()

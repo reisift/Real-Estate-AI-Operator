@@ -1,0 +1,45 @@
+# A/B test cases for this skill. Run: python scripts/ab_test_skill.py datasift-record-lookup
+# Rules for picking a model from the results: reference/models.md
+agent: diggs
+tool: datasift_record_lookup
+
+# Baseline = Claude on the Anthropic key. Candidate = the Artificial Analysis pick for this
+# task type, found with the steps in reference/models.md (2026-12-04: Muse Ember, index 36, $0.14/task).
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-4-6
+candidates:
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: full address, spelled out
+    prompt: Look up 110 Hawkins Road, Fort Walton Beach, Florida 32547
+    expect_found: true
+    checks:
+      - tool_called
+      - { mentions_field: address_street }
+      - { mentions_field: status }
+      - { mentions_field: owner.name }
+      - no_invented_phones
+      - no_invented_uuids
+      - { max_chars: 1900 }
+
+  - name: casual short form
+    prompt: what do we have on 110 hawkins rd?
+    expect_found: true
+    checks:
+      - tool_called
+      - { mentions_field: address_street }
+      - { mentions_field: status }
+      - no_invented_phones
+      - no_invented_uuids
+      - { max_chars: 1900 }
+
+  - name: no match
+    prompt: Pull the CRM record for 98765 Nowhere Lane, Tampa FL 33601
+    expect_found: false
+    checks:
+      - tool_called
+      - says_not_found
+      - no_invented_phones
+      - no_invented_uuids
+      - { max_chars: 1900 }

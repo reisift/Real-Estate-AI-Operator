@@ -1,0 +1,32 @@
+# A/B test cases for this skill. Run: python scripts/ab_test_skill.py lead-management-kpi-qa
+# Rules for picking a model from the results: reference/models.md
+agent: roma
+tool: lead_management_kpi_qa
+
+# The script does the counting; the model under test only writes Roma's summary on top of the
+# dashboard. That's writing that goes to a person (minimum Intelligence Index 35). Candidate =
+# the Artificial Analysis intelligence-per-dollar leader above 35 with tool support on OpenRouter
+# (2026-12-04: Muse Ember, index 36, $0.14/task). The tool runs once (~5 min) and is cached.
+task_type: Writing that goes to a person (summary of computed KPIs)
+baseline: anthropic:claude-sonnet-4-6
+candidates:
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: scheduled 8:54 run
+    mode: scheduled
+    expect_ok: true
+    checks:
+      - tool_called
+      - no_invented_numbers
+      - no_invented_uuids
+      - { max_chars: 900 }
+
+  - name: operator asks in chat
+    prompt: how's the lead management board looking today? run the KPI check
+    expect_ok: true
+    checks:
+      - tool_called
+      - no_invented_numbers
+      - no_invented_uuids
+      - { max_chars: 900 }
