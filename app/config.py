@@ -17,6 +17,11 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 # Thinking budget for OpenRouter reasoning models, on top of CHAT_MAX_TOKENS for the reply.
 OPENROUTER_REASONING_TOKENS = int(os.environ.get("OPENROUTER_REASONING_TOKENS", "1500"))
+# Skill calls go only to OpenRouter providers that don't store or train on prompts: tool results
+# carry owner names, addresses and call notes. OPENROUTER_DATA_COLLECTION=allow opts out.
+OPENROUTER_DATA_COLLECTION = (
+    "allow" if os.environ.get("OPENROUTER_DATA_COLLECTION", "deny").strip().lower() == "allow" else "deny"
+)
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 MEMORY_BUS = os.environ.get("MEMORY_BUS", "0").lower() in ("1", "true", "yes")
 

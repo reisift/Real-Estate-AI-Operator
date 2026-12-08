@@ -87,7 +87,7 @@ Keep it short in chat (Discord caps a message at 2000 characters). Lead with rou
 DataSift record: <address>  (uuid <uuid>)
 Status: <status> · Assigned: <name or unassigned> · Pipeline: <board → column>
 Owner: <name> (<person/company>, age <n>, deceased <y/n>) · Mailing: <if different>
-Phones: <count> — best: <number> (<type>, <status>, tags) · Contact made: <y/n> · DNC: <y/n>
+Phones: <count>, best: <number as given, like "ending 0100"> (<type>, <status>, tags) · Contact made: <y/n> · DNC: <y/n>
 Last contact: <date> <event> · Open tasks: <n>
 Tags: <top tags> · Lists: <lists>
 Distress: <tax delinquent / foreclosure / probate / liens — only what's populated>
@@ -101,3 +101,4 @@ Flags: <duplicates, errors, unassigned, no contact in 30+ days>
 - **Don't invent fields.** Missing in the dossier → say "not in DataSift".
 - **Use `insights`.** Motivation, title flags, and callback window are already extracted from the message board.
 - **DNC / opt-out owners.** Flag them clearly so nobody dials them.
+- **Phone numbers stay in DataSift.** They reach you masked to the last four digits ("ending 0100"). Never print, guess, or ask for a full number: the operator dials from DataSift.

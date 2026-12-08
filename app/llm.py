@@ -223,6 +223,9 @@ def _openrouter(spec, model, system, messages, tools, tool_choice, max_tokens) -
         "reasoning": {"max_tokens": config.OPENROUTER_REASONING_TOKENS},
         "messages": _to_openai_messages(system, messages),
         "usage": {"include": True},
+        # Only providers that don't store or train on prompts (config.OPENROUTER_DATA_COLLECTION).
+        # If none serves the model, OpenRouter refuses and the skill's fallback model answers.
+        "provider": {"data_collection": config.OPENROUTER_DATA_COLLECTION},
     }
     if tools:
         body["tools"] = _to_openai_tools(tools)
