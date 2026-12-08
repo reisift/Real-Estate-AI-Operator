@@ -1,7 +1,11 @@
 """Hello World: the meet-the-team chain."""
 from __future__ import annotations
 
+import re
+
 from . import bus, chat
+from .channels import MENTION_TOKEN
+from .registry import load_agents
 
 CHAIN = ["atlas", "diggs", "roma", "quinn"]
 
@@ -13,19 +17,22 @@ _HELLO_TRIGGERS = (
     "introduce yourselves",
     "introduce yourself",
 )
+# Words a greeting can carry besides the trigger and the agents' names. Any other word makes the
+# message a request: "Good morning, pull 123 Main St" goes to an agent instead of the chain.
+_GREETING_WORDS = frozenset(
+    "hello hi hey yo howdy good morning afternoon evening world team everyone everybody all yall "
+    "y'all guys folks crew meet the introduce yourselves yourself please pls can could would you "
+    "and so ok okay now again let's lets us say to".split()
+)
 
 
 def is_hello_trigger(text: str) -> bool:
-    t = (text or "").lower()
-    # Strip mention tokens like <@123> (Discord) or <@U123> (Slack)
-    while "<@" in t:
-        start = t.find("<@")
-        end = t.find(">", start)
-        if end < 0:
-            break
-        t = (t[:start] + " " + t[end + 1 :]).strip()
-    t = " ".join(t.split())
-    return any(trigger in t for trigger in _HELLO_TRIGGERS)
+    """True only when the whole message is a greeting with a trigger phrase in it."""
+    t = " ".join(MENTION_TOKEN.sub(" ", (text or "").lower().replace("’", "'")).split())
+    if not any(trigger in t for trigger in _HELLO_TRIGGERS):
+        return False
+    names = {n for a in load_agents().values() for n in (a.name.lower(), (a.display_name or "").lower()) if n}
+    return all(w in _GREETING_WORDS or w in names for w in re.findall(r"[a-z0-9']+", t))
 
 
 def start_meet_the_team(channel_id: str, reply_to: str | None, chain: list[str] | None = None) -> dict:

@@ -16,6 +16,8 @@ from . import config
 from .registry import load_agents
 
 CHANNELS_FILE = config.REPO_ROOT / "channels.yaml"
+# Mention tokens: <@123> and <@U123> (people), <#C123|name> (channels), <!here> (Slack).
+MENTION_TOKEN = re.compile(r"<[@#!][^>]*>")
 
 
 @dataclass(frozen=True)
@@ -70,9 +72,17 @@ def room_for(channel_name: str) -> Room:
 
 
 def addressed(room: Room, text: str) -> str | None:
-    """The room member the message names, else the room's lead."""
-    lowered = (text or "").lower()
+    """The room member the message names first (by name or display name), else the room's lead.
+
+    "Quinn, what did Atlas say?" goes to Quinn: the earliest name in the text wins, not the
+    first member in the room's order (the lead)."""
+    lowered = MENTION_TOKEN.sub(" ", (text or "").lower())
+    agents = load_agents()
+    first: tuple[int, str] | None = None
     for name in room.members:
-        if re.search(rf"\b{re.escape(name)}\b", lowered):
-            return name
-    return room.lead
+        agent = agents.get(name)
+        for alias in {name, (agent.display_name or "").lower() if agent else ""} - {""}:
+            match = re.search(rf"\b{re.escape(alias)}\b", lowered)
+            if match and (first is None or match.start() < first[0]):
+                first = (match.start(), name)
+    return first[1] if first else room.lead
