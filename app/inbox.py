@@ -8,7 +8,7 @@
 """
 from __future__ import annotations
 
-from . import bus
+from . import bus, spend
 from .channels import Room, addressed, named_members
 from .hello import CHAIN, is_hello_trigger, is_pitch_trigger, start_datasift_pitch, start_meet_the_team
 
@@ -29,11 +29,15 @@ def dispatch(
     combined = "\n".join(lines)
     pure_hello = len(lines) == 1 and is_hello_trigger(combined)
     pure_pitch = len(lines) == 1 and is_pitch_trigger(combined)
+    pure_spend = len(lines) == 1 and spend.is_question(combined)
     print(
         f"[{source}] flush room=#{room.name} kind={room.kind} messages={len(lines)} "
-        f"hello={pure_hello} pitch={pure_pitch}",
+        f"hello={pure_hello} pitch={pure_pitch} spend={pure_spend}",
         flush=True,
     )
+    if pure_spend:
+        spend.answer(room, channel_id, combined, reply_to)
+        return
     if pure_hello:
         chain = [a for a in CHAIN if a in room.members] if room.kind == "team" else list(room.members)
         start_meet_the_team(channel_id, reply_to, chain=chain)

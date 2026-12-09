@@ -12,7 +12,7 @@ import socket
 import threading
 import traceback
 
-from . import bus, chat, config, scheduler
+from . import bus, chat, config, scheduler, spend
 from .registry import Agent, load_agents
 from .runner import run_agent
 
@@ -66,7 +66,11 @@ async def handle(agent: Agent, task: dict) -> None:
                 {"to": nxt["target_agent"], "child_task": child["id"]},
             )
 
-        bus.complete(task_id, {"text": run.text, "turns": run.turns}, cost_usd=run.cost_usd)
+        bus.complete(
+            task_id,
+            {"text": run.text, "turns": run.turns, "calls": spend.billable(run.calls)},
+            cost_usd=run.cost_usd,
+        )
     except Exception as e:  # noqa: BLE001
         err = f"{e}\n{traceback.format_exc()}"
         bus.fail(task_id, err)

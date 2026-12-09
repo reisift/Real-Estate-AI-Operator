@@ -21,7 +21,7 @@ sys.path.insert(0, str(REPO))
 
 APP_MODULES = [
     "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.privacy", "app.brain", "app.skills", "app.runner",
-    "app.scheduler", "app.dispatcher", "app.hello", "app.main", "app.channels", "app.chat", "app.inbox",
+    "app.scheduler", "app.dispatcher", "app.hello", "app.spend", "app.main", "app.channels", "app.chat", "app.inbox",
     "app.gateway", "app.discord_api", "app.discord_gateway", "app.slack_api", "app.slack_gateway",
 ]
 _DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
@@ -262,6 +262,80 @@ def check_privacy() -> None:
         problem("app/llm.py: OpenRouter calls don't set provider.data_collection")
 
 
+def check_spend() -> None:
+    """A spend question is answered from the ledger, and a work request is left alone."""
+    from datetime import datetime, timezone
+
+    from app.spend import is_question, mentions, report, tool
+
+    for text in (
+        "how much have I spent",
+        "how much have I spent on Atlas",
+        "how much have I spent in Claude this month",
+        "what's our llm spend",
+        "@diggs how much has Roma cost",
+    ):
+        if not is_question(text):
+            problem(f"app/spend.py: {text!r} should be answered from the ledger")
+    for text in (
+        "how much does 123 Main cost",
+        "how much have I spent on the mailer for oak street",
+        "how cool is datasift",
+    ):
+        if is_question(text):
+            problem(f"app/spend.py: {text!r} is a request, but it gets the spend ledger instead")
+    if not mentions("do you have cost tracking"):
+        problem("app/spend.py: asking whether an agent tracks cost should open the ledger")
+    if mentions("how much does 123 Main cost"):
+        problem("app/spend.py: a property price question should not open the model ledger")
+    from app.runner import _chat_system, _team_system
+    from app.registry import load_agents
+
+    roster = load_agents()
+    ledger_tool = tool()
+    for agent in roster.values():
+        prompt = _chat_system(agent, {"room": agent.name, "room_kind": "agent"}, [ledger_tool], None)
+        if "You do track it" not in prompt:
+            problem(f"app/runner.py: {agent.name} is not told they can answer a spend question")
+    team_prompt = _team_system(roster["roma"], {"room": "general", "present": ["atlas", "roma"], "turn": "answer"})
+    if "Never say you don't have cost tracking" not in team_prompt:
+        problem("app/runner.py: a team reply can still claim it has no cost tracking")
+    now = datetime(2026, 12, 9, 18, tzinfo=timezone.utc)
+    rows = [
+        {
+            "id": "team",
+            "agent": "atlas",
+            "cost_usd": 1.2,
+            "finished_at": now,
+            "calls": [
+                {"model": "anthropic:claude-sonnet-4-6", "cost_usd": 1.0, "agent": "atlas"},
+                {"model": "anthropic:claude-sonnet-4-6", "cost_usd": 0.2, "agent": "diggs"},
+            ],
+        },
+        {
+            "id": "old",
+            "agent": "roma",
+            "cost_usd": 0.5,
+            "finished_at": datetime(2026, 11, 1, tzinfo=timezone.utc),
+            "calls": [],
+        },
+    ]
+    full = report(rows, "how much have I spent")
+    if "Atlas — $1.00" not in full or "Diggs — $0.20" not in full or "Roma — $0.50" not in full:
+        problem(f"app/spend.py: agent totals are wrong:\n{full}")
+    if "anthropic:claude-sonnet-4-6 — $1.20" not in full or "Earlier tasks, model not recorded — $0.50" not in full:
+        problem(f"app/spend.py: model totals are wrong:\n{full}")
+    claude = report(rows, "how much have I spent in Claude")
+    if "Roma" in claude or "$1.20" not in claude:
+        problem(f"app/spend.py: a Claude question should skip Roma's untagged task:\n{claude}")
+    atlas = report(rows, "how much have I spent on Atlas")
+    if "Diggs" in atlas or "$1.00" not in atlas:
+        problem(f"app/spend.py: an Atlas question should be Atlas only:\n{atlas}")
+    month = report(rows, "how much have I spent this month", now=now)
+    if "Roma" in month or "Atlas" not in month:
+        problem(f"app/spend.py: this month should drop November and keep December:\n{month}")
+
+
 def check_discord_split() -> None:
     """A reply longer than Discord's 2,000-character cap is posted in pieces, not cut off."""
     from app.discord_api import MAX_MESSAGE, _chunk
@@ -306,6 +380,7 @@ def main() -> int:
     check_no_secrets_tracked()
     check_privacy()
     check_image()
+    check_spend()
     check_discord_split()
 
     if problems:

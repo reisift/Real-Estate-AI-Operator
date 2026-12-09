@@ -217,6 +217,46 @@ def fail(task_id: str, error: str) -> None:
     log(task_id, None, "error", {"error": error[:1000]})
 
 
+def finished_costs() -> list[dict]:
+    """Done tasks for the spend ledger. Each row: id, agent, cost_usd, calls, finished_at."""
+    if _use_memory():
+        with _lock:
+            rows = []
+            for task in _mem_tasks:
+                if task.get("status") != "done":
+                    continue
+                result = task.get("result") or {}
+                rows.append(
+                    {
+                        "id": task["id"],
+                        "agent": task["target_agent"],
+                        "cost_usd": float(task.get("cost_usd") or 0),
+                        "calls": list(result.get("calls") or []),
+                        "finished_at": task.get("finished_at"),
+                    }
+                )
+            return rows
+    with _pg() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                select id::text as id, target_agent, cost_usd, result->'calls' as calls, finished_at
+                from tasks
+                where status = 'done'
+                """
+            )
+            return [
+                {
+                    "id": row["id"],
+                    "agent": row["target_agent"],
+                    "cost_usd": float(row["cost_usd"] or 0),
+                    "calls": row["calls"] or [],
+                    "finished_at": row["finished_at"],
+                }
+                for row in cur.fetchall()
+            ]
+
+
 def log(task_id: str | None, agent: str | None, kind: str, detail: Any) -> None:
     if _use_memory():
         with _lock:

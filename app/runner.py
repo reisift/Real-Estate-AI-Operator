@@ -10,7 +10,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import brain, chat, config, llm, skills
+from . import brain, chat, config, llm, skills, spend
 from .hello import CHAIN
 from .registry import Agent
 
@@ -181,7 +181,7 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
         )
 
     skill_tools = [
-        t.name for t in tools if t.name not in ("hand_off", "update_brain", "brain_list", "brain_read")
+        t.name for t in tools if t.name not in ("hand_off", "update_brain", "brain_list", "brain_read", "spend")
     ]
     if skill_tools:
         tool_line = "Your skill tools: " + ", ".join(skill_tools) + ". Use them instead of guessing a live pull."
@@ -189,6 +189,11 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
         tool_line = "You have no live DataSift skill tools. Do not claim a record pull or a report ran."
     if any(t.name in ("brain_list", "brain_read") for t in tools):
         tool_line += " brain_list and brain_read open a brain page. Use them for a person, a feature, or a definition."
+    if any(t.name == "spend" for t in tools):
+        tool_line += (
+            " spend is the team model-cost ledger. When asked what you, a teammate, or a model has cost, "
+            "or whether you track cost, call spend and answer from it. You do track it. Never say you don't."
+        )
     tool_line += " The brain pages are already in this prompt. Answering from them is not a live pull."
     tool_line += (
         " If the request needs a teammate's skill, call hand_off with that teammate and the full "
@@ -272,6 +277,7 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
     handoff: dict = {}
     tools = skills.tools_for(agent) + [
         *brain.navigation_tools(),
+        spend.tool(),
         skills.handoff_tool(agent, handoff),
         brain.update_tool(agent.name),
     ]
@@ -284,7 +290,12 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
         )
     else:
         opened = brain.opened_note(heard)
-        prefix = f"{opened}\n\n" if opened else ""
+        ledger = spend.note(heard)
+        prefix = ""
+        if ledger:
+            prefix += ledger + "\n\n"
+        if opened:
+            prefix += opened + "\n\n"
         turns.append({"role": "user", "content": f"{prefix}Operator: {heard}"})
     messages: list[dict] = _merge_turns(turns)
 
@@ -357,7 +368,7 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
             else:
                 _log(f"{agent.name} -> {tool.name} {use.get('input')}")
                 out, is_error = skills.run_tool(tool, use.get("input") or {}, attachments)
-                if tool.name not in ("hand_off", "update_brain", "brain_list", "brain_read") and tool.skill:
+                if tool.name not in ("hand_off", "update_brain", "brain_list", "brain_read", "spend") and tool.skill:
                     models = skill_models or skills.skill_models(agent, tool.skill)
             results.append(
                 {
@@ -552,7 +563,9 @@ def _team_system(agent: Agent, payload: dict) -> str:
             "Do not chop the product into lanes. If a teammate already made a point in this turn, "
             "don't repeat it — add what they left out. A hello is one or two sentences. "
             "If they ask what you know, say it. No tools on this turn. "
-            "A live lookup still belongs to whoever has that tool. Don't invent numbers."
+            "A live lookup still belongs to whoever has that tool. Don't invent numbers. "
+            "If a spend ledger is in this turn, that is the team's model cost. You track it. "
+            "Answer your share from those figures. Never say you don't have cost tracking."
         )
     parts = [
         *_shared_context(),
@@ -580,6 +593,9 @@ def _team_reply(agent: Agent, payload: dict) -> RunResult:
         else "Answer from the whole shared brain, in your voice. Don't repeat a teammate who already spoke."
     )
     chunks = []
+    ledger = spend.note(payload.get("text") or "")
+    if ledger:
+        chunks.append(ledger)
     opened = brain.opened_note(transcript)
     if opened:
         chunks.append(opened)
@@ -645,7 +661,7 @@ def _team_chat(payload: dict) -> RunResult:
         for name in present:
             agent = agents[name]
             result = _team_reply(agent, {**payload, "turn": turn, "transcript": list(transcript)})
-            calls.extend(result.calls)
+            calls.extend({**call, "agent": name} for call in result.calls)
             cost += result.cost_usd
             say(agent, result.reply)
     summary = "\n".join(f"{name}: {text}" for name, text in replies)
