@@ -22,7 +22,7 @@ Three shelves. `playbooks/` is the strategy. `skills/` is the repository. `apps/
 | `apps/sms` | The text send. A person approves every send |
 | `apps/dialer` | Parked |
 
-`src/` is one operator's machine, kept so a finished pull has a shape to copy. It is not the class path. `LEFT_OUT.txt` lists what is still absent (county dumps and the large reference files).
+`src/` is one operator's machine, kept so a finished pull has a shape to copy. It is not the class path.
 
 ## Deep prospecting
 
