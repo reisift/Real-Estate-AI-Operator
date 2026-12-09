@@ -44,6 +44,8 @@ Authorization: Api-Key <DATASIFT_API_KEY>
 Accept: application/json
 ```
 
+The key is the only credential. No DataSift email, no password, no JWT, no `POST /api/token/`. A skill that asks a user to log in, or that mints a bearer token, is wrong. Re-check the spec before adding a call. Pulled 2026-12-09 from the raw spec URL above. Global security on that file is `ApiKeyAuth`.
+
 Where keys live: [`guides/API_KEYS_AND_SECRETS.md`](../guides/API_KEYS_AND_SECRETS.md). Never paste keys or tokens into Discord.
 
 ---
@@ -57,6 +59,17 @@ Where keys live: [`guides/API_KEYS_AND_SECRETS.md`](../guides/API_KEYS_AND_SECRE
 
 Same key works on both. Don't mix endpoints between them.
 
+Writes the key is documented for (same spec, 2026-12-09). `datasift_account.py` and `datasift_data.py` call these. A create previews until `--commit`:
+
+| What | Where |
+|------|--------|
+| SiftMap filter: list, create, update, delete, favorite | `https://map.reisift.io/filters/` |
+| Records filter preset and folder | `POST /api/internal/filter-preset/` and `/api/internal/filter-preset-folder/` on the CRM base |
+| Custom field, group, option, and a record's values | `POST /api/internal/custom-fields/`, `PATCH /api/internal/property/{uuid}/custom-field/update-values/` |
+| Task: create, list, complete, presets, which records a task is on | `/api/internal/task/` and `/api/internal/task/{uuid}/property/` |
+| Create a property | `POST /api/internal/property/` |
+| Skip trace a property | `POST /api/internal/property/skip-trace/` |
+
 ---
 
 ## Shared clients (`clients/`)
@@ -65,9 +78,11 @@ Same key works on both. Don't mix endpoints between them.
 |------|--------------|
 | `datasift_auth.py` | Reads `DATASIFT_API_KEY`, builds headers, holds the base URLs |
 | `datasift_crm.py` | Read-only CRM client: address autocomplete (records page), address search, record, messages, custom fields, SIFTline cards, activity, tasks |
+| `datasift_account.py` | Account helper for Quinn: list and create custom fields, records filter presets, SiftMap filters, tasks, and the SiftLine board. Creates preview until `--commit` |
+| `datasift_data.py` | Records page first, then SiftMap. Address already in the account, record count, calls today, one-property add, bulk add (quote first), SiftMap search and detail. Adds preview until `--commit` |
 | `throttle.py` | Human-paced gap between calls, shared across every client in a process |
 
-There is no SiftMap client yet and no write methods. Add them when a skill needs them, after checking the portal.
+`datasift_crm.py` is still the read-only slice. SiftMap filters, presets, custom fields, and tasks are on the key (table above). Add the call on the shared client when a skill needs it. Do not add a second client that logs in.
 
 ---
 
@@ -95,3 +110,4 @@ There is no SiftMap client yet and no write methods. Add them when a skill needs
 | 2026-12-04 | Consolidated all DataSift reference docs into this single file. Source of truth = https://developers.datasift.ai/ |
 | 2026-12-04 | Portal moved: API docs now at `/apis/datasift`, spec at `/_bundle/apis/datasift.json`. Record lookup uses `GET /api/internal/property/autocomplete/?address=` first (prefix match on stored address — abbreviate `Road`→`Rd`, `Florida`→`FL`). |
 | 2026-12-04 | Clients trimmed to read-only `datasift_auth.py` + `datasift_crm.py` (API key only). SiftMap client removed until a skill needs it. |
+| 2026-12-09 | Spec re-checked. The key creates SiftMap filters, records filter presets, custom fields, tasks, and properties. Email, password, and JWT are not a credential. |

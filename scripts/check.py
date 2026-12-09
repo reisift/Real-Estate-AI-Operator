@@ -8,6 +8,8 @@ Needs no API keys. Exits 1 and lists every problem it finds.
 from __future__ import annotations
 
 import importlib
+import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -336,6 +338,45 @@ def check_spend() -> None:
         problem(f"app/spend.py: this month should drop November and keep December:\n{month}")
 
 
+def check_account_helpers() -> None:
+    """A create previews the API body and does not call DataSift until commit."""
+    sys.path.insert(0, str(REPO / "clients"))
+    from datasift_account import custom_field_body, filter_preset_body, map_filter_body
+
+    body = custom_field_body(label="Notice Type", field_type="select", group_id=1, options=["Foreclosure"])
+    if body.get("options") != [{"label": "Foreclosure"}] or "password" in json.dumps(body).lower():
+        problem("clients/datasift_account.py: a custom field body is wrong")
+    preset = filter_preset_body(folder="folder-uuid", title="County Hot", must={"status": "lead"})
+    if preset["filters"]["must"] != {"status": "lead"} or preset["folder"] != "folder-uuid":
+        problem("clients/datasift_account.py: a filter preset body is wrong")
+    if map_filter_body(name="Obituaries", filter_data={}, auto_add=True)["auto_add_enabled"] is not True:
+        problem("clients/datasift_account.py: a SiftMap filter did not keep auto-add")
+    script = REPO / "Skills" / "datasift-account" / "scripts" / "account_ops.py"
+    spec = importlib.util.spec_from_file_location("account_ops", script)
+    if spec is None or spec.loader is None:
+        problem("Skills/datasift-account/scripts/account_ops.py does not load")
+        return
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    preview = module.run("create-filter-folder", title="Hot Lists")
+    result = preview.get("result") or {}
+    if preview.get("exit_code") != 0 or result.get("commit") is not False:
+        problem(f"datasift-account create ran or failed closed: {preview}")
+    if result.get("path") != "/api/internal/filter-preset-folder/":
+        problem(f"datasift-account preview is not the filter-folder route: {result}")
+    from datasift_data import add_bulk_plan, add_one_plan, property_body
+
+    one = property_body(street="110 Hawkins Rd", city="Knoxville", state="TN", postal_code="37920", last_name="Hawkins LLC")
+    if "first_name" in one["owner"] or one["owner"].get("company") != "Hawkins LLC":
+        problem("clients/datasift_data.py: a company owner should not send a blank first name")
+    plan = add_one_plan(one)
+    bulk = add_bulk_plan(["102752166"])
+    if plan.get("commit") is not False or bulk["quote"]["path"].endswith("/quote/") is False:
+        problem("clients/datasift_data.py: an add preview must not commit")
+    if "properties/search" in json.dumps(plan):
+        problem("clients/datasift_data.py: adding one account row must not call SiftMap")
+
+
 def check_discord_split() -> None:
     """A reply longer than Discord's 2,000-character cap is posted in pieces, not cut off."""
     from app.discord_api import MAX_MESSAGE, _chunk
@@ -380,6 +421,7 @@ def main() -> int:
     check_no_secrets_tracked()
     check_privacy()
     check_image()
+    check_account_helpers()
     check_spend()
     check_discord_split()
 

@@ -228,9 +228,62 @@ def _lead_kpi_qa(agent: Agent) -> Tool:
     )
 
 
+def _account_ops(agent: Agent) -> Tool:
+    script = agent.skills_dir / "datasift-account" / "scripts" / "account_ops.py"
+
+    def run(args: dict) -> dict:
+        action = (args.get("action") or "").strip()
+        if not action:
+            return {"ok": False, "exit_code": 1, "error": "Name the action. custom-fields, siftline, filter-presets, map-filters, tasks."}
+        ops = _load_module(script)
+        payload = dict(args)
+        payload.pop("action", None)
+        commit = bool(payload.pop("commit", False))
+        return ops.run(action, commit=commit, **payload)
+
+    return Tool(
+        name="datasift_account",
+        skill="datasift-account",
+        schema={
+            "name": "datasift_account",
+            "description": (
+                "Read or build the operator's DataSift account with the API key. "
+                "Actions: custom-fields, custom-field-groups, filter-folders, filter-presets, "
+                "siftline, tasks, task-records, task-presets, map-filters, "
+                "create-custom-field-group, create-custom-field, create-filter-folder, "
+                "create-filter-preset, create-map-filter, create-task. "
+                "A create writes nothing unless commit is true. Read first."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string"},
+                    "commit": {"type": "boolean", "description": "Send a create. Omit it to preview."},
+                    "title": {"type": "string"},
+                    "label": {"type": "string"},
+                    "field_type": {"type": "string"},
+                    "group_id": {"type": "string"},
+                    "options": {"type": "string", "description": "Comma-separated select options"},
+                    "folder": {"type": "string", "description": "Filter folder uuid"},
+                    "must": {"type": "string", "description": "JSON object, the records filter"},
+                    "name": {"type": "string", "description": "SiftMap filter name"},
+                    "filter_data": {"type": "string", "description": "JSON object"},
+                    "auto_add": {"type": "boolean", "description": "SiftMap filter keeps pulling new matches. Spends usage."},
+                    "property": {"type": "string", "description": "Property uuid for a task"},
+                    "preset": {"type": "string", "description": "Task preset uuid"},
+                    "task": {"type": "string", "description": "Task uuid, for task-records"},
+                },
+                "required": ["action"],
+            },
+        },
+        run=run,
+    )
+
+
 _ADAPTERS: dict[str, Callable[[Agent], Tool]] = {
     "datasift-record-lookup": _record_lookup,
     "lead-management-kpi-qa": _lead_kpi_qa,
+    "datasift-account": _account_ops,
 }
 
 
