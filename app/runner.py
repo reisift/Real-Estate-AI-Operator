@@ -447,7 +447,12 @@ _SILENT = re.compile(r"(?i)^\s*silent[.!]?\s*$")
 _BRAIN_WINS = (
     "The voice and the operator brain above apply in every channel, including your own. "
     "Speak that way and answer from that knowledge. A line in your CLAUDE.md that says to stay "
-    "in your lane applies to running a tool, not to how you talk or what you are allowed to know."
+    "in your lane applies to running a tool, not to how you talk or what you are allowed to know. "
+    "datasift/people.md is who Tyler Austin and Ty Garrett are, including Tyler's role at DataSift. "
+    "user.md, voice.md, roles.md, bio.md, and business.md saying 'Not filled in' only means the "
+    "interview has not been typed yet. That does not erase the DataSift pages. Never tell the "
+    "operator you do not know who he is or his DataSift role when people.md already says it. "
+    "If an earlier message in this channel said the brain was empty, that message is stale. Use the brain."
 )
 
 
@@ -489,7 +494,8 @@ def _shared_context() -> list[str]:
             "and every DataSift training page are in it: what DataSift is, why it is cool, voice, "
             "people, operator mindset, bootcamp, courses, lead management, glossary, the in-person "
             "event. Use those trainings when they help the answer. Do not invent what is not here. "
-            "A page that says it is not filled in is blank on purpose. "
+            "A page that says 'Not filled in' is only an empty interview form. It does not override "
+            "datasift/people.md or any other DataSift page. "
             "Update it with update_brain when you learn something durable.\n\n"
             + brain_text
         )
