@@ -24,41 +24,43 @@ where possible):
    server or Slack workspace, Anthropic API key, OpenRouter key, Supabase, Fly?
 Then give me a short checklist of what we'll do, based on my answers.
 
-Goal: I talk to Atlas, Diggs, Roma and Quinn in Discord or Slack. "hello
-world" in #general makes all four introduce themselves. Untagged messages in
-#general go to Atlas; @ or naming an agent goes to that agent. Diggs looks up
-property records in my DataSift account. Roma posts the Lead Management KPI
-and QA report daily.
+Goal: I talk to Atlas, Diggs, Roma and Quinn in Discord or Slack. They always
+load brain/datasift/ (course pack). "how cool is DataSift" in #general makes
+all four pitch from it. "hello world" makes all four introduce themselves.
+After brain/interview.md, they also know my company. Untagged #general → Atlas;
+@ or naming an agent → that agent. Diggs looks up DataSift records. Roma posts
+the Lead Management KPI and QA report daily.
 
 Steps:
 1. Confirm this folder is open (START_HERE.md, AGENTS.md, brain/ visible).
-2. FIRST SETUP TASK — brain interview: walk brain/interview.md with me and
-   write answers into brain/soul.md, user.md, voice.md, roles.md, bio.md, and
-   business.md. Do not invent company facts. Leave a page as the template if I
-   skip a question.
-3. Check Python 3.12+ is installed. Create a virtual environment and install
+2. Check Python 3.12+ is installed. Create a virtual environment and install
    requirements.txt. Use the right commands for my OS.
-4. Create .env from .env.example. I paste the keys myself in a text editor.
+3. Create .env from .env.example. I paste the keys myself in a text editor.
    Never ask me to paste keys into chat, and never print, echo or read back
    any key. Run python scripts/catalog_doctor.py (names only).
-5. Set CHAT_PLATFORM in .env, then walk the matching guide:
+4. Set CHAT_PLATFORM in .env, then walk the matching guide:
    guides/HOW_TO_CREATE_THE_DISCORD_BOTS.md (invite ALL FOUR bots to #general
    and to their own channels) or guides/HOW_TO_CREATE_THE_SLACK_APP.md.
    Confirm channels.yaml team chat includes general.
-6. Apply guides/MAKE_IT_YOURS.md → Roma's time/zone and Diggs test addresses
+5. Apply guides/MAKE_IT_YOURS.md → Roma's time/zone and Diggs test addresses
    (ask me for an address in my DataSift). Skip Fly app name unless deploying.
-7. Start: python -m app.gateway
-8. Test with me: "hello world" in #general; a question in #atlas; "@diggs look
-   up <my address>" in #general or the same in #diggs; then
+6. Start: python -m app.gateway
+7. Test with me in #general: first "how cool is DataSift", then "hello world".
+8. Brain interview NEXT: walk brain/interview.md and write answers into
+   brain/user.md, voice.md, roles.md, bio.md, and business.md. Edit brain/soul.md
+   and brain/anti-ai-style.md from their defaults (don't blank them). Do not
+   invent company facts. Leave a page as the template if I skip. brain/datasift/
+   stays as shared course content.
+9. Then: a question in #atlas; "@diggs look up <my address>"; then
    python scripts/run_schedule_now.py roma lead-management-kpi-qa
-9. My own private GitHub repo via the website + IDE (no GitHub CLI required):
-   guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md steps 1–3. Commit brain +
-   .env.example changes first; confirm .env is not committed. Show me the
-   green check on Actions (lint + project check).
-10. Only if I chose the cloud: guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md, then
+10. My own private GitHub repo via the website + IDE (no GitHub CLI required):
+    guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md steps 1–3. Commit brain +
+    .env.example changes first; confirm .env is not committed. Show me the
+    green check on Actions (lint + project check).
+11. Only if I chose the cloud: guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md, then
     HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md steps 4–5 so push to main deploys.
 
-After Hello World works, keep this order (do not skip ahead):
+After the pitch + Hello World + my brain interview, keep this order:
 A. Walk me through guides/HOW_THE_PIECES_FIT.md in a few sentences
    (agent vs skill vs script vs app) before we build anything.
 B. Test Diggs lookup and Roma's report (already installed — do not reinstall).

@@ -1,4 +1,4 @@
-"""Hello World: the meet-the-team chain."""
+"""Hello World + DataSift pitch: meet-the-team chains."""
 from __future__ import annotations
 
 import re
@@ -25,14 +25,42 @@ _GREETING_WORDS = frozenset(
     "and so ok okay now again let's lets us say to".split()
 )
 
+_PITCH_TRIGGERS = (
+    "how cool is datasift",
+    "how cool is data sift",
+    "why datasift",
+    "tell me about datasift",
+    "whats cool about datasift",
+    "what's cool about datasift",
+)
+
+
+def _normalize(text: str) -> str:
+    return " ".join(MENTION_TOKEN.sub(" ", (text or "").lower().replace("’", "'")).split())
+
 
 def is_hello_trigger(text: str) -> bool:
     """True only when the whole message is a greeting with a trigger phrase in it."""
-    t = " ".join(MENTION_TOKEN.sub(" ", (text or "").lower().replace("’", "'")).split())
+    t = _normalize(text)
     if not any(trigger in t for trigger in _HELLO_TRIGGERS):
         return False
     names = {n for a in load_agents().values() for n in (a.name.lower(), (a.display_name or "").lower()) if n}
     return all(w in _GREETING_WORDS or w in names for w in re.findall(r"[a-z0-9']+", t))
+
+
+def is_pitch_trigger(text: str) -> bool:
+    """Whole-message ask for the DataSift pitch chain (from brain/datasift/)."""
+    t = _normalize(text)
+    if not any(trigger in t for trigger in _PITCH_TRIGGERS):
+        return False
+    # Allow short wrappers around the trigger; reject if it looks like a real work request.
+    extras = re.findall(r"[a-z0-9']+", t)
+    allowed = frozenset(
+        "how cool is datasift data sift why tell me about whats what's team guys "
+        "please pls so hey hi yo".split()
+    )
+    names = {n for a in load_agents().values() for n in (a.name.lower(), (a.display_name or "").lower()) if n}
+    return all(w in allowed or w in names for w in extras)
 
 
 def start_meet_the_team(channel_id: str, reply_to: str | None, chain: list[str] | None = None) -> dict:
@@ -51,6 +79,28 @@ def start_meet_the_team(channel_id: str, reply_to: str | None, chain: list[str] 
         target_agent=chain[0],
         task_type="introduce_self",
         payload={"greeting": "Hello World", "roster": [], "chain_full": chain},
+        source="chat",
+        slack_channel=channel_id,
+        slack_thread=reply_to,
+    )
+
+
+def start_datasift_pitch(channel_id: str, reply_to: str | None, chain: list[str] | None = None) -> dict:
+    """Each agent weighs in on DataSift from brain/datasift/, then passes the mic."""
+    chain = list(chain or CHAIN)
+    if len(chain) > 1:
+        names = [n.title() for n in chain]
+        who = ", ".join(names[:-1]) + (", and " if len(names) > 2 else " and ") + names[-1]
+        chat.post(
+            channel_id,
+            f"DataSift pitch. Waking {who} — each one takes their angle from the brain.",
+            agent=chain[0],
+            reply_to=reply_to,
+        )
+    return bus.enqueue(
+        target_agent=chain[0],
+        task_type="pitch_datasift",
+        payload={"roster": [], "chain_full": chain, "channel_id": channel_id},
         source="chat",
         slack_channel=channel_id,
         slack_thread=reply_to,

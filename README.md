@@ -20,11 +20,11 @@ Agents chat on **Anthropic**. After a skill runs, the skill's A/B-picked model w
 ## Setup
 
 1. Open [`START_HERE.md`](START_HERE.md). Clone with Git in your IDE (no GitHub CLI).
-2. Paste [`STARTER_PROMPT.md`](STARTER_PROMPT.md) — **brain interview first** (`brain/interview.md`).
+2. Paste [`STARTER_PROMPT.md`](STARTER_PROMPT.md). Agents always load [`brain/datasift/`](brain/datasift/).
 3. `copy .env.example .env` (Windows) or `cp .env.example .env` (Mac). Fill **Core** + **Communication**.
 4. `python scripts/catalog_doctor.py` — names only, never prints a value.
 5. Invite all four Discord bots to `#general` (or Slack app to every channel).
-6. `python -m app.gateway` → say `hello world` in `#general`.
+6. `python -m app.gateway` → `#general`: `how cool is DataSift`, then `hello world`, then your interview in `brain/interview.md`.
 
 ```powershell
 cd real-estate-ai-operator-agent-team

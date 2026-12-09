@@ -8,6 +8,9 @@
 internal/
 SiftStack/
 
+# Runtime brain notes (kv_state is the durable store on Fly)
+brain/learned.md
+
 # Python
 .venv/
 venv/

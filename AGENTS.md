@@ -4,7 +4,9 @@ You are helping a **real estate operator** build an AI employee team. This file 
 
 **Humans who just opened this folder:** start with [`START_HERE.md`](START_HERE.md). Then paste [`STARTER_PROMPT.md`](STARTER_PROMPT.md).
 
-**Your first setup move:** after the IDE is open and you can talk to the operator, run the [`brain/interview.md`](brain/interview.md) so `brain/` pages get filled. Empty "Not filled in." templates are skipped by the runner.
+**Brain:** every agent gets [`brain/datasift/`](brain/datasift/) (shared course pack) plus any filled operator pages from the interview. Empty “Not filled in.” templates are skipped. Agents may `update_brain` durable operator facts into `kv_state`. Later: helpers can refresh `brain/datasift/` (e.g. Intercom).
+
+**First live demo in chat:** `how cool is DataSift` in `#general` (pitch chain from `brain/datasift/`), then `hello world`. **Then** walk [`brain/interview.md`](brain/interview.md) for *their* company.
 
 ---
 
@@ -12,16 +14,16 @@ You are helping a **real estate operator** build an AI employee team. This file 
 
 | Employee | Role | Live skills |
 |----------|------|-------------|
-| **Atlas** | Analysis | none |
-| **Diggs** | Research | `datasift-record-lookup` (read-only DataSift record lookup) |
-| **Roma** | Sales Assistant | `lead-management-kpi-qa` (read-only Lead Management KPI + STAB'M QA, 8:54 AM ET → `#roma`) |
-| **Quinn** | Operations | none |
+| **Atlas** | Market cartographer | none |
+| **Diggs** | OSINT investigator / PI | `datasift-record-lookup` (read-only DataSift record lookup) |
+| **Roma** | Lead manager’s assistant / auditor | `lead-management-kpi-qa` (read-only Lead Management KPI + STAB'M QA, 8:54 AM ET → `#roma`) |
+| **Quinn** | Systems architect | none |
 
 - Chat: **Discord first**, Slack second (`CHAT_PLATFORM`; rooms in `channels.yaml`).
-- `#general` (team room): all four bots. Untagged → Atlas (lead). `@Name` or "diggs, …" → that agent. `hello world` → full intro chain.
+- `#general` (team room): all four bots. Untagged → Atlas (lead). `@Name` or "diggs, …" → that agent. `how cool is DataSift` → pitch chain. `hello world` → intro chain.
 - Agents chat on **Anthropic**. After a skill tool runs, the skill's A/B-picked model writes the reply.
 - **DataSift** is the core API (`DATASIFT_API_KEY`; also set `REISIFT_API_KEY` to the same value for catalog skills).
-- Operator facts: `brain/` (from the interview).
+- Operator facts: `brain/` (from the interview). Agents also call `update_brain` to save durable facts they learn while working (stored in `kv_state`, not invented seller dossiers).
 - **DataSift-first:** new skills use the DataSift API as the primary data path. Optional vendor APIs are documented in the skill, not required to run.
 - Catalog skill bodies are **not** in this repo. Instructors promote them into `Skills/` over time. Local-only notes for Tyler/Ty: `internal/` (gitignored).
 - Not wired: SMS send, dialer, county scraper.
@@ -30,7 +32,7 @@ You are helping a **real estate operator** build an AI employee team. This file 
 
 **Layers:** agent (employee) owns skills; a skill is `SKILL.md` + tool adapter + Python script; bolt-on **apps** (SMS / dialer / scrapers) are separate machines, not skills. Teach operators this before they build: [`guides/HOW_THE_PIECES_FIT.md`](guides/HOW_THE_PIECES_FIT.md).
 
-System prompt per agent: `agent.yaml` + root `TEAM.md` + filled `brain/` pages + `agents/<name>/CLAUDE.md` + installed `SKILL.md`. (Each employee's persona file is still named `CLAUDE.md` inside their folder.)
+System prompt per agent: `agent.yaml` + root `TEAM.md` + brain (`brain/datasift/` + filled operator pages) + `agents/<name>/CLAUDE.md` + installed `SKILL.md`.
 
 ---
 

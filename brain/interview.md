@@ -28,9 +28,12 @@ Leave a file as the template if you do not know the answer yet. Do not invent a 
 
 ## How agents behave (`soul.md`)
 
-- Casual or formal?
+`soul.md` already has a strong default (direct, no fluff, ask before sends/writes). Edit it — don’t wipe it for a blank page.
+
+- Keep casual, or shift more formal?
 - How long should a normal reply be?
-- What should they ask before they send, post, or change a record?
+- What must they ask before they send, post, or change a record?
+- Anything to add to the never-list (beyond `brain/anti-ai-style.md`)?
 
 ## Roles (`roles.md`)
 

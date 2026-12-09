@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import chat, config, llm, skills
+from . import brain, chat, config, llm, skills
 from .hello import CHAIN
 from .registry import Agent
 
@@ -67,6 +67,78 @@ def _hello_intro(agent: Agent, payload: dict) -> RunResult:
     )
 
 
+def _pitch_datasift(agent: Agent, payload: dict) -> RunResult:
+    """Team chain: each agent says why DataSift is cool from the brain, then passes the mic."""
+    roster = list(payload.get("roster") or [])
+    chain = payload.get("chain_full") or CHAIN
+    try:
+        idx = chain.index(agent.name)
+        nxt = chain[idx + 1] if idx + 1 < len(chain) else None
+    except ValueError:
+        nxt = None
+
+    brain_text = brain.render() or "(no brain pages loaded)"
+    persona = _read(config.REPO_ROOT / "agents" / agent.name / "CLAUDE.md")
+    system = (
+        f"You are {agent.label}, {agent.role} on the Real Estate AI Operator team.\n"
+        f"Your job: {agent.job_for_operator.strip()}\n"
+        "The operator asked how cool DataSift is. Answer in 2–3 plain sentences from YOUR specialty "
+        f"({agent.role}) — what DataSift makes possible for operators through your lens "
+        "(markets / research / lead management / ops). Do not claim a live skill pull you didn't run. "
+        "Use the persona notes and Operator brain below. No tools. No tables. Under 600 characters. "
+        "Sound like a teammate in Discord, not a brochure.\n\n"
+        f"# Persona\n\n{persona or '(none)'}\n\n"
+        f"# Operator brain\n\n{brain_text}"
+    )
+
+    if not config.ANTHROPIC_API_KEY:
+        line = (
+            f"{agent.label} ({agent.role}): DataSift puts nationwide data, lead gen, and lead "
+            "management in one place so operators get clarity instead of guessing."
+        )
+    else:
+        response = llm.complete_with_fallback(
+            [agent.model_spec],
+            system=system,
+            messages=[
+                {
+                    "role": "user",
+                    "content": "How cool is DataSift? Give your angle. Teammates already spoke: "
+                    + (", ".join(roster) if roster else "nobody yet")
+                    + ".",
+                }
+            ],
+            tools=[],
+            tool_choice={"type": "none"},
+            max_tokens=400,
+        )
+        line = _text_of(response.content) or (
+            f"{agent.label}: DataSift is clarity for operators — data and pipeline in one place."
+        )
+
+    roster.append(agent.label)
+    text = f"{line}\n\n_Team on this thread so far ({len(roster)}):_ " + ", ".join(roster)
+    if not nxt:
+        if len(chain) > 1:
+            text += (
+                "\n\n**DataSift pitch — complete.** Next: fill your own `brain/` "
+                "(interview in `brain/interview.md`) so we talk about *your* company, then keep building skills."
+            )
+        return RunResult(text=text)
+    return RunResult(
+        text=text,
+        handoff={
+            "target_agent": nxt,
+            "task_type": "pitch_datasift",
+            "payload": {
+                "roster": roster,
+                "chain_full": chain,
+                "channel_id": payload.get("channel_id"),
+            },
+        },
+    )
+
+
 # ── Chat ──────────────────────────────────────────────────────────────
 
 def _read(path: Path) -> str:
@@ -74,21 +146,6 @@ def _read(path: Path) -> str:
         return path.read_text(encoding="utf-8").strip()
     except OSError:
         return ""
-
-
-_BRAIN_PAGES = ("soul.md", "user.md", "voice.md", "roles.md", "bio.md", "business.md")
-
-
-def _brain() -> str:
-    """Operator business pages. Skip empty templates and the interview questionnaire."""
-    root = config.REPO_ROOT / "brain"
-    chunks: list[str] = []
-    for name in _BRAIN_PAGES:
-        text = _read(root / name)
-        if not text or "Not filled in." in text:
-            continue
-        chunks.append(f"## {name}\n\n{text}")
-    return "\n\n".join(chunks)
 
 
 def _room_kind(agent: Agent, payload: dict) -> str:
@@ -119,7 +176,7 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
             f"Don't hand it back to {handed_off_by.title()}."
         )
 
-    skill_tools = [t.name for t in tools if t.name != "hand_off"]
+    skill_tools = [t.name for t in tools if t.name not in ("hand_off", "update_brain")]
     if skill_tools:
         tool_line = "Your skill tools: " + ", ".join(skill_tools) + ". Use them instead of guessing."
     else:
@@ -127,6 +184,11 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
     tool_line += (
         " If the request needs a teammate's skill, call hand_off with that teammate and the full "
         "request instead of telling the operator to go elsewhere."
+    )
+    tool_line += (
+        " After a skill run or when the operator states a lasting company/operator fact "
+        "(markets, buy box, team roles, preferences, never-do), call update_brain. "
+        "Do not save one-off seller dossiers or full phone numbers."
     )
 
     parts = [
@@ -141,12 +203,13 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
     team = _read(config.REPO_ROOT / "TEAM.md")
     if team:
         parts.append("# TEAM.md\n\n" + team)
-    brain = _brain()
-    if brain:
+    brain_text = brain.render()
+    if brain_text:
         parts.append(
             "# Operator brain\n\n"
-            "Facts about this operator and their company. Do not invent what is not here.\n\n"
-            + brain
+            "Facts about this operator and their company. Do not invent what is not here. "
+            "Update it with update_brain when you learn something durable.\n\n"
+            + brain_text
         )
     persona = _read(agent.cwd / "CLAUDE.md")
     if persona:
@@ -203,7 +266,10 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
     channel_id = payload.get("channel_id") or ""
     handed_off_by = payload.get("handed_off_by")
     handoff: dict = {}
-    tools = skills.tools_for(agent) + [skills.handoff_tool(agent, handoff)]
+    tools = skills.tools_for(agent) + [
+        skills.handoff_tool(agent, handoff),
+        brain.update_tool(agent.name),
+    ]
     by_name = {t.name: t for t in tools}
 
     turns = _history(agent, channel_id, payload.get("first_message_id"), payload.get("thread"))
@@ -284,7 +350,7 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
             else:
                 _log(f"{agent.name} -> {tool.name} {use.get('input')}")
                 out, is_error = skills.run_tool(tool, use.get("input") or {}, attachments)
-                if tool.name != "hand_off":
+                if tool.name not in ("hand_off", "update_brain") and tool.skill:
                     models = skill_models or skills.skill_models(agent, tool.skill)
             results.append(
                 {
@@ -298,8 +364,8 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
 
 
 def _scheduled_skill(agent: Agent, payload: dict, skill_models: list[str] | None = None) -> RunResult:
-    """A schedule fired (app/scheduler.py). Run the skill's tool directly, no routing call, then the
-    skill's model writes the agent's summary of the result. Attachments post verbatim below it."""
+    """A schedule fired (app/scheduler.py). Run the skill's tool directly, then the skill's model
+    may call update_brain and writes the summary. Attachments post verbatim below it."""
     skill = payload.get("skill") or ""
     tools = skills.tools_for(agent)
     tool = next((t for t in tools if t.skill == skill), None)
@@ -312,22 +378,60 @@ def _scheduled_skill(agent: Agent, payload: dict, skill_models: list[str] | None
         full, files = _with_attachments("", attachments)
         return RunResult(text=full or f"{agent.label}: `{skill}` failed: {out[:500]}", files=files)
 
-    all_tools = tools + [skills.handoff_tool(agent, {})]
-    messages = [
-        {"role": "user", "content": f"Scheduled run: run your {skill} skill now and give the operator your summary."},
+    brain_tool = brain.update_tool(agent.name)
+    summary_tools = [brain_tool]
+    by_name = {brain_tool.name: brain_tool}
+    messages: list[dict] = [
+        {
+            "role": "user",
+            "content": (
+                f"Scheduled run: your {skill} skill already ran. If the result has a durable "
+                "company/operator fact, call update_brain, then give the operator your summary."
+            ),
+        },
         {"role": "assistant", "content": [{"type": "tool_use", "id": "scheduled_1", "name": tool.name, "input": {}}]},
         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "scheduled_1", "content": out}]},
     ]
-    response = llm.complete_with_fallback(
-        skill_models or skills.skill_models(agent, skill),
-        system=_chat_system(agent, payload, all_tools, None),
-        messages=messages,
-        tools=[t.schema for t in all_tools],
-        tool_choice={"type": "none"},
-        max_tokens=config.CHAT_MAX_TOKENS,
-    )
-    calls = [*response.failed, response.usage()]
-    reply = _text_of(response.content)
+    models = skill_models or skills.skill_models(agent, skill)
+    system = _chat_system(agent, payload, tools + summary_tools, None)
+    calls: list[dict] = []
+    reply = ""
+    for rounds in range(3):
+        tool_choice = None if rounds < 2 else {"type": "none"}
+        response = llm.complete_with_fallback(
+            models,
+            system=system,
+            messages=messages,
+            tools=[t.schema for t in summary_tools],
+            tool_choice=tool_choice,
+            max_tokens=config.CHAT_MAX_TOKENS,
+        )
+        calls.extend(response.failed)
+        calls.append(response.usage())
+        content = response.content
+        tool_uses = [b for b in content if b.get("type") == "tool_use"]
+        if response.stop_reason != "tool_use" or not tool_uses:
+            reply = _text_of(content)
+            break
+        messages.append({"role": "assistant", "content": content})
+        results = []
+        for use in tool_uses:
+            t = by_name.get(use.get("name"))
+            if t is None:
+                out_t, is_err = f"Unknown tool {use.get('name')}", True
+            else:
+                _log(f"{agent.name} scheduled -> {t.name} {use.get('input')}")
+                out_t, is_err = skills.run_tool(t, use.get("input") or {}, attachments)
+            results.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": use.get("id"),
+                    "content": out_t,
+                    "is_error": is_err,
+                }
+            )
+        messages.append({"role": "user", "content": results})
+
     full, files = _with_attachments(reply, attachments)
     return RunResult(
         text=full,
@@ -345,6 +449,8 @@ async def run_agent(agent: Agent, task_type: str, payload: dict) -> RunResult:
         return _operator_reply(agent, payload)
     if task_type == "scheduled_skill":
         return _scheduled_skill(agent, payload)
+    if task_type == "pitch_datasift":
+        return _pitch_datasift(agent, payload)
     if task_type in ("introduce_self", "meet_the_team", "hello_world"):
         return _hello_intro(agent, payload)
     raise RuntimeError(f"{agent.name} has no task type '{task_type}'")

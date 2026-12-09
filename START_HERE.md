@@ -38,9 +38,9 @@ That folder should contain `START_HERE.md`, `AGENTS.md`, and `STARTER_PROMPT.md`
 2. Make sure Claude (or Cursor Agent) can see the project.
 3. Paste the prompt in [`STARTER_PROMPT.md`](STARTER_PROMPT.md).
 
-**First job after the AI says hello:** walk [`brain/interview.md`](brain/interview.md). Fill in the business, you, voice, roles, and bio pages. Empty templates stay skipped until then. The agents read those pages so they know who you are.
+Agents always know DataSift from [`brain/datasift/`](brain/datasift/). After [`brain/interview.md`](brain/interview.md) fills your pages, they also know *your* company.
 
-Then the AI continues setup: `.env`, Discord (or Slack), Hello World.
+Then the AI continues setup: `.env`, Discord (or Slack), first messages in chat.
 
 ---
 
@@ -64,8 +64,9 @@ Your **Claude plan** pays for the coding assistant. The **Anthropic API key** pa
 
 | Milestone | You can… |
 |---|---|
-| **Brain** | `brain/` filled from the interview |
+| **DataSift pitch** | `how cool is DataSift` in `#general` → all four weigh in from `brain/datasift/` |
 | **Hello World** | `hello world` in `#general` → all four introduce themselves |
+| **Your brain** | Interview fills root `brain/` pages (your company) |
 | **Chat** | Talk in an agent channel, or `@` someone in `#general` |
 | **Live skills** | Diggs looks up an address; Roma's report runs (or `run_schedule_now`) |
 | **Your repo** | Private GitHub repo; every push is lint-checked |
@@ -88,32 +89,33 @@ Invite **all four** bots to `#general`.
 
 - Untagged message → **Atlas** (the lead) answers for the team.
 - `@Diggs` or "diggs, …" → Diggs answers.
+- `how cool is DataSift` → all four pitch from `brain/datasift/`.
 - `hello world` / `meet the team` → all four introduce themselves in order.
 
 Same idea as a shop floor: name who you want, or talk to the room lead.
 
 ---
 
-## After Hello World (do it in this order)
+## After the bots are online (do it in this order)
 
 Build against **your DataSift API** first. Extra vendor APIs are optional later. Catalog skills are released by your instructors over time — they are not a dump in this repo.
 
-0. **Know the pieces** — agent (employee) → skill (one job) → Python script (does the work); apps (SMS / scrapers) are separate machines, not skills: [`guides/HOW_THE_PIECES_FIT.md`](guides/HOW_THE_PIECES_FIT.md).
+0. **Know the pieces** — agent → skill → script; apps ≠ skills: [`guides/HOW_THE_PIECES_FIT.md`](guides/HOW_THE_PIECES_FIT.md).
 
-1. **Make it yours** — time zone, test address, Fly app name: [`guides/MAKE_IT_YOURS.md`](guides/MAKE_IT_YOURS.md).  
-   Own GitHub + Actions (lint, then Fly when connected): [`guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md`](guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md).
+1. **In `#general`:** `how cool is DataSift` (team pitch), then `hello world`.
 
-2. **Test the skills that already shipped**  
-   - Diggs: look up an address that is in your DataSift account.  
+2. **Make the brain yours** — walk [`brain/interview.md`](brain/interview.md) so they know your company too (DataSift pack stays).
+
+3. **Make it yours** — time zone, test address, Fly app name: [`guides/MAKE_IT_YOURS.md`](guides/MAKE_IT_YOURS.md).  
+   Own GitHub + Actions: [`guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md`](guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md).
+
+4. **Test the skills that already shipped**  
+   - Diggs: look up an address in your DataSift account.  
    - Roma: `python scripts/run_schedule_now.py roma lead-management-kpi-qa` (or wait for 8:54).
 
-3. **Build one skill of your own** and assign it to an agent.  
-   Prefer DataSift (market, comps, lists, reports). Optional: with the Google keys in `.env.example`, an **inbox sweep** or **morning brief** (read-only; never send mail without a human OK).  
-   Tell your AI: “Create a skill for Quinn that … following `guides/HOW_TO_ADD_A_SKILL.md`.”  
-   That guide covers A/B (`ab_test_skill.py --apply`) and install (`install_skill.py`). Prove it in Discord/Slack before you move on.
+5. **Build one skill of your own** and assign it to an agent (DataSift-first).  
+   Tell your AI: “Create a skill for Quinn that … following `guides/HOW_TO_ADD_A_SKILL.md`.”
 
-4. **More skills** — keep building against DataSift, or install a skill your instructor hands you. Do not duplicate Roma’s 8:54 report.
-
-5. **Apps (later)** — SMS, dialer (parked), county scrapers are separate machines on the same Fly app, not skills. Build them only after skill install is solid. A person approves every text send.
+6. **More skills**, then **apps** later (SMS / scrapers) — person approves every text send.
 
 Stuck? [`guides/TROUBLESHOOTING.md`](guides/TROUBLESHOOTING.md), or paste the error and say “fix this, following AGENTS.md.”

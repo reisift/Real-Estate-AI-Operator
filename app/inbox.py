@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from . import bus
 from .channels import Room, addressed
-from .hello import CHAIN, is_hello_trigger, start_meet_the_team
+from .hello import CHAIN, is_hello_trigger, is_pitch_trigger, start_datasift_pitch, start_meet_the_team
 
 
 def dispatch(
@@ -26,13 +26,19 @@ def dispatch(
         return
     combined = "\n".join(lines)
     pure_hello = len(lines) == 1 and is_hello_trigger(combined)
+    pure_pitch = len(lines) == 1 and is_pitch_trigger(combined)
     print(
-        f"[{source}] flush room=#{room.name} kind={room.kind} messages={len(lines)} hello={pure_hello}",
+        f"[{source}] flush room=#{room.name} kind={room.kind} messages={len(lines)} "
+        f"hello={pure_hello} pitch={pure_pitch}",
         flush=True,
     )
     if pure_hello:
         chain = [a for a in CHAIN if a in room.members] if room.kind == "team" else list(room.members)
         start_meet_the_team(channel_id, reply_to, chain=chain)
+        return
+    if pure_pitch:
+        chain = [a for a in CHAIN if a in room.members] if room.kind == "team" else list(room.members)
+        start_datasift_pitch(channel_id, reply_to, chain=chain)
         return
     bus.enqueue(
         target_agent=addressed(room, combined),

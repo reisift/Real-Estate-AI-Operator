@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 APP_MODULES = [
-    "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.privacy", "app.skills", "app.runner",
+    "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.privacy", "app.brain", "app.skills", "app.runner",
     "app.scheduler", "app.dispatcher", "app.hello", "app.main", "app.channels", "app.chat", "app.inbox",
     "app.gateway", "app.discord_api", "app.discord_gateway", "app.slack_api", "app.slack_gateway",
 ]
@@ -143,7 +143,8 @@ def check_channels(agents: dict) -> None:
 def check_routing() -> None:
     """Operator messages reach the agent they're meant for (app/hello.py, app/channels.py)."""
     from app.channels import Room, addressed
-    from app.hello import is_hello_trigger
+    from app.hello import is_hello_trigger, is_pitch_trigger
+    from app import brain
 
     for text in ("Hello World", "good morning team!", "<@123> Good morning", "Meet the team",
                  "Can you introduce yourselves, please?"):
@@ -153,6 +154,15 @@ def check_routing() -> None:
                  "Hello world. Look up 42 Oak Ave for me"):
         if is_hello_trigger(text):
             problem(f"app/hello.py: {text!r} is a request, but it starts the meet-the-team chain and gets dropped")
+    for text in ("How cool is DataSift", "why datasift", "tell me about datasift"):
+        if not is_pitch_trigger(text):
+            problem(f"app/hello.py: {text!r} should start the DataSift pitch chain")
+    for text in ("How cool is DataSift and pull 123 Main", "tell me about datasift then look up an address"):
+        if is_pitch_trigger(text):
+            problem(f"app/hello.py: {text!r} is a request, but it starts the DataSift pitch chain")
+    rendered = brain.render()
+    if "DataSift" not in rendered or "datasift/" not in rendered.lower():
+        problem("brain/datasift/: render() should always include the DataSift course pack")
     room = Room("team", "general", ("atlas", "diggs", "roma", "quinn"))
     for text, meant in (
         ("Quinn, what did Atlas say about the follow-up?", "quinn"),
@@ -163,7 +173,6 @@ def check_routing() -> None:
         got = addressed(room, text)
         if got != meant:
             problem(f"app/channels.py: {text!r} goes to {got}, but it's meant for {meant}")
-
 
 def check_no_secrets_tracked() -> None:
     try:
