@@ -48,17 +48,21 @@ python scripts/catalog_doctor.py
 
 | Env var | Used by | Notes |
 |---------|---------|-------|
-| `GOOGLE_PERSONAL_CLIENT_ID` | Gmail / Calendar skills you build (inbox sweep, morning brief, calendar) | Google Cloud OAuth client id |
+| `GOOGLE_PERSONAL_CLIENT_ID` | One-off email from the operator's Gmail | Google Cloud OAuth client id. Scope `gmail.send` |
 | `GOOGLE_PERSONAL_CLIENT_SECRET` | Same | OAuth client secret |
-| `GOOGLE_PERSONAL_REFRESH_TOKEN` | Same | From a one-time browser sign-in; covers Gmail + Calendar (Candy Shop pattern) |
+| `GOOGLE_PERSONAL_REFRESH_TOKEN` | Same | From a one-time browser sign-in |
 
-Never send email without a human OK. Draft only until they approve.
+Never send email without a human OK. One message, from their mailbox. Not a campaign product.
 
-Optional vendor keys (only when a skill you install asks for them — market/comps should run on DataSift alone): `OPENWEBNINJA_API_KEY`, `TRESTLE_API_KEY`, `SMARTSKIP_EMAIL`, `SMARTSKIP_PASSWORD`, `TRACERFY_API_KEY`, `ENFORMION_AP_NAME`, `ENFORMION_AP_PASSWORD`, `SERPAPI_KEY`, `SERPER_API_KEY`.
+Phone scores use one key: `TRESTLE_API_KEY`. There is no separate free Trestle key.
+
+Optional vendor keys (only when a skill you install asks for them — property facts come from DataSift, not a second address vendor): `OPENWEBNINJA_API_KEY`, `TRESTLE_API_KEY`, `SMARTSKIP_EMAIL`, `SMARTSKIP_PASSWORD`, `TRACERFY_API_KEY`, `ENFORMION_AP_NAME`, `ENFORMION_AP_PASSWORD`, `SERPAPI_KEY`, `SERPER_API_KEY`.
 
 ## Apps (optional, not wired)
 
-SMS, dialer (parked), and bots-and-scrapers. Names are listed in `.env.example` as comments. Do not fill them for Hello World. Each app, when built, is another machine on the **same** Fly app with its own `requirements.txt`.
+`TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` are the text integration we show. A person approves every send. County-pull keys (`FIRECRAWL_API_KEY`, `SCRAPFLY_KEY`, `CAPTCHA_API_KEY`) stay blank until a student is pulling their own county site.
+
+Do not add Smarty, Instantly, ZeroBounce, Ancestry, Dropbox, or a Tennessee notice login. Address and property facts are DataSift. Each county's notice source is that operator's scraper app, not a shared subscription.
 
 ## Settings (not secret)
 

@@ -262,6 +262,26 @@ def check_privacy() -> None:
         problem("app/llm.py: OpenRouter calls don't set provider.data_collection")
 
 
+def check_discord_split() -> None:
+    """A reply longer than Discord's 2,000-character cap is posted in pieces, not cut off."""
+    from app.discord_api import MAX_MESSAGE, _chunk
+
+    if _chunk("short reply") != ["short reply"]:
+        problem("app/discord_api.py: a short reply should stay one post")
+    word = "alpha "
+    long = (word * 400).strip() + "\n\n" + (word * 400).strip()
+    parts = _chunk(long)
+    if len(parts) < 2:
+        problem("app/discord_api.py: a long reply should become a second post")
+    if any(len(part) > MAX_MESSAGE for part in parts):
+        problem("app/discord_api.py: a Discord post is over 2,000 characters")
+    if "".join(parts).count("alpha") != long.count("alpha"):
+        problem("app/discord_api.py: splitting a reply dropped words")
+    spaced = ("word " * 600).strip()
+    if any(piece.split()[-1] != "word" for piece in _chunk(spaced)):
+        problem("app/discord_api.py: a post was cut mid-word when a space was available")
+
+
 def check_image() -> None:
     """Fly only has what the Dockerfile copies. The brain has to be in the image."""
     text = (REPO / "Dockerfile").read_text(encoding="utf-8")
@@ -286,6 +306,7 @@ def main() -> int:
     check_no_secrets_tracked()
     check_privacy()
     check_image()
+    check_discord_split()
 
     if problems:
         print(f"{len(problems)} problem(s):")

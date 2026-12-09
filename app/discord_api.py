@@ -11,7 +11,7 @@ import httpx
 from . import config
 
 _API = "https://discord.com/api/v10"
-MAX_MESSAGE = 1900  # Discord's cap is 2,000 characters
+MAX_MESSAGE = 2000  # Discord rejects anything longer than this.
 
 _bot_ids: dict[str, str] = {}
 
@@ -30,6 +30,34 @@ def _headers(token: str) -> dict:
     return {"Authorization": f"Bot {token}", "Content-Type": "application/json"}
 
 
+def _chunk(text: str, limit: int = MAX_MESSAGE) -> list[str]:
+    """Split a long message into <=limit pieces so Discord never cuts one off.
+
+    Breaks on a paragraph gap, then a line break, then a space — never mid-word.
+    Same split Candy Shop uses (tyler-agents app/discord_api.py).
+    """
+    body = (text or "").strip()
+    if not body:
+        return []
+    chunks: list[str] = []
+    while len(body) > limit:
+        window = body[:limit]
+        cut = window.rfind("\n\n")
+        if cut < limit // 2:
+            cut = window.rfind("\n")
+        if cut < limit // 2:
+            cut = window.rfind(" ")
+        if cut <= 0:
+            cut = limit
+        piece = body[:cut].strip()
+        if piece:
+            chunks.append(piece)
+        body = body[cut:].strip()
+    if body:
+        chunks.append(body)
+    return chunks
+
+
 def post_message(
     channel_id: str,
     text: str,
@@ -37,31 +65,40 @@ def post_message(
     agent: str,
     reply_to: str | None = None,
 ) -> str | None:
-    """The new message id when Discord accepted it, else None."""
-    body = (text or "").strip()[:2000]
+    """The last new message id when Discord accepted the posts, else None.
+
+    The first piece replies to the question. Anything past 2,000 characters is the next post.
+    """
+    chunks = _chunk(text)
+    if not chunks:
+        return None
     token = token_for(agent)
     if not token or not is_channel_id(channel_id):
-        print(
-            f"[discord:stub] {agent} -> {channel_id} reply={reply_to}: {body[:800]}",
-            flush=True,
-        )
+        for piece in chunks:
+            print(
+                f"[discord:stub] {agent} -> {channel_id} reply={reply_to}: {piece[:800]}",
+                flush=True,
+            )
         return None
-    payload: dict = {"content": body, "allowed_mentions": {"parse": ["users"]}}
-    if reply_to:
-        payload["message_reference"] = {"message_id": reply_to, "fail_if_not_exists": False}
-    response = httpx.post(
-        f"{_API}/channels/{channel_id}/messages",
-        headers=_headers(token),
-        json=payload,
-        timeout=20,
-    )
-    if response.status_code >= 300:
-        print(
-            f"[discord] {agent} post failed {response.status_code} channel={channel_id}",
-            flush=True,
+    last_id: str | None = None
+    for i, piece in enumerate(chunks):
+        payload: dict = {"content": piece, "allowed_mentions": {"parse": ["users"]}}
+        if reply_to and i == 0:
+            payload["message_reference"] = {"message_id": reply_to, "fail_if_not_exists": False}
+        response = httpx.post(
+            f"{_API}/channels/{channel_id}/messages",
+            headers=_headers(token),
+            json=payload,
+            timeout=20,
         )
-        return None
-    return str(response.json().get("id") or "") or None
+        if response.status_code >= 300:
+            print(
+                f"[discord] {agent} post failed {response.status_code} channel={channel_id}",
+                flush=True,
+            )
+            return last_id
+        last_id = str(response.json().get("id") or "") or last_id
+    return last_id
 
 
 def post(
@@ -81,16 +118,27 @@ def post_file(channel_id: str, filename: str, content: bytes, *, agent: str, tex
     if not token or not is_channel_id(channel_id):
         print(f"[discord:stub] {agent} -> {channel_id} file={filename} ({len(content)} bytes)", flush=True)
         return False
+    parts = _chunk(text)
     response = httpx.post(
         f"{_API}/channels/{channel_id}/messages",
         headers={"Authorization": f"Bot {token}"},
-        data={"payload_json": json.dumps({"content": text[:2000], "attachments": [{"id": 0, "filename": filename}]})},
+        data={"payload_json": json.dumps({"content": parts[0] if parts else "", "attachments": [{"id": 0, "filename": filename}]})},
         files={"files[0]": (filename, content)},
         timeout=60,
     )
     if response.status_code >= 300:
         print(f"[discord] {agent} file upload failed {response.status_code} channel={channel_id}", flush=True)
         return False
+    for piece in parts[1:]:
+        follow = httpx.post(
+            f"{_API}/channels/{channel_id}/messages",
+            headers=_headers(token),
+            json={"content": piece, "allowed_mentions": {"parse": ["users"]}},
+            timeout=20,
+        )
+        if follow.status_code >= 300:
+            print(f"[discord] {agent} post failed {follow.status_code} channel={channel_id}", flush=True)
+            return False
     return True
 
 
