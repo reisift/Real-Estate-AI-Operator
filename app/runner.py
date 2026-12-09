@@ -197,27 +197,25 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
         f"You are {agent.label}, {agent.role}, on a real estate operator's AI team.\n"
         f"Your job: {agent.job_for_operator.strip()}\n"
         f"You are in {where}\n"
+        "The operator brain is shared by the whole team. Explain the product, the course, and the "
+        "company from all of it. Your voice stays yours. Do not chop an answer into lanes, and do "
+        "not refuse a fact because a teammate's job touches it. A live tool pull still belongs to "
+        "the agent who has that tool — say so instead of inventing a pull.\n"
         f"This is a live {chat.name()} conversation. Earlier messages show the operator as "
         "'Operator (<name>):' and teammates as '<Name> (teammate):'.\n"
         f"{tool_line}\n"
         "Keep replies under 1500 characters. Plain sentences, no tables.",
     ]
-    team = _read(config.REPO_ROOT / "TEAM.md")
-    if team:
-        parts.append("# TEAM.md\n\n" + team)
-    brain_text = brain.render()
-    if brain_text:
-        parts.append(
-            "# Operator brain\n\n"
-            "Facts about this operator and their company. Do not invent what is not here. "
-            "Update it with update_brain when you learn something durable.\n\n"
-            + brain_text
-        )
+    parts.extend(_shared_context())
     persona = _read(agent.cwd / "CLAUDE.md")
     if persona:
         parts.append("# Your CLAUDE.md\n\n" + persona)
     for name, doc in skills.skill_docs(agent):
         parts.append(f"# Skill: {name} (SKILL.md)\n\n{doc.strip()}")
+    parts.append(
+        "If your CLAUDE.md tells you to stay in your lane, that applies to running a tool, "
+        "not to explaining the product. The shared brain is yours to use."
+    )
     return "\n\n---\n\n".join(parts)
 
 
@@ -448,8 +446,53 @@ def _scheduled_skill(agent: Agent, payload: dict, skill_models: list[str] | None
 _SILENT = re.compile(r"(?i)^\s*silent[.!]?\s*$")
 
 
+def _shared_context() -> list[str]:
+    """TEAM.md plus the full operator brain. Same block for a direct reply and a room round."""
+    parts: list[str] = []
+    team = _read(config.REPO_ROOT / "TEAM.md")
+    if team:
+        parts.append("# TEAM.md\n\n" + team)
+    brain_text = brain.render()
+    if brain_text:
+        parts.append(
+            "# Operator brain\n\n"
+            "Shared by every agent: course pack, soul, and whatever the operator has filled in. "
+            "This is not one person's job notes. Use all of it. Do not invent what is not here. "
+            "Update it with update_brain when you learn something durable.\n\n"
+            + brain_text
+        )
+    return parts
+
+
+def _earlier_lines(agent: Agent, payload: dict) -> str:
+    """Channel history before this burst, so a follow-up can see the question above it."""
+    channel = str(payload.get("channel_id") or "")
+    if not channel:
+        return ""
+    try:
+        rows = chat.history(
+            channel,
+            agent=agent.name,
+            before=payload.get("first_message_id"),
+            limit=config.CHAT_HISTORY_MESSAGES,
+            thread=payload.get("thread"),
+        )
+    except Exception as exc:  # noqa: BLE001 — a history miss must not kill the reply
+        _log(f"{agent.name} history skipped: {type(exc).__name__}")
+        return ""
+    lines = []
+    for row in rows:
+        if row["who"] == "self":
+            lines.append(f"{agent.label}: {row['text']}")
+        elif row["who"] == "teammate":
+            lines.append(f"{row['name']}: {row['text']}")
+        else:
+            lines.append(f"Operator ({row['name']}): {row['text']}")
+    return "\n".join(lines)
+
+
 def _team_system(agent: Agent, payload: dict) -> str:
-    """Group-room prompt. Talk only — a live lookup is a direct message to that agent."""
+    """Group-room prompt. The brain is shared. A live lookup is still a direct ask."""
     present = [m for m in (payload.get("present") or payload.get("members") or []) if m != agent.name]
     others = ", ".join(name.title() for name in present)
     room = payload.get("room") or "general"
@@ -457,26 +500,33 @@ def _team_system(agent: Agent, payload: dict) -> str:
     if payload.get("turn") == "react":
         where = (
             f"#{room}, with the operator{with_others}. They just answered. "
-            "If you disagree, or they got your part of the work wrong, say so to that person "
-            "in one or two sentences. If you agree or have nothing to add, reply with exactly SILENT."
+            "If they missed a fact from the shared brain that the operator asked for, or they got "
+            "something wrong, say that in one or two sentences. If the answer is already covered, "
+            "reply with exactly SILENT."
         )
     else:
         where = (
             f"#{room}, with the operator{with_others}. The operator sees every reply. Everyone answers. "
-            "A hello gets a short hello back, as yourself, one or two sentences. "
-            "A question gets your angle only. "
-            f"You are {agent.label}, {agent.role}. Do not take a teammate's lane. "
-            "Do not name skills. Two sentences unless they asked for more. "
-            "No tools on this turn. If they need a live lookup, name who to ask. Don't invent numbers."
+            f"You are {agent.label}, {agent.role}. Speak in your voice. "
+            "The brain below is shared, so answer from all of it, not only your job line. "
+            "Do not chop the product into lanes. If a teammate already made a point in this turn, "
+            "don't repeat it — add what they left out. A hello is one or two sentences. "
+            "If they ask what you know, say it. No tools on this turn. "
+            "A live lookup still belongs to whoever has that tool. Don't invent numbers."
         )
     parts = [
         f"You are {agent.label}, {agent.role}, on a real estate operator's AI team.\n"
         f"You are in {where}\n"
         "Write only the reply. Plain sentences."
     ]
+    parts.extend(_shared_context())
     persona = _read(agent.cwd / "CLAUDE.md")
     if persona:
         parts.append("# Your CLAUDE.md\n\n" + persona)
+    parts.append(
+        "If your CLAUDE.md tells you to stay in your lane, that applies to running a tool, "
+        "not to explaining the product. The shared brain is yours to use."
+    )
     return "\n\n---\n\n".join(parts)
 
 
@@ -484,15 +534,22 @@ def _team_reply(agent: Agent, payload: dict) -> RunResult:
     if not config.ANTHROPIC_API_KEY:
         return RunResult(text="")
     transcript = "\n".join(payload.get("transcript") or [])
+    earlier = _earlier_lines(agent, payload)
     ask = (
-        "Reply to the others only if you disagree. Otherwise reply with exactly SILENT."
+        "Add a missing fact or a correction from the shared brain. Otherwise reply with exactly SILENT."
         if payload.get("turn") == "react"
-        else "Reply as yourself."
+        else "Answer from the whole shared brain, in your voice. Don't repeat a teammate who already spoke."
     )
+    chunks = []
+    if earlier:
+        chunks.append(f"Earlier in this channel:\n{earlier}")
+    chunks.append(f"This turn:\n{transcript}\n\n{ask}")
     response = llm.complete_with_fallback(
         [agent.model_spec],
         system=_team_system(agent, payload),
-        messages=[{"role": "user", "content": f"Chat so far:\n{transcript}\n\n{ask}"}],
+        messages=[{"role": "user", "content": "\n\n".join(chunks)}],
+        tools=[],
+        tool_choice={"type": "none"},
         max_tokens=config.CHAT_MAX_TOKENS,
     )
     text = _text_of(response.content)
