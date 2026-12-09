@@ -9,6 +9,8 @@ RUN chmod +x start.sh
 COPY app/ ./app/
 COPY agents/ ./agents/
 COPY TEAM.md ./
+COPY channels.yaml ./
+COPY brain/ ./brain/
 COPY reference/ ./reference/
 COPY Skills/ ./Skills/
 COPY clients/ ./clients/

@@ -262,6 +262,15 @@ def check_privacy() -> None:
         problem("app/llm.py: OpenRouter calls don't set provider.data_collection")
 
 
+def check_image() -> None:
+    """Fly only has what the Dockerfile copies. The brain has to be in the image."""
+    text = (REPO / "Dockerfile").read_text(encoding="utf-8")
+    if "COPY brain/" not in text:
+        problem("Dockerfile does not copy brain/ into the image, so deployed agents have an empty brain")
+    if "channels.yaml" not in text:
+        problem("Dockerfile does not copy channels.yaml")
+
+
 def main() -> int:
     from app.registry import load_agents
 
@@ -276,6 +285,7 @@ def main() -> int:
     check_routing()
     check_no_secrets_tracked()
     check_privacy()
+    check_image()
 
     if problems:
         print(f"{len(problems)} problem(s):")
