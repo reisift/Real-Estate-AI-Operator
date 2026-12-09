@@ -1,0 +1,11 @@
+Left out of this catalog copy on purpose.
+
+src/*.py and requirements.txt were copied back from the private SiftStack repo on 2026-12-09, because the catalog skills run `python src/<file>.py`. County capture dumps and files over 500KB are still not here.
+
+Not copied: src/, the SiftStack router, Fly app files, tests, county capture dumps, and any skill file over 500KB (the Market Finder PDF, the nationwide buyers CSV, the account blueprint JSON).
+
+  6694023 buyer-prospector/data/nationwide_buyers.csv
+   105005 mls-offer-engine/data/us_counties.csv
+    48243 rehab-estimator/data/master_material_list_37914.csv
+   138172 sift-market-research/references/MarketAnalysisPrompt.pdf
+ 11842592 sift-market-research/references/MarketFinderNavigationAndAnalysisSOP.pdf

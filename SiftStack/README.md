@@ -1,0 +1,29 @@
+# SiftStack
+
+The skill catalog for this team. It is not a second product, and it does not run on its own.
+
+The point of a skill here is to teach an operator to run deals inside DataSift, and to show an integration DataSift can sit next to (Twilio for a text they approve, Gmail for one email they approve). When the API can post email and phone activity onto a record, those tools attach through the activity log, and so can other tools they already use. We do not build them a Smarty account, a campaign mailer, or a shared county-notice subscription. County pulls are `apps/bots-and-scrapers`: their source, their access, then a machine.
+
+**Skills vs apps:** folders under `skills/` become jobs you install onto an agent. Folders under `apps/` are separate machines (SMS, dialer, scrapers) — not installed onto Diggs/Roma. Mental model: [`guides/HOW_THE_PIECES_FIT.md`](../guides/HOW_THE_PIECES_FIT.md).
+
+The class path is: Hello World → test Diggs and Roma → **build one skill yourself** → then open this catalog. SiftStack is the shelf after you know how to add a skill (`guides/HOW_TO_ADD_A_SKILL.md`). Nothing here is installed on Atlas, Diggs, Roma, or Quinn until you port it, run the A/B test, and install it. Apps under `apps/` come after that.
+
+Ask your AI: "Read `SiftStack/MANIFEST.md` and tell me which skill or app fits this job." A later “what to build” interview is not built yet.
+
+## Layout
+
+Three shelves. `playbooks/` is the strategy. `skills/` is the repository. `apps/` is the machine. `MANIFEST.md` is the index. The old skill folders are only where the files still sit.
+
+| Shelf | What it is |
+|---|---|
+| Playbook | First to market, bulk SMS, email. One filter preset holds the records for that strategy |
+| Skill | One job you hand an agent. Market research, skip trace, build the preset, add a row |
+| `apps/bots-and-scrapers` | The county bot. County first-to-market uses it. SiftMap first-to-market does not |
+| `apps/sms` | The text send. A person approves every send |
+| `apps/dialer` | Parked |
+
+`src/` is one operator's machine, kept so a finished pull has a shape to copy. It is not the class path. `LEFT_OUT.txt` lists what is still absent (county dumps and the large reference files).
+
+## Deep prospecting
+
+`skills/research/deep-prospecting-v5` is the current one. It calls SmartSkip, Tracerfy, and Trestle. It does not run the county scraper. `deep-prospecting` and `deep-prospecting-v4` are older copies. `first-market-county-data` is the skill that finds where a county keeps distress lists. The repeating download belongs to `apps/bots-and-scrapers`.

@@ -2,7 +2,7 @@
 # Only rules that catch real breakage: syntax errors, undefined names, unused imports, likely bugs.
 target-version = "py312"
 line-length = 140
-extend-exclude = ["ab-testing", "agents/*/.claude/skills"]  # installed copies mirror Skills/, which is linted
+extend-exclude = ["ab-testing", "agents/*/.claude/skills", "SiftStack"]  # installed copies mirror Skills/; SiftStack is the catalog, linted when a skill is ported
 
 [lint]
 select = ["E9", "F", "B"]

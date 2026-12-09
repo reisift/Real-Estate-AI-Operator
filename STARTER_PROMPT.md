@@ -68,7 +68,9 @@ C. Help me build ONE new skill against the DataSift API for an agent I name,
    following guides/HOW_TO_ADD_A_SKILL.md (A/B then install_skill.py).
    DataSift is the primary data source; optional vendor APIs are opt-in only.
 D. More skills only when I ask — still DataSift-first. Never duplicate Roma's
-   8:54 report. Do not look for a SiftStack catalog folder in this repo.
+   8:54 report. The catalog is `SiftStack/`. Read `SiftStack/MANIFEST.md` before
+   picking one. A file there is not installed until it is ported, A/B tested,
+   and installed. Do not install a chain as a skill.
 E. Apps (SMS / scrapers) only after skill installs work. Apps are not skills.
 
 From then on, after each change that works: run `ruff check .` and

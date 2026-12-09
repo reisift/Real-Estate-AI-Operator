@@ -25,7 +25,7 @@ You are helping a **real estate operator** build an AI employee team. This file 
 - **DataSift** is the core API (`DATASIFT_API_KEY`; also set `REISIFT_API_KEY` to the same value for catalog skills).
 - Operator facts: `brain/` (from the interview). Agents also call `update_brain` to save durable facts they learn while working (stored in `kv_state`, not invented seller dossiers).
 - **DataSift-first:** new skills use the DataSift API as the primary data path. Optional vendor APIs are documented in the skill, not required to run.
-- Catalog skill bodies are **not** in this repo. Instructors promote them into `Skills/` over time. Local-only notes for Tyler/Ty: `internal/` (gitignored).
+- Catalog: `SiftStack/` (`MANIFEST.md`, `playbooks/`, `skills/`, `apps/`). Students can read all of it. A catalog skill is not live until it is ported into `Skills/`, A/B tested, and installed. Local-only notes for Tyler/Ty: `internal/` (gitignored). The Fly image does not copy `SiftStack/`.
 - Not wired: SMS send, dialer, county scraper.
 
 **How it runs:** `app/gateway.py` → Discord or Slack gateway → `app/inbox.py` + `app/channels.py` → task bus → `app/dispatcher.py` → `app/runner.py` → `app/chat.py`. Scheduler runs inside the dispatcher from each `agent.yaml` `schedules:`.
