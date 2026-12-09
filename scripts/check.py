@@ -140,6 +140,31 @@ def check_channels(agents: dict) -> None:
         owners[own] = f"{agent.name}'s own"
 
 
+def check_routing() -> None:
+    """Operator messages reach the agent they're meant for (app/hello.py, app/channels.py)."""
+    from app.channels import Room, addressed
+    from app.hello import is_hello_trigger
+
+    for text in ("Hello World", "good morning team!", "<@123> Good morning", "Meet the team",
+                 "Can you introduce yourselves, please?"):
+        if not is_hello_trigger(text):
+            problem(f"app/hello.py: {text!r} should start the meet-the-team chain")
+    for text in ("Good morning, pull 123 Main St", "good morning team, how did the dials go yesterday?",
+                 "Hello world. Look up 42 Oak Ave for me"):
+        if is_hello_trigger(text):
+            problem(f"app/hello.py: {text!r} is a request, but it starts the meet-the-team chain and gets dropped")
+    room = Room("team", "general", ("atlas", "diggs", "roma", "quinn"))
+    for text, meant in (
+        ("Quinn, what did Atlas say about the follow-up?", "quinn"),
+        ("<@U123> Diggs, pull 123 Main St and send it to Roma", "diggs"),
+        ("<#C123|roma> what's on the board today?", "atlas"),
+        ("what's on the board today?", "atlas"),
+    ):
+        got = addressed(room, text)
+        if got != meant:
+            problem(f"app/channels.py: {text!r} goes to {got}, but it's meant for {meant}")
+
+
 def check_no_secrets_tracked() -> None:
     try:
         tracked = subprocess.run(["git", "ls-files"], cwd=REPO, capture_output=True, text=True, check=True).stdout
@@ -211,6 +236,7 @@ def main() -> int:
     check_schedules(agents)
     check_team(agents)
     check_channels(agents)
+    check_routing()
     check_no_secrets_tracked()
     check_privacy()
 
