@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +24,7 @@ class RunResult:
     calls: list[dict] = field(default_factory=list)  # per model call: model, tokens, cost_usd, seconds
     reply: str = ""  # the model's own words, without attachments
     files: list[dict] = field(default_factory=list)  # [{name, content}] posted after the text
+    posted: bool = False  # True when this run already put each reply in the channel
 
 
 def _with_attachments(reply: str, attachments: list[dict]) -> tuple[str, list[dict]]:
@@ -443,8 +445,115 @@ def _scheduled_skill(agent: Agent, payload: dict, skill_models: list[str] | None
     )
 
 
+_SILENT = re.compile(r"(?i)^\s*silent[.!]?\s*$")
+
+
+def _team_system(agent: Agent, payload: dict) -> str:
+    """Group-room prompt. Talk only — a live lookup is a direct message to that agent."""
+    present = [m for m in (payload.get("present") or payload.get("members") or []) if m != agent.name]
+    others = ", ".join(name.title() for name in present)
+    room = payload.get("room") or "general"
+    with_others = f" and {others}" if others else ""
+    if payload.get("turn") == "react":
+        where = (
+            f"#{room}, with the operator{with_others}. They just answered. "
+            "If you disagree, or they got your part of the work wrong, say so to that person "
+            "in one or two sentences. If you agree or have nothing to add, reply with exactly SILENT."
+        )
+    else:
+        where = (
+            f"#{room}, with the operator{with_others}. The operator sees every reply. Everyone answers. "
+            "A hello gets a short hello back, as yourself, one or two sentences. "
+            "A question gets your angle only. "
+            f"You are {agent.label}, {agent.role}. Do not take a teammate's lane. "
+            "Do not name skills. Two sentences unless they asked for more. "
+            "No tools on this turn. If they need a live lookup, name who to ask. Don't invent numbers."
+        )
+    parts = [
+        f"You are {agent.label}, {agent.role}, on a real estate operator's AI team.\n"
+        f"You are in {where}\n"
+        "Write only the reply. Plain sentences."
+    ]
+    persona = _read(agent.cwd / "CLAUDE.md")
+    if persona:
+        parts.append("# Your CLAUDE.md\n\n" + persona)
+    return "\n\n---\n\n".join(parts)
+
+
+def _team_reply(agent: Agent, payload: dict) -> RunResult:
+    if not config.ANTHROPIC_API_KEY:
+        return RunResult(text="")
+    transcript = "\n".join(payload.get("transcript") or [])
+    ask = (
+        "Reply to the others only if you disagree. Otherwise reply with exactly SILENT."
+        if payload.get("turn") == "react"
+        else "Reply as yourself."
+    )
+    response = llm.complete_with_fallback(
+        [agent.model_spec],
+        system=_team_system(agent, payload),
+        messages=[{"role": "user", "content": f"Chat so far:\n{transcript}\n\n{ask}"}],
+        max_tokens=config.CHAT_MAX_TOKENS,
+    )
+    text = _text_of(response.content)
+    if _SILENT.match(text):
+        text = ""
+    return RunResult(
+        text=text,
+        reply=text,
+        cost_usd=response.usage().get("cost_usd") or 0,
+        turns=1,
+        calls=[*response.failed, response.usage()],
+    )
+
+
+def _team_chat(payload: dict) -> RunResult:
+    """Everyone named (or the whole room) answers, then one pass for disagreements."""
+    from .registry import load_agents
+
+    if not config.ANTHROPIC_API_KEY:
+        return RunResult(
+            text=(
+                "The team can't answer yet because this running process does not "
+                "have `ANTHROPIC_API_KEY` loaded."
+            )
+        )
+    agents = load_agents()
+    present = [name for name in (payload.get("present") or []) if name in agents]
+    if not present:
+        return RunResult(text="Nobody from the team is in this room.")
+    heard = (payload.get("text") or "").strip() or "(empty message)"
+    transcript = [f"Operator: {heard}"]
+    channel = str(payload.get("channel_id") or "")
+    reply_to = payload.get("reply_to")
+    replies: list[tuple[str, str]] = []
+    calls: list[dict] = []
+    cost = 0.0
+
+    def say(agent: Agent, text: str) -> None:
+        text = (text or "").strip()
+        if not text:
+            return
+        replies.append((agent.name, text))
+        transcript.append(f"{agent.label}: {text}")
+        if channel:
+            chat.post_message(channel, text, agent=agent.name, reply_to=reply_to)
+
+    for turn in ("answer", "react"):
+        for name in present:
+            agent = agents[name]
+            result = _team_reply(agent, {**payload, "turn": turn, "transcript": list(transcript)})
+            calls.extend(result.calls)
+            cost += result.cost_usd
+            say(agent, result.reply)
+    summary = "\n".join(f"{name}: {text}" for name, text in replies)
+    return RunResult(text=summary, reply=summary, cost_usd=cost, turns=len(calls), calls=calls, posted=True)
+
+
 async def run_agent(agent: Agent, task_type: str, payload: dict) -> RunResult:
     payload = dict(payload or {})
+    if task_type == "team_chat":
+        return _team_chat(payload)
     if task_type == "operator_message":
         return _operator_reply(agent, payload)
     if task_type == "scheduled_skill":

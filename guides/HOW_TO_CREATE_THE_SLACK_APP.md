@@ -64,7 +64,7 @@ Create these channels (or use ones you have):
 
 | Channel | What it's for |
 |---|---|
-| `#ai-team` (or `#general`) | Main team chat. Name an employee to pick who answers (Atlas by default). `hello world` makes all four introduce themselves. |
+| `#ai-team` (or `#general`) | Main team chat. Name one employee and only they answer. Otherwise the whole room answers, Atlas first. `hello world` makes all four introduce themselves. |
 | `#atlas`, `#diggs`, `#roma`, `#quinn` | One-on-one with that employee. |
 
 **Invite the app to every one of them.** In each channel, type `/invite @AI Team` and send it. The app only hears channels it's in. Public or private channels both work.

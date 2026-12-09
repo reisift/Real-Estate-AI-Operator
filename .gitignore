@@ -24,3 +24,10 @@ ab-testing/
 .DS_Store
 .cursor/
 .ruff_cache/
+
+# Database: GitHub gets supabase/schema.sql only (empty tables). Never a live dump,
+# Supabase CLI pull, or this project's bus rows.
+supabase/*
+!supabase/schema.sql
+*.dump
+*.sql.gz

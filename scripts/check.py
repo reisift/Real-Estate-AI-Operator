@@ -142,7 +142,7 @@ def check_channels(agents: dict) -> None:
 
 def check_routing() -> None:
     """Operator messages reach the agent they're meant for (app/hello.py, app/channels.py)."""
-    from app.channels import Room, addressed
+    from app.channels import Room, addressed, named_members
     from app.hello import is_hello_trigger, is_pitch_trigger
     from app import brain
 
@@ -165,14 +165,19 @@ def check_routing() -> None:
         problem("brain/datasift/: render() should always include the DataSift course pack")
     room = Room("team", "general", ("atlas", "diggs", "roma", "quinn"))
     for text, meant in (
-        ("Quinn, what did Atlas say about the follow-up?", "quinn"),
-        ("<@U123> Diggs, pull 123 Main St and send it to Roma", "diggs"),
-        ("<#C123|roma> what's on the board today?", "atlas"),
-        ("what's on the board today?", "atlas"),
+        ("Quinn, what did Atlas say about the follow-up?", ["quinn"]),
+        ("<@U123> Diggs, pull 123 Main St and send it to Roma", ["diggs"]),
+        ("@diggs and @roma, what do you think?", ["diggs", "roma"]),
     ):
-        got = addressed(room, text)
+        got = named_members(room, text)
         if got != meant:
-            problem(f"app/channels.py: {text!r} goes to {got}, but it's meant for {meant}")
+            problem(f"app/channels.py: {text!r} calls {got}, but it's meant for {meant}")
+    for text in ("<#C123|roma> what's on the board today?", "what's on the board today?", "what did Atlas say?"):
+        got = named_members(room, text)
+        if got:
+            problem(f"app/channels.py: {text!r} calls {got}, but an untagged team message is for the whole room")
+    if addressed(room, "what's on the board today?") != "atlas":
+        problem("app/channels.py: a shared room with nobody named should still fall back to the lead")
 
 def check_no_secrets_tracked() -> None:
     try:

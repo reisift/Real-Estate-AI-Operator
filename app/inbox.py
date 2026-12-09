@@ -1,13 +1,15 @@
 """Operator messages → tasks on the bus. Both gateways (Discord, Slack) hand their bursts here.
 
-  team room    hello world → the whole meet-the-team chain; else the agent named, else the lead
+  team room    hello world → the whole meet-the-team chain
+               one named agent → just them
+               otherwise the whole room talks, then anyone who disagrees gets one more line
   agent room   that agent (hello world → just their intro)
   shared room  hello world → the members' chain; else the member named, else the first member
 """
 from __future__ import annotations
 
 from . import bus
-from .channels import Room, addressed
+from .channels import Room, addressed, named_members
 from .hello import CHAIN, is_hello_trigger, is_pitch_trigger, start_datasift_pitch, start_meet_the_team
 
 
@@ -40,8 +42,34 @@ def dispatch(
         chain = [a for a in CHAIN if a in room.members] if room.kind == "team" else list(room.members)
         start_datasift_pitch(channel_id, reply_to, chain=chain)
         return
+    called = named_members(room, combined) if room.kind == "team" else []
+    if room.kind == "team" and len(called) != 1:
+        if called:
+            present = called
+        else:
+            present = [a for a in CHAIN if a in room.members] + [a for a in room.members if a not in CHAIN]
+        bus.enqueue(
+            target_agent=present[0],
+            task_type="team_chat",
+            payload={
+                "text": combined,
+                "channel_id": channel_id,
+                "first_message_id": messages[0][0],
+                "reply_to": reply_to,
+                "thread": thread,
+                "room": room.name,
+                "room_kind": room.kind,
+                "members": present,
+                "present": present,
+                "called": called,
+            },
+            source=source,
+            slack_channel=channel_id,
+            slack_thread=reply_to,
+        )
+        return
     bus.enqueue(
-        target_agent=addressed(room, combined),
+        target_agent=called[0] if called else addressed(room, combined),
         task_type="operator_message",
         payload={
             "text": combined,

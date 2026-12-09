@@ -42,7 +42,8 @@ async def handle(agent: Agent, task: dict) -> None:
     bus.log(task_id, agent.name, "started", {"task_type": task["task_type"]})
     try:
         run = await run_agent(agent, task["task_type"], task.get("payload") or {})
-        _deliver(agent, task, run.text, run.files)
+        if not run.posted:
+            _deliver(agent, task, run.text, run.files)
 
         if run.handoff:
             nxt = run.handoff
@@ -122,7 +123,7 @@ async def main() -> None:
             await asyncio.sleep(config.WORKER_POLL_SECONDS)
 
 
-_LONG_TASKS = {"scheduled_skill"}
+_LONG_TASKS = {"scheduled_skill", "team_chat"}
 
 
 def _in_background(agent: Agent, task: dict) -> None:

@@ -44,17 +44,14 @@ create table if not exists events (
   created_at timestamptz not null default now()
 );
 
--- Scheduler run claims (one post per schedule per day) and day-over-day skill state.
--- app/state.py creates it on first use only if the app's role may create tables.
+-- Scheduler claims and skill state. Empty on purpose: chat reads this table on every reply,
+-- so it has to exist before the app starts. No task rows, events, or kv values belong in this file.
+-- If the app connects as a role other than the table owner, grant that role yourself.
 create table if not exists kv_state (
   key        text primary key,
   value      jsonb,
   updated_at timestamptz not null default now()
 );
--- If the app connects as its own role (e.g. bootcamp_app), mirror the tasks table:
---   alter table kv_state enable row level security;
---   grant select, insert, update, delete on kv_state to bootcamp_app;
---   create policy app_all on kv_state for all to bootcamp_app using (true) with check (true);
 
 create or replace function claim_task(p_agent text, p_worker text)
 returns setof tasks

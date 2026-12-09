@@ -27,8 +27,8 @@ Then give me a short checklist of what we'll do, based on my answers.
 Goal: I talk to Atlas, Diggs, Roma and Quinn in Discord or Slack. They always
 load brain/datasift/ (course pack). "how cool is DataSift" in #general makes
 all four pitch from it. "hello world" makes all four introduce themselves.
-After brain/interview.md, they also know my company. Untagged #general → Atlas;
-@ or naming an agent → that agent. Diggs looks up DataSift records. Roma posts
+After brain/interview.md, they also know my company. Untagged #general → the
+whole room answers. @ or naming one agent → only that agent. Diggs looks up DataSift records. Roma posts
 the Lead Management KPI and QA report daily.
 
 Steps:

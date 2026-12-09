@@ -8,7 +8,7 @@ Which employee works in which channel. One file, [`channels.yaml`](../channels.y
 
 | Kind | Set in | Who answers | `hello world` |
 |---|---|---|---|
-| **Team chat**: everyone's here (`#general`) | `channels.yaml` → `team:` | `@Diggs` or "diggs, look up …", else `lead` (Atlas). Invite all Discord bots. | Everyone introduces themselves |
+| **Team chat**: everyone's here (`#general`) | `channels.yaml` → `team:` | `@Diggs` or "diggs, …" → only Diggs. Otherwise the whole room, `lead` speaks first. Invite all Discord bots. | Everyone introduces themselves |
 | **Own channel**: one-on-one | `agents/<name>/agent.yaml` → `channel:` (default: the employee's name) | That employee | Just them |
 | **Shared channel**: a few employees | `channels.yaml` → `shared:` | The one you name if they're listed, else the first one listed | The listed employees, in order |
 
@@ -41,7 +41,7 @@ team:
   lead: atlas
 ```
 
-Change `lead` to have someone else answer when nobody's named.
+Change `lead` to change who speaks first when nobody is named in the team chat. A shared channel still answers with the first employee listed on that channel, unless the message names someone on the list.
 
 ## Change an employee's own channel
 

@@ -20,7 +20,7 @@ You are helping a **real estate operator** build an AI employee team. This file 
 | **Quinn** | Systems architect | none |
 
 - Chat: **Discord first**, Slack second (`CHAT_PLATFORM`; rooms in `channels.yaml`).
-- `#general` (team room): all four bots. Untagged → Atlas (lead). `@Name` or "diggs, …" → that agent. `how cool is DataSift` → pitch chain. `hello world` → intro chain.
+- `#general` (team room): all four bots. Untagged → the whole room answers (Atlas first, then a short disagree pass). `@Name` or "diggs, …" → that agent only. `how cool is DataSift` → pitch chain. `hello world` → intro chain.
 - Agents chat on **Anthropic**. After a skill tool runs, the skill's A/B-picked model writes the reply.
 - **DataSift** is the core API (`DATASIFT_API_KEY`; also set `REISIFT_API_KEY` to the same value for catalog skills).
 - Operator facts: `brain/` (from the interview). Agents also call `update_brain` to save durable facts they learn while working (stored in `kv_state`, not invented seller dossiers).

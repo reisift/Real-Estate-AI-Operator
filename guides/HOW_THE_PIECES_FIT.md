@@ -34,7 +34,7 @@ An **agent** is one AI employee: Diggs, Roma, Atlas, Quinn.
 
 What an agent does:
 
-- Talks to you in its channel (and in `#general` when tagged or named).
+- Talks to you in its channel, and in `#general` with the rest of the team unless you name or `@` one person.
 - Reads `TEAM.md` + `brain/datasift/` (always) + filled operator `brain/` pages from the interview.
 - Decides whether a message needs a **skill** tool, then calls it.
 - Calls **`update_brain`** when a skill or the operator teaches a lasting company/operator fact (persists in `kv_state` for Fly; skips one-off seller dossiers).

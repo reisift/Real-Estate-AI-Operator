@@ -4,8 +4,8 @@
 
 # The main team chat. Every agent is here (invite all Discord bots to #general).
 #   "hello world" starts the meet-the-team chain.
-#   @Diggs or "diggs, look up ..." goes to that agent.
-#   Anything else goes to `lead` (Atlas) — one voice for the room.
+#   @Diggs or "diggs, look up ..." goes to that agent only.
+#   Anything else: the whole room answers, lead speaks first.
 team:
   channels: [general, ai-team]
   lead: atlas

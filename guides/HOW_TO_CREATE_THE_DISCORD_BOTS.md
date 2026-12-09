@@ -39,7 +39,7 @@ Create these text channels in your server:
 
 | Channel | Who's in it | What it's for |
 |---|---|---|
-| `#general` | **All four bots** (required) | Team room. Untagged message → Atlas answers. `@Diggs` or "diggs, …" → Diggs. `hello world` → all four introduce themselves. |
+| `#general` | **All four bots** (required) | Team room. Untagged message → all four answer. `@Diggs` or "diggs, …" → only Diggs. `hello world` → all four introduce themselves. |
 | `#atlas`, `#diggs`, `#roma`, `#quinn` | That one bot | One-on-one with that employee. |
 
 Invite every bot into `#general`. If a channel is private, open its settings → **Permissions** → add the bot(s).

@@ -11,8 +11,9 @@ Rooms come from channels.yaml (app/channels.py): the team chat, each agent's own
 and shared channels. A room is heard by its first member that has a token, so every message
 is enqueued once even when several bots can read the channel.
 
-The operator's messages in a room are held for CHAT_DEBOUNCE_SECONDS (default 4). Another
-message before that restarts the clock, then the agent sees the whole burst as one turn.
+The operator's messages in a room are held until the channel is quiet for
+CHAT_DEBOUNCE_SECONDS (default 4). Each new message from that person pushes the
+deadline out. Nothing is sent until the clock runs out, then the burst is one turn.
 
 Message Content intent is required on every bot, plus Read Message History so agents see
 the conversation: https://docs.discord.com/developers/reference
@@ -20,6 +21,7 @@ the conversation: https://docs.discord.com/developers/reference
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass, field
 
 import discord
@@ -53,7 +55,7 @@ def _operator_text(message: discord.Message) -> str:
         agent = _bot_user_ids.get(user.id)
         if not agent:
             continue
-        text = text.replace(f"<@{user.id}>", agent).replace(f"<@!{user.id}>", agent)
+        text = text.replace(f"<@{user.id}>", f"@{agent}").replace(f"<@!{user.id}>", f"@{agent}")
     return text
 
 
@@ -62,19 +64,30 @@ class _Burst:
     channel_id: str
     room: Room
     messages: list[tuple[str, str]] = field(default_factory=list)
+    ready_at: float = 0.0
     task: asyncio.Task | None = None
 
 
-_bursts: dict[str, _Burst] = {}
+# One burst per channel per person, so two people typing don't share a clock.
+_bursts: dict[tuple[str, int], _Burst] = {}
 
 
-async def _flush_later(channel_id: str) -> None:
-    try:
-        await asyncio.sleep(config.CHAT_DEBOUNCE_SECONDS)
-    except asyncio.CancelledError:
-        return
-    burst = _bursts.pop(channel_id, None)
-    if burst is not None:
+async def _flush_later(key: tuple[str, int]) -> None:
+    """Sleep until this burst's deadline. A newer message moves the deadline; this loop waits again."""
+    while True:
+        burst = _bursts.get(key)
+        if burst is None:
+            return
+        wait = burst.ready_at - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
+            continue
+        burst = _bursts.get(key)
+        if burst is None:
+            return
+        if burst.ready_at > time.monotonic():
+            continue
+        _bursts.pop(key, None)
         inbox.dispatch(
             burst.room,
             burst.channel_id,
@@ -82,6 +95,7 @@ async def _flush_later(channel_id: str) -> None:
             reply_to=burst.messages[-1][0],
             source="discord",
         )
+        return
 
 
 class AgentBot(discord.Client):
@@ -102,17 +116,19 @@ class AgentBot(discord.Client):
         if room.kind == "ignore" or listener(room) != self.agent_name:
             return
         channel_id = str(message.channel.id)
-        burst = _bursts.get(channel_id)
+        key = (channel_id, message.author.id)
+        burst = _bursts.get(key)
         if burst is None:
             burst = _Burst(channel_id=channel_id, room=room)
-            _bursts[channel_id] = burst
+            _bursts[key] = burst
         burst.messages.append((str(message.id), _operator_text(message)))
-        if burst.task is not None and not burst.task.done():
-            burst.task.cancel()
-        burst.task = asyncio.create_task(_flush_later(channel_id))
+        # Each new line pushes the deadline. Nothing is sent until this stays quiet.
+        burst.ready_at = time.monotonic() + config.CHAT_DEBOUNCE_SECONDS
+        if burst.task is None or burst.task.done():
+            burst.task = asyncio.create_task(_flush_later(key))
         print(
             f"[discord] hold bot={self.agent_name} room=#{room.name} kind={room.kind} "
-            f"count={len(burst.messages)} wait={config.CHAT_DEBOUNCE_SECONDS}s",
+            f"count={len(burst.messages)} clock reset, quiet={config.CHAT_DEBOUNCE_SECONDS}s",
             flush=True,
         )
 

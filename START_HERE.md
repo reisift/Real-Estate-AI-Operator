@@ -87,12 +87,12 @@ Those two skills are already mapped. You do not install them. Nothing they do ch
 
 Invite **all four** bots to `#general`.
 
-- Untagged message → **Atlas** (the lead) answers for the team.
-- `@Diggs` or "diggs, …" → Diggs answers.
+- Untagged message → **everyone** answers, Atlas first. If someone disagrees, they get one more line.
+- `@Diggs` or "diggs, …" → only Diggs answers.
 - `how cool is DataSift` → all four pitch from `brain/datasift/`.
 - `hello world` / `meet the team` → all four introduce themselves in order.
 
-Same idea as a shop floor: name who you want, or talk to the room lead.
+A few messages inside 4 seconds count as one. Another message in that window resets the 4 seconds.
 
 ---
 

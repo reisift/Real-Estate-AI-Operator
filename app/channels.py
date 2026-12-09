@@ -71,18 +71,57 @@ def room_for(channel_name: str) -> Room:
     return Room("ignore", name)
 
 
-def addressed(room: Room, text: str) -> str | None:
-    """The room member the message names first (by name or display name), else the room's lead.
+_ADDRESS_SKIP = {"hey", "hi", "hello", "yo", "ok", "okay", "and", "please"}
 
-    "Quinn, what did Atlas say?" goes to Quinn: the earliest name in the text wins, not the
-    first member in the room's order (the lead)."""
-    lowered = MENTION_TOKEN.sub(" ", (text or "").lower())
+
+def _aliases(room: Room) -> list[tuple[str, set[str]]]:
     agents = load_agents()
-    first: tuple[int, str] | None = None
+    rows: list[tuple[str, set[str]]] = []
     for name in room.members:
         agent = agents.get(name)
-        for alias in {name, (agent.display_name or "").lower() if agent else ""} - {""}:
-            match = re.search(rf"\b{re.escape(alias)}\b", lowered)
-            if match and (first is None or match.start() < first[0]):
-                first = (match.start(), name)
-    return first[1] if first else room.lead
+        aliases = {name}
+        if agent and agent.display_name:
+            aliases.add(agent.display_name.lower())
+        rows.append((name, aliases - {""}))
+    return rows
+
+
+def _member_named(aliases: list[tuple[str, set[str]]], word: str) -> str | None:
+    for name, words in aliases:
+        if word in words:
+            return name
+    return None
+
+
+def named_members(room: Room, text: str) -> list[str]:
+    """Agents this message is specifically for.
+
+    `@diggs` anywhere, or a name leading the message ("diggs, …" / "hey roma and quinn").
+    A name later in the sentence is about them, not to them: "what did Atlas say?" names nobody.
+    Empty means the team room speaks as a group."""
+    lowered = MENTION_TOKEN.sub(" ", (text or "").lower())
+    aliases = _aliases(room)
+    called: list[str] = []
+    for match in re.finditer(r"@([a-z0-9_-]+)", lowered):
+        name = _member_named(aliases, match.group(1))
+        if name and name not in called:
+            called.append(name)
+    words = re.findall(r"[a-z0-9_-]+", re.sub(r"@[a-z0-9_-]+", " ", lowered))
+    for word in words:
+        if word in _ADDRESS_SKIP:
+            continue
+        name = _member_named(aliases, word)
+        if name and name not in called:
+            called.append(name)
+            continue
+        break
+    return called
+
+
+def addressed(room: Room, text: str) -> str | None:
+    """The room member the message names, else the room's lead.
+
+    Team rooms don't use the fallback: an unnamed message is for everyone (app/inbox.py).
+    Shared rooms still fall back to the first member."""
+    named = named_members(room, text)
+    return named[0] if named else room.lead
