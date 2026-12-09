@@ -18,7 +18,7 @@ from typing import Callable
 
 import yaml
 
-from . import state
+from . import privacy, state
 from .registry import Agent, load_agents
 
 MAX_RESULT_CHARS = 40_000
@@ -310,8 +310,10 @@ def run_tool(tool: Tool, args: dict, attachments: list[dict] | None = None) -> t
         files = result.pop("_attach_files", None) or []
         if attachments is not None:
             if text:
-                attachments.append({"text": text})
+                attachments.append({"text": privacy.mask_phones(text)})
             attachments.extend({"file": f} for f in files)
+    # Phone numbers reach the model and the chat as their last four digits only (app/privacy.py).
+    result = privacy.mask_phones(result)
     text = json.dumps(result, ensure_ascii=False, default=str)
     if len(text) > MAX_RESULT_CHARS:
         text = text[:MAX_RESULT_CHARS] + " …[truncated]"

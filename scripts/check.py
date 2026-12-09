@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 APP_MODULES = [
-    "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.skills", "app.runner",
+    "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.privacy", "app.skills", "app.runner",
     "app.scheduler", "app.dispatcher", "app.hello", "app.main", "app.channels", "app.chat", "app.inbox",
     "app.gateway", "app.discord_api", "app.discord_gateway", "app.slack_api", "app.slack_gateway",
 ]
@@ -151,6 +151,55 @@ def check_no_secrets_tracked() -> None:
             problem(f"{path} is committed to git. Remove it (git rm --cached {path}) and rotate every key in it.")
 
 
+def check_privacy() -> None:
+    """Seller phone numbers reach a model only as their last four digits (app/privacy.py), and
+    OpenRouter calls go only to providers that don't store prompts (app/llm.py)."""
+    from app import config, llm, skills
+
+    dossier = {
+        "owner": {
+            "primary_phone": "8655550100",
+            "phones": [{"number": "(865) 555-0101", "type": "mobile", "status": "CORRECT"}],
+            "personal_representative_phone": 18655550102,
+        },
+        "messages": ["Call her at 865-555-0103 or +18655550104 after 5, or her son at 8655550107."],
+        "record_id": 8655550105,
+        "note": "Tasks due 125 · completed 340",
+        "_attach_text": "Owner cell 865.555.0106",
+    }
+    tool = skills.Tool(name="privacy_check", skill="", schema={}, run=lambda args: dossier)
+    attachments: list[dict] = []
+    text, _ = skills.run_tool(tool, {}, attachments)
+    shown = text + "".join(a.get("text", "") for a in attachments)
+    for raw in ("8655550100", "(865) 555-0101", "18655550102", "865-555-0103", "+18655550104", "865.555.0106",
+                "8655550107"):
+        if raw in shown:
+            problem(f"app/skills.py run_tool lets a full phone number through: {raw[:3]}... ending {raw[-4:]}")
+    for kept in ("8655550105", "Tasks due 125 · completed 340"):
+        if kept not in shown:
+            problem(f"app/privacy.py masked something that isn't a phone number: {kept}")
+
+    sent: dict = {}
+
+    class _Sent(Exception):
+        pass
+
+    def fake_post(url, **kwargs):
+        sent.update(kwargs.get("json") or {})
+        raise _Sent
+
+    real_post, real_key = llm.httpx.post, config.OPENROUTER_API_KEY
+    llm.httpx.post, config.OPENROUTER_API_KEY = fake_post, "check"
+    try:
+        llm._openrouter(None, "check/model", "check", [{"role": "user", "content": "check"}], [], None, 10)
+    except _Sent:
+        pass
+    finally:
+        llm.httpx.post, config.OPENROUTER_API_KEY = real_post, real_key
+    if (sent.get("provider") or {}).get("data_collection") != config.OPENROUTER_DATA_COLLECTION:
+        problem("app/llm.py: OpenRouter calls don't set provider.data_collection")
+
+
 def main() -> int:
     from app.registry import load_agents
 
@@ -163,6 +212,7 @@ def main() -> int:
     check_team(agents)
     check_channels(agents)
     check_no_secrets_tracked()
+    check_privacy()
 
     if problems:
         print(f"{len(problems)} problem(s):")
