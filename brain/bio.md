@@ -1,5 +1,11 @@
+---
+type: concept
+status: empty
+---
 # Bio
 
-Not filled in. Run through `brain/interview.md`.
+Status: Not filled in. Questionnaire: [[interview]].
 
-Two or three sentences a seller or a buyer could hear about this company.
+No company bio is written here yet. The product description is [[datasift/what-is-datasift]].
+
+Map: [[index]].

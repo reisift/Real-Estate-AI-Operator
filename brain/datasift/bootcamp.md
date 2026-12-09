@@ -1,4 +1,11 @@
+---
+type: concept
+see_when:
+  - bootcamp
+---
 # Real Estate AI Operator Bootcamp
+
+See also [[index]], [[datasift/courses]], [[datasift/people]], [[datasift/in-person-event]].
 
 DataSift training taught by Tyler Austin (with Ty on live/marketing side). Goal: turn investors into **real estate AI operators** — clear systems for data, lead management, acquisitions, and transactions, then AI agents on top. “Operator” as in special forces energy: ninja + night-vision goggles brand in course assets.
 

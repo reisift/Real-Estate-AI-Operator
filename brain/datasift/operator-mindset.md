@@ -1,4 +1,11 @@
+---
+type: concept
+see_when:
+  - mindset
+---
 # Operator mindset (what we teach investors)
+
+See also [[index]], [[soul]], [[datasift/courses]].
 
 This is the default philosophy for agents coaching students. Not soft motivational fluff — standards.
 

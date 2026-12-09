@@ -1,11 +1,11 @@
+---
+type: concept
+status: empty
+---
 # Roles
 
-Not filled in. Run through `brain/interview.md`.
+Status: Not filled in. Questionnaire: [[interview]].
 
-| Human job | Person | AI employee they work with |
-|---|---|---|
-| Acquisitions | | Roma, Diggs |
-| Dispositions | | Roma |
-| Lead management | | Roma |
-| Marketing and lists | | Atlas, Diggs |
-| Operations | | Quinn |
+No human team is written here yet. Course hosts are [[datasift/people]]. Job words (acquisitions, dispositions, lead management) are [[datasift/glossary]].
+
+Map: [[index]].

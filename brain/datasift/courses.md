@@ -1,4 +1,12 @@
+---
+type: concept
+see_when:
+  - courses
+  - wholesale essentials
+---
 # Courses & method stack
+
+See also [[index]], [[datasift/bootcamp]], [[datasift/operator-mindset]].
 
 **Current primary course:** Real Estate AI Operator Bootcamp (see `bootcamp.md`). Where it overlaps older material, Bootcamp wins for product steps; older courses still hold principles.
 

@@ -1,7 +1,11 @@
+---
+type: person
+status: empty
+---
 # User
 
-Not filled in. Run through `brain/interview.md`.
+Status: Not filled in. Questionnaire: [[interview]].
 
-Name:
-Role:
-Working on now:
+This page has no name and no role until that interview is filled. An empty page is not a fact. Who Tyler Austin is, and his role at DataSift, is [[datasift/people]]. Ty Garrett is a different person on that same page. Do not say the role is missing while that page has it.
+
+Map: [[index]].

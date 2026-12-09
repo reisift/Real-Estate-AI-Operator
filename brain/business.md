@@ -1,11 +1,11 @@
+---
+type: company
+status: empty
+---
 # Business
 
-Not filled in. Run through `brain/interview.md`.
+Status: Not filled in. Questionnaire: [[interview]].
 
-Company:
-Started:
-What it sells, and to whom:
-Deals:
-Marketing running now:
-Team:
-Never do:
+No company facts are written here yet. DataSift, the course company, is [[datasift/what-is-datasift]] and [[datasift/people]]. Do not invent a second company to fill the blanks.
+
+Map: [[index]].

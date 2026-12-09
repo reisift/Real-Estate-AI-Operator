@@ -1,8 +1,11 @@
+---
+type: concept
+status: empty
+---
 # Voice
 
-Not filled in. Run through `brain/interview.md`.
+Status: Not filled in. Questionnaire: [[interview]].
 
-How they talk:
-Words to use:
-Words to avoid:
-Draft in their voice, or neutral until they edit:
+This page does not hold a voice yet. Talk from [[soul]], [[anti-ai-style]], and [[datasift/voice]] until the operator fills this in.
+
+Map: [[index]].

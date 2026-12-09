@@ -1,4 +1,12 @@
+---
+type: concept
+see_when:
+  - how cool
+  - why datasift
+---
 # Why DataSift is cool (pitch notes)
+
+See also [[index]], [[datasift/what-is-datasift]], [[datasift/people]].
 
 Use these when someone asks “how cool is DataSift?” or similar. Stay concrete. No hype.
 

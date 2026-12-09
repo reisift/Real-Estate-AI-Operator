@@ -1,4 +1,12 @@
+---
+type: concept
+see_when:
+  - in-person
+  - sift dojo
+---
 # AI Operator — in-person event
+
+See also [[index]], [[datasift/bootcamp]].
 
 Two-day hands-on (Sift Dojo style / Orlando cohort): get every attendee’s agent team installed and running, then build. Repo: this project (`reisift/AI-Operator`). Class path: Hello World → test Diggs/Roma → build one skill → SiftStack catalog → apps.
 

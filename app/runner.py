@@ -180,11 +180,16 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
             f"Don't hand it back to {handed_off_by.title()}."
         )
 
-    skill_tools = [t.name for t in tools if t.name not in ("hand_off", "update_brain")]
+    skill_tools = [
+        t.name for t in tools if t.name not in ("hand_off", "update_brain", "brain_list", "brain_read")
+    ]
     if skill_tools:
-        tool_line = "Your skill tools: " + ", ".join(skill_tools) + ". Use them instead of guessing."
+        tool_line = "Your skill tools: " + ", ".join(skill_tools) + ". Use them instead of guessing a live pull."
     else:
-        tool_line = "You have no skill tools. Never claim to have looked anything up."
+        tool_line = "You have no live DataSift skill tools. Do not claim a record pull or a report ran."
+    if any(t.name in ("brain_list", "brain_read") for t in tools):
+        tool_line += " brain_list and brain_read open a brain page. Use them for a person, a feature, or a definition."
+    tool_line += " The brain pages are already in this prompt. Answering from them is not a live pull."
     tool_line += (
         " If the request needs a teammate's skill, call hand_off with that teammate and the full "
         "request instead of telling the operator to go elsewhere."
@@ -266,6 +271,7 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
     handed_off_by = payload.get("handed_off_by")
     handoff: dict = {}
     tools = skills.tools_for(agent) + [
+        *brain.navigation_tools(),
         skills.handoff_tool(agent, handoff),
         brain.update_tool(agent.name),
     ]
@@ -277,7 +283,9 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
             {"role": "user", "content": f"{handed_off_by.title()} (teammate) handed you this from the operator: {heard}"}
         )
     else:
-        turns.append({"role": "user", "content": f"Operator: {heard}"})
+        opened = brain.opened_note(heard)
+        prefix = f"{opened}\n\n" if opened else ""
+        turns.append({"role": "user", "content": f"{prefix}Operator: {heard}"})
     messages: list[dict] = _merge_turns(turns)
 
     system = _chat_system(agent, payload, tools, handed_off_by)
@@ -349,7 +357,7 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
             else:
                 _log(f"{agent.name} -> {tool.name} {use.get('input')}")
                 out, is_error = skills.run_tool(tool, use.get("input") or {}, attachments)
-                if tool.name not in ("hand_off", "update_brain") and tool.skill:
+                if tool.name not in ("hand_off", "update_brain", "brain_list", "brain_read") and tool.skill:
                     models = skill_models or skills.skill_models(agent, tool.skill)
             results.append(
                 {
@@ -446,13 +454,10 @@ _SILENT = re.compile(r"(?i)^\s*silent[.!]?\s*$")
 
 _BRAIN_WINS = (
     "The voice and the operator brain above apply in every channel, including your own. "
-    "Speak that way and answer from that knowledge. A line in your CLAUDE.md that says to stay "
-    "in your lane applies to running a tool, not to how you talk or what you are allowed to know. "
-    "datasift/people.md is who Tyler Austin and Ty Garrett are, including Tyler's role at DataSift. "
-    "user.md, voice.md, roles.md, bio.md, and business.md saying 'Not filled in' only means the "
-    "interview has not been typed yet. That does not erase the DataSift pages. Never tell the "
-    "operator you do not know who he is or his DataSift role when people.md already says it. "
-    "If an earlier message in this channel said the brain was empty, that message is stale. Use the brain."
+    "brain/index.md is the map. Follow its wikilinks. A page that says it is not filled in holds nothing. "
+    "Your CLAUDE.md is your job. It is not the product list and it is not who the operator is. "
+    "A line in it that says to stay in your lane applies to running a tool, not to what you are allowed to know. "
+    "If you said something different earlier in this channel, that reply is stale. The page wins."
 )
 
 
@@ -490,13 +495,10 @@ def _shared_context() -> list[str]:
     if brain_text:
         parts.append(
             "# Operator brain\n\n"
-            "This is the entire brain. Nothing was withheld. Soul, anti-AI style, the interview, "
-            "and every DataSift training page are in it: what DataSift is, why it is cool, voice, "
-            "people, operator mindset, bootcamp, courses, lead management, glossary, the in-person "
-            "event. Use those trainings when they help the answer. Do not invent what is not here. "
-            "A page that says 'Not filled in' is only an empty interview form. It does not override "
-            "datasift/people.md or any other DataSift page. "
-            "Update it with update_brain when you learn something durable.\n\n"
+            "This is the whole vault. Nothing was withheld. index.md is first. It links every page. "
+            "Start there and follow the wikilinks. Do not invent what is not here. "
+            "A page that says it is not filled in is an empty interview form. It does not override "
+            "the page it links to. Update the brain with update_brain when you learn something durable.\n\n"
             + brain_text
         )
     return parts
@@ -578,8 +580,14 @@ def _team_reply(agent: Agent, payload: dict) -> RunResult:
         else "Answer from the whole shared brain, in your voice. Don't repeat a teammate who already spoke."
     )
     chunks = []
+    opened = brain.opened_note(transcript)
+    if opened:
+        chunks.append(opened)
     if earlier:
-        chunks.append(f"Earlier in this channel:\n{earlier}")
+        chunks.append(
+            "Earlier in this channel. These lines are not a source. "
+            f"If they disagree with a brain page, the page wins.\n{earlier}"
+        )
     chunks.append(f"This turn:\n{transcript}\n\n{ask}")
     response = llm.complete_with_fallback(
         [agent.model_spec],

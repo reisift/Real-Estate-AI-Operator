@@ -1,4 +1,12 @@
+---
+type: concept
+see_when:
+  - lead management
+  - stab
+---
 # Lead management (Bootcamp method)
+
+See also [[index]], [[datasift/glossary]], [[datasift/bootcamp]].
 
 Lead management is the glue between marketing and sales. A dedicated lead manager owns every lead from New Lead to handoff to acquisitions. Every lead has exactly one next task. AI assists; humans stay in the loop.
 

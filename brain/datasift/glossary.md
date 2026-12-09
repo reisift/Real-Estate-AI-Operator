@@ -1,4 +1,15 @@
+---
+type: concept
+see_when:
+  - glossary
+  - what does
+  - siftline
+  - feature
+  - features
+---
 # Real Estate AI Operator glossary
+
+See also [[index]], [[datasift/what-is-datasift]], [[datasift/lead-management]].
 
 Share with new teammates and with AI so vocabulary matches. Distilled from Bootcamp M02 + Intercom Real Estate Investment Glossary. Prefer these definitions over inventing synonyms.
 

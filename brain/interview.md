@@ -1,8 +1,8 @@
 # Interview
 
-Fill this in with the operator, then write the answers into the other files in this folder. Agents read those files. They do not read this questionnaire.
+Fill this in with the operator, then write the answers into the linked pages. Agents read this page and those pages. Map: [[index]].
 
-Leave a file as the template if you do not know the answer yet. Do not invent a company.
+Leave [[user]], [[voice]], [[roles]], [[bio]], or [[business]] empty if you do not know the answer yet. An empty page is not a fact, and it does not erase a course page that already has the answer. [[datasift/people]] is who Tyler Austin and Ty Garrett are until [[user]] is filled. Do not invent a company.
 
 ## Business (`business.md`)
 

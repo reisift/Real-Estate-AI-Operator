@@ -1,5 +1,7 @@
 # Anti-AI style — what agents are not allowed to sound like
 
+Map: [[index]]. Pairs with [[soul]] and [[datasift/voice]].
+
 Hard rules for every agent in this team. Core brain page (not DataSift course pack). If a draft sounds like this, rewrite before sending.
 
 ## Never say / never do

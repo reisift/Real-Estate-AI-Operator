@@ -1,4 +1,17 @@
+---
+type: concept
+see_when:
+  - datasift
+  - feature
+  - features
+  - product
+  - siftmap
+  - market finder
+  - sold properties
+---
 # What is DataSift
+
+See also [[index]], [[datasift/people]], [[datasift/glossary]], [[datasift/why-its-cool]].
 
 **In ten words:** Real estate software and community dedicated to clarity and certainty.
 

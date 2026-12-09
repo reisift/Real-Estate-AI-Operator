@@ -1,0 +1,36 @@
+---
+type: index
+---
+# Index
+
+This is the map. Start here, then follow the links. One fact lives on one page. A page that says it is not filled in holds nothing. It does not override the page it links to.
+
+## Which page wins
+`datasift/` is the course vault. The other files here are the operator interview. When [[user]], [[business]], [[voice]], [[roles]], or [[bio]] gets real answers, that filled page wins for its topic. Until then, the linked course page wins.
+
+## Resolved until the interview is filled
+- Tyler Austin's role at DataSift: CEO / Chief Product Officer. Ty Garrett is a different person: Chief Marketing Officer. Page: [[datasift/people]]
+- What DataSift is, and the product features: [[datasift/what-is-datasift]] and [[datasift/glossary]]. An agent's CLAUDE.md is their job, not the product list.
+- How to talk: [[soul]], [[anti-ai-style]], [[datasift/voice]]. [[voice]] is empty until the interview.
+
+## Every page
+- [[index]] — this map
+- [[soul]] — how to work with the operator
+- [[anti-ai-style]] — banned voice
+- [[interview]] — questions that fill the operator pages
+- [[user]] — operator name and role (empty until the interview)
+- [[voice]] — operator's own voice (empty; use [[datasift/voice]])
+- [[roles]] — human team (empty)
+- [[bio]] — company bio (empty)
+- [[business]] — company facts (empty)
+- [[datasift/README]] — what the course vault is
+- [[datasift/what-is-datasift]] — product
+- [[datasift/why-its-cool]] — pitch
+- [[datasift/people]] — Tyler and Ty
+- [[datasift/voice]] — course voice
+- [[datasift/operator-mindset]] — what we teach
+- [[datasift/bootcamp]] — this course
+- [[datasift/courses]] — older courses and the method stack
+- [[datasift/lead-management]] — STAB'M and the board
+- [[datasift/glossary]] — words
+- [[datasift/in-person-event]] — the room

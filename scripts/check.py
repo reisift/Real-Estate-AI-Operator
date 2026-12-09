@@ -161,6 +161,8 @@ def check_routing() -> None:
         if is_pitch_trigger(text):
             problem(f"app/hello.py: {text!r} is a request, but it starts the DataSift pitch chain")
     rendered = brain.render()
+    if not rendered.startswith("## index.md"):
+        problem("brain render should open with index.md, the map")
     for needle in (
         "datasift/what-is-datasift.md",
         "datasift/courses.md",
@@ -169,9 +171,21 @@ def check_routing() -> None:
         "datasift/lead-management.md",
         "anti-ai-style.md",
         "soul.md",
+        "CEO / Chief Product Officer",
     ):
         if needle not in rendered:
             problem(f"brain render is missing {needle}; every agent should get the whole brain")
+    broken = brain.broken_links()
+    for link in broken:
+        problem(f"brain wikilink does not resolve: {link}")
+    role_pages = "\n".join(body for _, body in brain.open_for("What's my role at DataSift?"))
+    if "CEO / Chief Product Officer" not in role_pages:
+        problem("asking for a role should open datasift/people.md, which has the title")
+    feature_pages = [rel for rel, _ in brain.open_for("What features do you know about DataSift?")]
+    if "datasift/what-is-datasift.md" not in feature_pages:
+        problem("a feature question should open datasift/what-is-datasift.md")
+    if brain.open_for("hey"):
+        problem("a hello should not open a brain page")
     room = Room("team", "general", ("atlas", "diggs", "roma", "quinn"))
     for text, meant in (
         ("Quinn, what did Atlas say about the follow-up?", ["quinn"]),
