@@ -1,0 +1,24 @@
+# Rename `app` before launch. The name is theirs. https://that-name.fly.dev is the phone.
+# It is not a process on the employee app: that app's image is Python.
+# `phone_data` is this app's disk. Create it in the same region before the first deploy.
+
+app = "your-softphone"
+primary_region = "iad"
+
+[build]
+
+[mounts]
+  source = "phone_data"
+  destination = "/app/server-data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

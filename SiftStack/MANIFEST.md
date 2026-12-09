@@ -6,7 +6,7 @@ Suggested owner is who it fits. It is not assigned until you install it. Nothing
 
 ## Playbooks
 
-The strategy. One records-page filter preset holds the records. You point skills at that preset. See `playbooks/README.md`.
+A workflow an agent runs. It combines skills and apps. One records-page filter preset holds the records. The schedule sits on the agent who owns marketing, not in the app. See `playbooks/README.md`.
 
 | Strategy | Playbook | Where the records come from |
 |---|---|---|
@@ -35,9 +35,9 @@ Skip trace is DataSift's own skip trace on the records in the preset. It is a jo
 
 | App | What it is |
 |---|---|
-| `apps/bots-and-scrapers` | The county bot. Used by county first-to-market |
-| `apps/sms` | Texts. A person approves every send. Not wired |
-| `apps/dialer` | Parked |
+| `apps/bots-and-scrapers` | The county bot. Example pull and notes are in that folder (`src/`, `county-data.md`, `scraping-infra.md`). Used by county first-to-market |
+| `apps/sms` | Texting, still one folder. Function is not split yet. Ty and Tyler name the functions before this is bolted on. A person approves every send |
+| `apps/SiftPhone` | SiftPhone. After `START_HERE.md`, the AI creates the Supabase project, builds the database, then the Fly app. Follow `SETUP.md`. Click-to-call is Settings, Chrome |
 
 ## Where the files sit
 
@@ -58,9 +58,7 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 | `closer-coach` | `skills/sales` | Roma | skill | Grades closing calls. Dialer is parked |
 | `contractor-call-sheet` | `skills/sales` | Roma | skill | One-page call sheet from a vendor directory |
 | `buyer-prospector` | `skills/research` | Diggs | skill | Buyer list for a county. The nationwide CSV was left out |
-| `deep-prospecting-v5` | `skills/research` | Diggs | skill | Current heir research. SmartSkip, obituary pass, Tracerfy, Trestle. Not the county scraper |
-| `deep-prospecting-v4` | `skills/research` | Diggs | skill | Older. Use v5 |
-| `deep-prospecting` | `skills/research` | Diggs | skill | Older. Use v5 |
+| `deep-prospecting` | `skills/research` | Diggs | skill | Heir research. SmartSkip, obituary pass, Tracerfy, Trestle. Not the county scraper |
 | `probate-property-finder` | `skills/research` | Diggs | skill | Parcel for a named decedent. A browser step waits on the scraper app |
 | `estates-heirs-chain` | `skills/research` | Diggs | chain | Deceased owner through property, heirs, and contacts |
 | `phone-validator` | `skills/research` | Diggs | skill | Trestle phone scores, then DataSift phone tags |
@@ -75,9 +73,9 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 
 | App | Status | What a student does |
 |---|---|---|
-| `apps/sms` | Not wired | Pick a provider (Smarter Contact or Twilio). The agent drafts. A person approves every send. The four employees are not on the text thread |
-| `apps/dialer` | Parked | Do not set this up. A softphone may replace it. Call-coaching skills wait on it |
-| `apps/bots-and-scrapers` | Not wired | Another machine on the same Fly app. An AI session may write the Python once for a county site. After that the script just runs. No agent in the loop |
+| `apps/sms` | Not wired | One folder until the functions are named. On the table: Sift Phone sends and replies to one text through Twilio. Smarter Contact is its own app, and its jobs are create a campaign and reply on that thread. The marketing agent owns the schedule and the preset |
+| `apps/SiftPhone` | Own repo | Finish `START_HERE.md`, then ask the AI to set it up. Supabase project, then the database, then the Fly app. DataSift key and Twilio key in Connections. Call-coaching skills still wait on recordings |
+| `apps/bots-and-scrapers` | Not wired | Another machine on the same Fly app. The example pull and the how-to notes are in that folder. An AI session may write the Python once for a county site. After that the script just runs. No agent in the loop |
 
 ## Keys
 

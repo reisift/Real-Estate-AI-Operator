@@ -49,7 +49,8 @@ System prompt per agent: `agent.yaml` + root `TEAM.md` + brain (`brain/datasift/
 | `scripts/catalog_doctor.py` | Which `.env` names are set (never prints values) |
 | `guides/README.md` | One guide per task — follow that guide when asked |
 | `guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md` | Private GitHub repo + Actions lint + Fly deploy |
-| `guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md` | Supabase + Fly |
+| `guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md` | Supabase + Fly for the employees |
+| `SiftStack/apps/SiftPhone/SETUP.md` | Phone app. After `START_HERE.md`, the AI creates the Supabase project, builds the database, then the Fly app |
 | `TEAM.md` | Org chart injected into every agent |
 | `internal/` (gitignored) | Tyler + Ty plan / not-added — do not commit |
 

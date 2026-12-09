@@ -98,7 +98,7 @@ A few messages inside 4 seconds count as one. Another message in that window res
 
 ## After the bots are online (do it in this order)
 
-Build against **your DataSift API** first. Extra vendor APIs are optional later. Catalog skills are released by your instructors over time — they are not a dump in this repo.
+Build against **your DataSift API** first. Extra vendor APIs are optional later. The catalog is [`SiftStack/`](SiftStack/MANIFEST.md). You can read it. A skill there is not installed until it is ported, A/B tested, and installed. Do not install a chain as a skill.
 
 0. **Know the pieces** — agent → skill → script; apps ≠ skills: [`guides/HOW_THE_PIECES_FIT.md`](guides/HOW_THE_PIECES_FIT.md).
 
@@ -114,8 +114,8 @@ Build against **your DataSift API** first. Extra vendor APIs are optional later.
    - Roma: `python scripts/run_schedule_now.py roma lead-management-kpi-qa` (or wait for 8:54).
 
 5. **Build one skill of your own** and assign it to an agent (DataSift-first).  
-   Tell your AI: “Create a skill for Quinn that … following `guides/HOW_TO_ADD_A_SKILL.md`.”
+   Tell your AI: “Create a skill for Quinn that … following `guides/HOW_TO_CREATE_A_SKILL.md`.” Then add it with `guides/HOW_TO_ADD_A_SKILL.md`.
 
-6. **More skills**, then **apps** later (SMS / scrapers) — person approves every text send.
+6. **More skills**, then **apps** later (SMS / scrapers) — person approves every text send. The phone is `SiftStack/apps/SiftPhone`. After Supabase and Fly are connected, ask the AI to set it up. The steps are in that folder's `SETUP.md`.
 
 Stuck? [`guides/TROUBLESHOOTING.md`](guides/TROUBLESHOOTING.md), or paste the error and say “fix this, following AGENTS.md.”

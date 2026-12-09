@@ -18,7 +18,7 @@ You (Discord / Slack)
    Result back to the agent → reply in chat
 ```
 
-**Apps** sit beside that stack. They are not skills. They are separate machines (SMS send, dialer, scrapers) on the same Fly project. Agents may draft for them; a person still approves sends.
+A **playbook** is how an agent combines skills and apps into one workflow. An **app** is one function on its own machine (same Fly project). The agent calls it. The schedule stays on the agent. A person still approves a send.
 
 ---
 
@@ -61,7 +61,7 @@ A **skill** is one concrete job: look up a DataSift record, run the morning KPI 
 Rules of thumb:
 
 - **One skill → one agent.** Diggs owns lookup; Roma owns the morning report. Move with [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md).
-- **DataSift-first.** Property, market, comps, lists, and pipeline data come from the DataSift API. Optional vendor APIs (Zillow, etc.) are opt-in in `SKILL.md`, not required to run. See [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md).
+- **DataSift-first.** Property, market, comps, lists, and pipeline data come from the DataSift API. Optional vendor APIs (Zillow, etc.) are opt-in in `SKILL.md`, not required to run. See [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md).
 - Chat without a tool is not a skill. A skill always has a tool (and almost always a script).
 
 Two shapes you already have:
@@ -96,17 +96,17 @@ If the script fails cleanly (auth, missing key), return a failure dict so the ag
 
 ---
 
-## App (bolt-on machine — not a skill)
+## App (one function an agent can call)
 
-An **app** here means a separate process you might add later — not a skill folder:
+An **app** is a bolt-on tool with one stated function. The agent calls it to execute. The app does not decide the day, the preset, or the strategy. A playbook is what the agent uses to combine apps and skills into a workflow. The schedule lives on the agent who owns that work.
 
-| App | What it is |
+| App | Function |
 |---|---|
-| SMS | Sends texts after a **person** approves. Skills may draft the copy; this machine sends. |
-| Dialer | Parked. Softphone may replace it later. |
-| Bots / scrapers | County pulls, captcha, headless browsers. No agent in the loop. |
+| SiftPhone | The phone. Twilio for the call, and later one text and a reply on that same account. Folder is `SiftStack/apps/SiftPhone` |
+| Smarter Contact | Not split out yet. Create a campaign. Reply on a campaign thread |
+| Bots / scrapers | Pull a county list once the script exists. No strategy inside it |
 
-Apps are **not** installed onto Diggs or Roma. They get their own `requirements.txt` and their own machine on the **same** Fly project as the team (`worker` / `chat` already run there). Keys live in the Apps section of `.env`. Build them only after skill installs are solid.
+Each app gets its own `requirements.txt` and its own machine on the **same** Fly project as the team (`worker` / `chat` already run there). Keys live in the Apps section of `.env`. A person still approves a send. Build an app only after its function is one sentence a user can bolt on.
 
 ### Name collision: “Fly app”
 
@@ -118,11 +118,11 @@ In Fly docs, **app** means your cloud project name (`fly apps create …`). That
 
 | | Agent | Skill | Script | App (bolt-on) |
 |---|---|---|---|---|
-| **Is** | Employee you talk to | One job that employee owns | Python that executes the job | Separate send/scrape machine |
+| **Is** | Employee you talk to | One job that employee owns | Python that executes the job | One function the agent calls |
 | **Lives** | `agents/<name>/` | `Skills/<skill>/` + install under the agent | `Skills/<skill>/scripts/` | Its own process / machine on the same Fly project |
 | **Talks in Discord?** | Yes | No (agent does) | No | No |
-| **Calls APIs?** | Via skills | Via its script | Yes | Yes (its own process) |
-| **You add one when…** | Role needs its own owner | Someone needs a new capability | Always, as part of a skill | You need SMS / scrape / dial outside chat |
+| **Calls APIs?** | Via skills and apps | Via its script | Yes | Yes (its own process) |
+| **You add one when…** | Role needs its own owner | Someone needs a new capability | Always, as part of a skill | A user should be able to bolt on that one function |
 
 ---
 
@@ -137,7 +137,7 @@ In Fly docs, **app** means your cloud project name (`fly apps create …`). That
 
 Roma’s morning report skips step 1: the **schedule** in `agent.yaml` fires the skill; same skill → script → post to `#roma`.
 
-If later a skill drafts SMS copy, that draft is still a skill. The **SMS app** is what would send it after you approve — different layer.
+A playbook tells the agent which of those to run together. The marketing agent's schedule is what fires it. The app only executes the function the playbook named.
 
 ---
 
@@ -145,7 +145,9 @@ If later a skill drafts SMS copy, that draft is still a skill. The **SMS app** i
 
 | Goal | Guide |
 |---|---|
-| Build / install a skill | [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) |
+| Create a skill | [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md) |
+| Add a skill to an employee | [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) |
+| Remove a skill from an employee | [`HOW_TO_REMOVE_A_SKILL.md`](HOW_TO_REMOVE_A_SKILL.md) |
 | Run a skill on a clock | [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md) |
 | Hire a fifth employee | [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md) |
 | Keys by layer (Core / Chat / Skills / Apps) | [`API_KEYS_AND_SECRETS.md`](API_KEYS_AND_SECRETS.md) |

@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "SiftPhone",
+  "version": "0.1.0",
+  "description": "Call a number on a DataSift page through the SiftPhone tab open on this computer.",
+  "permissions": ["tabs", "windows", "scripting"],
+  "host_permissions": [
+    "https://app.reisift.io/*",
+    "https://*.reisift.io/*",
+    "https://*.datasift.ai/*",
+    "https://*.datasift.io/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://*.fly.dev/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://app.reisift.io/*",
+        "https://*.reisift.io/*",
+        "https://*.datasift.ai/*",
+        "https://*.datasift.io/*"
+      ],
+      "js": ["datasift.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*",
+        "https://*.fly.dev/*"
+      ],
+      "js": ["softphone.js"],
+      "run_at": "document_start"
+    }
+  ]
+}
