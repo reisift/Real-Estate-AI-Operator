@@ -2,7 +2,13 @@
 
 One guide per task. Each one works on its own. You can also hand any of them to your AI: "Do this following guides/<guide>.md."
 
-New? Start with [`AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md`](../AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md) in the main folder.
+New? Open [`START_HERE.md`](../START_HERE.md) in the main folder.
+
+## Mental model
+
+| Guide | Use it to |
+|---|---|
+| [`HOW_THE_PIECES_FIT.md`](HOW_THE_PIECES_FIT.md) | Agent vs skill vs script vs app — how they call each other |
 
 ## Get set up
 
@@ -15,14 +21,15 @@ New? Start with [`AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md`](../AI_AGEN
 | [`HOW_TO_CREATE_THE_DISCORD_BOTS.md`](HOW_TO_CREATE_THE_DISCORD_BOTS.md) | Discord: create the four bots, invite them, make the channels |
 | [`HOW_TO_CREATE_THE_SLACK_APP.md`](HOW_TO_CREATE_THE_SLACK_APP.md) | Slack instead: one app from a manifest, two tokens, invite it to the channels |
 | [`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md) | Name the team chat, change an employee's channel, add a shared channel like `#marketing` (Discord or Slack) |
-| [`API_KEYS_AND_SECRETS.md`](API_KEYS_AND_SECRETS.md) | See every key, where it comes from, where it goes |
+| [`API_KEYS_AND_SECRETS.md`](API_KEYS_AND_SECRETS.md) | See every key, where it comes from, where it goes (Core / Communication / Skills / Apps) |
+| [`../brain/interview.md`](../brain/interview.md) | Interview the operator so agents know the company |
 | [`MAKE_IT_YOURS.md`](MAKE_IT_YOURS.md) | Change the settings that are still the original builder's (time zone, Fly app name, test addresses) |
 
 ## Run it
 
 | Guide | Use it to |
 |---|---|
-| [`HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md`](HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md) | Make your own private repo; automatic checks on every push; auto-deploy to Fly from `main`; get Bootcamp updates |
+| [`HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md`](HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md) | Make your own private repo; automatic checks on every push; auto-deploy to Fly from `main`; pull updates from the class repo |
 | [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md) | Run the team 24/7 on Supabase + Fly |
 | [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) | Fix common errors |
 
@@ -30,7 +37,7 @@ New? Start with [`AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md`](../AI_AGEN
 
 | Guide | Use it to |
 |---|---|
-| [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) | Teach an employee a new job, from idea to live in chat |
+| [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) | Teach an employee a new job (DataSift-first), from idea to live in chat |
 | [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md) | Make a skill run on its own at a time of day, or change an existing schedule |
 | [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md) | Hand a skill from one employee to another |
 | [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md) | Hire a new employee |
@@ -42,5 +49,6 @@ New? Start with [`AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md`](../AI_AGEN
 | [`reference/models.md`](../reference/models.md) | How each skill's AI model gets picked (A/B test rules) |
 | [`reference/cost-savings.md`](../reference/cost-savings.md) | What each skill saves vs Claude, updated automatically |
 | [`reference/datasift-api.md`](../reference/datasift-api.md) | DataSift API rules |
-| [`CLAUDE.md`](../CLAUDE.md) | The AI's instruction file for this project |
+| [`AGENTS.md`](../AGENTS.md) | The AI's instruction file (`CLAUDE.md` points here) |
+| [`START_HERE.md`](../START_HERE.md) | Human tutorial — open this first |
 | [`TEAM.md`](../TEAM.md) | Who does what. Every employee reads it. |

@@ -1,6 +1,6 @@
 # Setup: VS Code + Claude Code (recommended)
 
-About 20 minutes. Do [the Bootcamp start page](../AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md) → **Step 0: Install the basics** first.
+About 20 minutes. Do [`START_HERE.md`](../START_HERE.md) → **Tools** first.
 
 ---
 
@@ -15,7 +15,7 @@ Also worth installing: the **Python** extension by Microsoft (same Extensions se
 
 ## 2. Open this folder
 
-**File → Open Folder…** and pick the project folder (`AI-Operator` if you cloned it from GitHub): the one that contains `CLAUDE.md` and `STARTER_PROMPT.md`, not a folder above or inside it.
+**File → Open Folder…** and pick the project folder (`AI-Operator` if you cloned it from GitHub): the one that contains `START_HERE.md`, `AGENTS.md`, and `STARTER_PROMPT.md`, not a folder above or inside it.
 
 If VS Code asks "Do you trust the authors of the files in this folder?", click **Yes**.
 

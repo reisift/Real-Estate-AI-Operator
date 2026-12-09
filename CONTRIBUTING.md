@@ -2,6 +2,8 @@
 
 main is live: every push to it deploys the team to Fly, and every student copy picks up what lands there on its next pull. So every change, from anyone, goes in through a pull request.
 
+Read `AGENTS.md` and `guides/HOW_THE_PIECES_FIT.md` before changing architecture. Skills are DataSift-first (optional vendor APIs are opt-in in `SKILL.md`). The full skill catalog stays local — promote one skill at a time via PR.
+
 ## The flow
 
 1. Branch from main. One fix or one capability per branch.

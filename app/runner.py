@@ -76,6 +76,21 @@ def _read(path: Path) -> str:
         return ""
 
 
+_BRAIN_PAGES = ("soul.md", "user.md", "voice.md", "roles.md", "bio.md", "business.md")
+
+
+def _brain() -> str:
+    """Operator business pages. Skip empty templates and the interview questionnaire."""
+    root = config.REPO_ROOT / "brain"
+    chunks: list[str] = []
+    for name in _BRAIN_PAGES:
+        text = _read(root / name)
+        if not text or "Not filled in." in text:
+            continue
+        chunks.append(f"## {name}\n\n{text}")
+    return "\n\n".join(chunks)
+
+
 def _room_kind(agent: Agent, payload: dict) -> str:
     """team | agent | shared. Older payloads only carry the room name."""
     room = payload.get("room") or agent.name
@@ -126,6 +141,13 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
     team = _read(config.REPO_ROOT / "TEAM.md")
     if team:
         parts.append("# TEAM.md\n\n" + team)
+    brain = _brain()
+    if brain:
+        parts.append(
+            "# Operator brain\n\n"
+            "Facts about this operator and their company. Do not invent what is not here.\n\n"
+            + brain
+        )
     persona = _read(agent.cwd / "CLAUDE.md")
     if persona:
         parts.append("# Your CLAUDE.md\n\n" + persona)

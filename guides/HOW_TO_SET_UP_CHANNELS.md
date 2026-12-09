@@ -8,7 +8,7 @@ Which employee works in which channel. One file, [`channels.yaml`](../channels.y
 
 | Kind | Set in | Who answers | `hello world` |
 |---|---|---|---|
-| **Team chat**: everyone's here | `channels.yaml` → `team:` | The employee you name ("diggs, look up 12 Oak St"), else `lead` (Atlas) | Everyone introduces themselves |
+| **Team chat**: everyone's here (`#general`) | `channels.yaml` → `team:` | `@Diggs` or "diggs, look up …", else `lead` (Atlas). Invite all Discord bots. | Everyone introduces themselves |
 | **Own channel**: one-on-one | `agents/<name>/agent.yaml` → `channel:` (default: the employee's name) | That employee | Just them |
 | **Shared channel**: a few employees | `channels.yaml` → `shared:` | The one you name if they're listed, else the first one listed | The listed employees, in order |
 

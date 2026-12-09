@@ -15,7 +15,7 @@ You need a Discord server you own. To make one: Discord → the **+** at the bot
    - **Reset Token** → **Copy**. Paste it into `.env` after `DISCORD_BOT_TOKEN_ATLAS=`. The token is only shown once; if you lose it, reset it again.
    - Scroll to **Privileged Gateway Intents** and turn on **Message Content Intent** → **Save Changes**. Without this, the bot comes online but never replies.
 3. Left menu → **Installation**: under Installation Contexts, tick **Guild Install** (and User Install), and set **Install Link** to **None** → **Save**.
-4. Optional: **General Information** → upload a profile picture.
+4. **General Information** → upload that employee's picture from [`avatars/`](../avatars/): `atlas.png`, `diggs.png`, `roma.png`, or `quinn.png`.
 
 ## 2. Invite it to your server
 
@@ -39,10 +39,10 @@ Create these text channels in your server:
 
 | Channel | Who's in it | What it's for |
 |---|---|---|
-| `#general` | All four bots | Team room. Mention an employee by name to choose who answers (Atlas by default). `hello world` makes all four introduce themselves. |
+| `#general` | **All four bots** (required) | Team room. Untagged message → Atlas answers. `@Diggs` or "diggs, …" → Diggs. `hello world` → all four introduce themselves. |
 | `#atlas`, `#diggs`, `#roma`, `#quinn` | That one bot | One-on-one with that employee. |
 
-If a channel is private, open its settings → **Permissions** → add the bot.
+Invite every bot into `#general`. If a channel is private, open its settings → **Permissions** → add the bot(s).
 
 Different team chat name, or a channel shared by a few employees (like `#marketing`): [`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md).
 

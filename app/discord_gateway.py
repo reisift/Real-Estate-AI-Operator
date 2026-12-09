@@ -27,6 +27,10 @@ import discord
 from . import config, inbox
 from .channels import Room, room_for
 
+# Discord user id → agent name, filled as each bot comes online.
+# Used so @Atlas / @Diggs in #general route like typing the name.
+_bot_user_ids: dict[int, str] = {}
+
 
 def listener(room: Room) -> str | None:
     """The one bot that enqueues this room's messages."""
@@ -40,6 +44,17 @@ def _channel_name(channel: discord.abc.GuildChannel | discord.Thread) -> str:
     parent = getattr(channel, "parent", None)
     named = parent if isinstance(channel, discord.Thread) and parent is not None else channel
     return (getattr(named, "name", "") or "").lstrip("#").lower()
+
+
+def _operator_text(message: discord.Message) -> str:
+    """Replace <@bot> mentions with agent names so #general routing can see them."""
+    text = message.content or ""
+    for user in message.mentions:
+        agent = _bot_user_ids.get(user.id)
+        if not agent:
+            continue
+        text = text.replace(f"<@{user.id}>", agent).replace(f"<@!{user.id}>", agent)
+    return text
 
 
 @dataclass
@@ -75,6 +90,8 @@ class AgentBot(discord.Client):
         self.agent_name = agent_name
 
     async def on_ready(self) -> None:
+        if self.user is not None:
+            _bot_user_ids[self.user.id] = self.agent_name
         names = ", ".join(sorted(g.name for g in self.guilds)) or "(not in a server yet)"
         print(f"[discord] {self.agent_name} is {self.user} in: {names}", flush=True)
 
@@ -89,7 +106,7 @@ class AgentBot(discord.Client):
         if burst is None:
             burst = _Burst(channel_id=channel_id, room=room)
             _bursts[channel_id] = burst
-        burst.messages.append((str(message.id), message.content or ""))
+        burst.messages.append((str(message.id), _operator_text(message)))
         if burst.task is not None and not burst.task.done():
             burst.task.cancel()
         burst.task = asyncio.create_task(_flush_later(channel_id))

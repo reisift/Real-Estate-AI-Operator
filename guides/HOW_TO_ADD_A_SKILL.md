@@ -2,6 +2,8 @@
 
 A **skill** is one job an employee can do (look up a record, run the morning lead report). Each skill belongs to exactly one agent. This is the whole path from idea to "it's live in chat", in order. Don't skip steps: the install script refuses a skill that hasn't been through step 6.
 
+If “agent vs skill vs script vs app” is fuzzy, read [`HOW_THE_PIECES_FIT.md`](HOW_THE_PIECES_FIT.md) first.
+
 Two reference builds to copy:
 
 | Skill | Owner | Shape |
@@ -26,6 +28,8 @@ Easiest way: describe the job to your AI and say "Build this as a new skill for 
 | Schedule (optional) | `agents/<owner>/agent.yaml` → `schedules:` | Runs the skill on its own at a time of day. |
 
 Shared API code (DataSift client, throttling) lives in `clients/`, never inside a skill.
+
+**DataSift-first:** for market, comps, lists, pipelines, and reports, the script’s primary source is the DataSift API. Other vendors (Zillow, scrapers, …) are optional — name them in `SKILL.md`, skip cleanly when the key is missing, and never require them for the happy path.
 
 ---
 
@@ -148,7 +152,7 @@ Refuses without `ab_cases.yaml`, a `models.md` row, and `model.primary`. Never c
 - `agents/<owner>/CLAUDE.md`: one short section. What the skill is for, when to use it, how to write the reply.
 - `TEAM.md`: the **Live skills** column (and **Scheduled**, if it is).
 - `agents/<owner>/agent.yaml`: `job_for_operator` and `introduction` if Hello World should mention it.
-- Root `CLAUDE.md` table, if it's a headline capability.
+- [`AGENTS.md`](../AGENTS.md) → **What exists right now** table, if it's a headline capability.
 
 Never give an agent a capability in its docs that it doesn't actually have.
 
@@ -197,7 +201,7 @@ Running only on your computer? Skip the Fly lines: restart `python -m app.gatewa
 - [ ] Adapter registered in `app/skills.py`
 - [ ] `ab_cases.yaml` written; `ab_test_skill.py --apply` routed it (row in `reference/models.md`)
 - [ ] Installed with `scripts/install_skill.py`
-- [ ] Owner's `CLAUDE.md`, `TEAM.md`, intro updated
+- [ ] Owner's `CLAUDE.md`, `TEAM.md`, intro, and `AGENTS.md` table (if headline) updated
 - [ ] Scheduled (if needed) and force-run once
 - [ ] New secrets in `.env.example`, `guides/API_KEYS_AND_SECRETS.md`, Fly
 - [ ] `ruff check .` and `python scripts/check.py` pass

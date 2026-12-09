@@ -1,6 +1,6 @@
 # Setup: Cursor
 
-About 20 minutes. Do [the Bootcamp start page](../AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md) → **Step 0: Install the basics** first.
+About 20 minutes. Do [`START_HERE.md`](../START_HERE.md) → **Tools** first.
 
 ---
 
@@ -10,7 +10,7 @@ Download it from [cursor.com](https://cursor.com), install it and sign in. The f
 
 ## 2. Open this folder
 
-**File → Open Folder…** and pick the project folder (`AI-Operator` if you cloned it from GitHub): the one that contains `CLAUDE.md` and `STARTER_PROMPT.md`. Cursor reads `CLAUDE.md` and the rules in `.cursor/rules/` automatically.
+**File → Open Folder…** and pick the project folder (`AI-Operator` if you cloned it from GitHub): the one that contains `START_HERE.md`, `AGENTS.md`, and `STARTER_PROMPT.md`. Cursor reads `AGENTS.md` (via `CLAUDE.md`) and the rules in `.cursor/rules/` automatically.
 
 ## 3. Connect Supabase and Fly (only if you're going to the cloud)
 

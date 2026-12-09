@@ -4,7 +4,7 @@ On your computer, the team stops when the terminal closes. In the cloud it runs 
 
 Do this **after** Hello World works on your computer. Easiest: tell your AI "Deploy to the cloud following guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md" and approve each step.
 
-**Before you start:** the `fly` command is installed ([the Bootcamp start page](../AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md) → Install the basics), and Supabase and Fly are connected to your AI (your setup guide → step 3).
+**Before you start:** the `fly` command is installed ([`START_HERE.md`](../START_HERE.md) → Tools), and Supabase and Fly are connected to your AI (your setup guide).
 
 ---
 

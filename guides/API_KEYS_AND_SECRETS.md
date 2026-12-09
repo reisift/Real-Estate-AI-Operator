@@ -1,6 +1,12 @@
-# Real Estate AI Operator Bootcamp — API keys & secrets
+# API keys & secrets
 
-**Rule:** never commit secrets to git. Everything reads from **environment variables**: local `.env` (gitignored) or **Fly secrets** in production.
+**Rule:** never commit secrets to git. Everything reads from **environment variables**: local `.env` (gitignored) or **Fly secrets** in production. Never paste a key into chat.
+
+Check which names are filled in, without printing values:
+
+```text
+python scripts/catalog_doctor.py
+```
 
 ---
 
@@ -11,76 +17,84 @@
 | **Fly secrets** / **`.env`** | API keys, bot tokens, `DATABASE_URL` | Business data |
 | **Supabase Postgres** | Tasks and events (the task bus) | API keys |
 | **Skill folders** | `SKILL.md` + scripts that read `os.environ[...]` | Hardcoded keys |
+| **`brain/`** | Company facts the agents may read | Keys |
+
+`.env.example` is split into **Core**, **Communication**, **Skills**, and **Apps**. Fill Core and Communication to boot. Leave Skills and Apps blank until you need them.
 
 ---
 
-## Every secret in use
+## Core
 
 | Env var | Used by | Notes |
 |---------|---------|-------|
 | `ANTHROPIC_API_KEY` | Every agent reply; default + fallback model | From [platform.claude.com](https://platform.claude.com) → API Keys |
-| `OPENROUTER_API_KEY` | Skill-level models picked by A/B test ([`reference/models.md`](../reference/models.md)) | From [openrouter.ai/keys](https://openrouter.ai/keys) |
-| `DISCORD_BOT_TOKEN_ATLAS` | Atlas bot (Discord only) | One Discord app per employee, Message Content Intent on: [`HOW_TO_CREATE_THE_DISCORD_BOTS.md`](HOW_TO_CREATE_THE_DISCORD_BOTS.md) |
-| `DISCORD_BOT_TOKEN_DIGGS` | Diggs bot | |
-| `DISCORD_BOT_TOKEN_ROMA` | Roma bot | |
-| `DISCORD_BOT_TOKEN_QUINN` | Quinn bot | |
-| `SLACK_BOT_TOKEN` | Slack only: posting and reading as the team app | `xoxb-…` from **Install App**: [`HOW_TO_CREATE_THE_SLACK_APP.md`](HOW_TO_CREATE_THE_SLACK_APP.md) |
-| `SLACK_APP_TOKEN` | Slack only: the Socket Mode connection | `xapp-…` App-Level Token with `connections:write` |
-| `DATASIFT_API_KEY` | Every DataSift skill (Diggs `datasift-record-lookup`, Roma `lead-management-kpi-qa`) | DataSift Open API key. `REISIFT_API_KEY` is read only as a legacy fallback. |
-| `DATABASE_URL` | Cloud task bus | Supabase Database URI. Omit locally. |
+| `OPENROUTER_API_KEY` | Skill-level models picked by A/B test ([`reference/models.md`](../reference/models.md)) | Optional for Hello World; create before class cloud / A/B work |
+| `OPENROUTER_DATA_COLLECTION` | OpenRouter provider policy | Default `deny` (only providers that don't store/train on prompts). Set `allow` only if you must. |
+| `DATASIFT_API_KEY` | Diggs `datasift-record-lookup`, Roma `lead-management-kpi-qa` | DataSift Open API key |
+| `REISIFT_API_KEY` | Some older skill scripts still read this name | Same Open API key. Put it in both names |
+| `DATABASE_URL` | Cloud task bus | Supabase URI. Omit locally |
+| `MEMORY_BUS` | Local vs cloud bus | `1` locally; Fly sets `0` |
+
+## Communication
+
+| Env var | Used by | Notes |
+|---------|---------|-------|
+| `CHAT_PLATFORM` | Gateway | `discord` (first) or `slack` |
+| `DISCORD_BOT_TOKEN_ATLAS` … `_QUINN` | Discord bots | One Discord app per employee |
+| `SLACK_BOT_TOKEN` | Slack posting | `xoxb-…` |
+| `SLACK_APP_TOKEN` | Slack Socket Mode | `xapp-…` with `connections:write` |
+
+## Skills (optional)
+
+| Env var | Used by | Notes |
+|---------|---------|-------|
+| `GOOGLE_PERSONAL_CLIENT_ID` | Gmail / Calendar skills you build (inbox sweep, morning brief, calendar) | Google Cloud OAuth client id |
+| `GOOGLE_PERSONAL_CLIENT_SECRET` | Same | OAuth client secret |
+| `GOOGLE_PERSONAL_REFRESH_TOKEN` | Same | From a one-time browser sign-in; covers Gmail + Calendar (Candy Shop pattern) |
+
+Never send email without a human OK. Draft only until they approve.
+
+Optional vendor keys (only when a skill you install asks for them — market/comps should run on DataSift alone): `OPENWEBNINJA_API_KEY`, `TRESTLE_API_KEY`, `SMARTSKIP_EMAIL`, `SMARTSKIP_PASSWORD`, `TRACERFY_API_KEY`, `ENFORMION_AP_NAME`, `ENFORMION_AP_PASSWORD`, `SERPAPI_KEY`, `SERPER_API_KEY`.
+
+## Apps (optional, not wired)
+
+SMS, dialer (parked), and bots-and-scrapers. Names are listed in `.env.example` as comments. Do not fill them for Hello World. Each app, when built, is another machine on the **same** Fly app with its own `requirements.txt`.
 
 ## Settings (not secret)
 
 | Env var | Default | What it does |
 |---------|---------|--------------|
-| `MEMORY_BUS` | `0` | `1` = in-process task bus (local). Also on automatically when `DATABASE_URL` is unset. |
-| `CHAT_PLATFORM` | `discord` | `discord` or `slack`. Channel names live in [`channels.yaml`](../channels.yaml), not here ([`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md)) |
-| `CHAT_DEBOUNCE_SECONDS` | `4` | Quiet period before an agent answers a burst of messages |
+| `CHAT_DEBOUNCE_SECONDS` | `4` | Quiet period before an agent answers a burst |
 | `CHAT_HISTORY_MESSAGES` | `20` | Earlier channel messages each agent sees |
 | `AGENT_MODEL` | `claude-sonnet-4-6` | Fallback when an `agent.yaml` has no `model` |
 | `CHAT_MAX_TOKENS` | `1200` | Max reply length per Anthropic call |
-| `CHAT_MAX_TOOL_ROUNDS` | `4` | Tool calls allowed per message (agents with skills) |
+| `CHAT_MAX_TOOL_ROUNDS` | `4` | Tool calls allowed per message |
 
 ---
 
 ## DataSift key
 
 1. In DataSift, create or copy an **Open API key**.
-2. Paste it into `.env` after `DATASIFT_API_KEY=`. Cloud: send it to Fly with [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md) step 3.
-3. Header format and endpoints: [`reference/datasift-api.md`](../reference/datasift-api.md) and https://developers.datasift.ai/ (always check the portal for fresh info).
+2. Paste it into `.env` after `DATASIFT_API_KEY=` and again after `REISIFT_API_KEY=`.
+3. Cloud: send it to Fly with [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md) step 3.
+4. Docs: [`reference/datasift-api.md`](../reference/datasift-api.md) and https://developers.datasift.ai/
 
-One key for the whole team. New DataSift skills for any agent reuse `DATASIFT_API_KEY` — don't create per-agent copies.
+One key for the whole team. Do not create per-agent copies.
 
 ---
 
 ## Adding a skill that needs a new key
 
 1. Name the env var in that skill's `SKILL.md` under **Required secret(s)**.
-2. Add a row to the table above (name only, never the value).
-3. Add an empty line for it in `.env.example`.
-4. Set it in `.env`, and on Fly without printing it ([`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) step 10).
+2. Add a row to this file (name only).
+3. Add an empty line in `.env.example` under Skills.
+4. Set it in `.env`, and on Fly without printing it.
 5. The script reads `os.environ["NEW_KEY"]`.
 
 ---
-
-## Local `.env`
-
-```bash
-MEMORY_BUS=1
-ANTHROPIC_API_KEY=
-CHAT_PLATFORM=discord          # or slack
-DISCORD_BOT_TOKEN_ATLAS=       # Discord: one per employee
-DISCORD_BOT_TOKEN_DIGGS=
-DISCORD_BOT_TOKEN_ROMA=
-DISCORD_BOT_TOKEN_QUINN=
-SLACK_BOT_TOKEN=               # Slack: these two instead
-SLACK_APP_TOKEN=
-DATASIFT_API_KEY=
-OPENROUTER_API_KEY=
-```
 
 ## Fly secrets
 
 Send everything in `.env` to Fly in one go, without typing or printing a key: [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md) step 3. It skips `MEMORY_BUS` and sets it to `0` on Fly. Check with `fly secrets list -a <your-app>`, which shows names only.
 
-The `worker` process needs Anthropic, DataSift, the chat tokens (to post replies), and the DB. The `chat` process needs `CHAT_PLATFORM`, the chat tokens, and the DB. Setting all secrets app-wide covers both.
+The `worker` process needs Anthropic, DataSift, the chat tokens, and the DB. The `chat` process needs `CHAT_PLATFORM`, the chat tokens, and the DB. Setting all secrets app-wide covers both.
