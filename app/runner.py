@@ -79,18 +79,20 @@ def _pitch_datasift(agent: Agent, payload: dict) -> RunResult:
     except ValueError:
         nxt = None
 
-    brain_text = brain.render() or "(no brain pages loaded)"
     persona = _read(config.REPO_ROOT / "agents" / agent.name / "CLAUDE.md")
-    system = (
-        f"You are {agent.label}, {agent.role} on the Real Estate AI Operator team.\n"
-        f"Your job: {agent.job_for_operator.strip()}\n"
-        "The operator asked how cool DataSift is. Answer in 2–3 plain sentences from YOUR specialty "
-        f"({agent.role}) — what DataSift makes possible for operators through your lens "
-        "(markets / research / lead management / ops). Do not claim a live skill pull you didn't run. "
-        "Use the persona notes and Operator brain below. No tools. No tables. Under 600 characters. "
-        "Sound like a teammate in Discord, not a brochure.\n\n"
-        f"# Persona\n\n{persona or '(none)'}\n\n"
-        f"# Operator brain\n\n{brain_text}"
+    system = "\n\n---\n\n".join(
+        [
+            *_shared_context(),
+            (
+                f"You are {agent.label}, {agent.role} on the Real Estate AI Operator team.\n"
+                f"Your job: {agent.job_for_operator.strip()}\n"
+                "The operator asked how cool DataSift is. Answer in 2–3 plain sentences from the "
+                "shared brain, in the voice above. Do not stay inside your job line. Do not claim a "
+                "live skill pull you didn't run. No tools. No tables. Under 600 characters.\n\n"
+                f"# Persona\n\n{persona or '(none)'}\n\n"
+                f"{_BRAIN_WINS}"
+            ),
+        ]
     )
 
     if not config.ANTHROPIC_API_KEY:
@@ -194,28 +196,25 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
     )
 
     parts = [
-        f"You are {agent.label}, {agent.role}, on a real estate operator's AI team.\n"
-        f"Your job: {agent.job_for_operator.strip()}\n"
-        f"You are in {where}\n"
-        "The operator brain is shared by the whole team. Explain the product, the course, and the "
-        "company from all of it. Your voice stays yours. Do not chop an answer into lanes, and do "
-        "not refuse a fact because a teammate's job touches it. A live tool pull still belongs to "
-        "the agent who has that tool — say so instead of inventing a pull.\n"
-        f"This is a live {chat.name()} conversation. Earlier messages show the operator as "
-        "'Operator (<name>):' and teammates as '<Name> (teammate):'.\n"
-        f"{tool_line}\n"
-        "Keep replies under 1500 characters. Plain sentences, no tables.",
+        *_shared_context(),
+        (
+            f"You are {agent.label}, {agent.role}, on a real estate operator's AI team.\n"
+            f"Your job: {agent.job_for_operator.strip()}\n"
+            f"You are in {where}\n"
+            "This channel does not change the rules. Your own channel, #general, a shared channel, "
+            "and a handoff all use the voice and the brain above.\n"
+            f"This is a live {chat.name()} conversation. Earlier messages show the operator as "
+            "'Operator (<name>):' and teammates as '<Name> (teammate):'.\n"
+            f"{tool_line}\n"
+            "Keep replies under 1500 characters. Plain sentences, no tables."
+        ),
     ]
-    parts.extend(_shared_context())
     persona = _read(agent.cwd / "CLAUDE.md")
     if persona:
         parts.append("# Your CLAUDE.md\n\n" + persona)
     for name, doc in skills.skill_docs(agent):
         parts.append(f"# Skill: {name} (SKILL.md)\n\n{doc.strip()}")
-    parts.append(
-        "If your CLAUDE.md tells you to stay in your lane, that applies to running a tool, "
-        "not to explaining the product. The shared brain is yours to use."
-    )
+    parts.append(_BRAIN_WINS)
     return "\n\n---\n\n".join(parts)
 
 
@@ -445,10 +444,40 @@ def _scheduled_skill(agent: Agent, payload: dict, skill_models: list[str] | None
 
 _SILENT = re.compile(r"(?i)^\s*silent[.!]?\s*$")
 
+_BRAIN_WINS = (
+    "The voice and the operator brain above apply in every channel, including your own. "
+    "Speak that way and answer from that knowledge. A line in your CLAUDE.md that says to stay "
+    "in your lane applies to running a tool, not to how you talk or what you are allowed to know."
+)
+
+
+def _voice_rules() -> str:
+    """How every agent talks. Operator pages win when filled in; the course voice is the default."""
+    root = config.REPO_ROOT / "brain"
+    chunks: list[str] = []
+    for name in ("soul.md", "anti-ai-style.md", "voice.md"):
+        text = _read(root / name)
+        if text and "Not filled in." not in text:
+            chunks.append(f"## {name}\n\n{text}")
+    course_voice = _read(root / "datasift" / "voice.md")
+    if course_voice:
+        chunks.append("## datasift/voice.md\n\n" + course_voice)
+    if not chunks:
+        return ""
+    return (
+        "# Voice — required on every reply\n\n"
+        "This is how you talk in your own channel, in #general, in a shared channel, on a handoff, "
+        "and on a scheduled report. Follow it before your persona.\n\n"
+        + "\n\n".join(chunks)
+    )
+
 
 def _shared_context() -> list[str]:
-    """TEAM.md plus the full operator brain. Same block for a direct reply and a room round."""
+    """Voice, team, and the full brain. Every speak path starts with this."""
     parts: list[str] = []
+    voice = _voice_rules()
+    if voice:
+        parts.append(voice)
     team = _read(config.REPO_ROOT / "TEAM.md")
     if team:
         parts.append("# TEAM.md\n\n" + team)
@@ -456,8 +485,8 @@ def _shared_context() -> list[str]:
     if brain_text:
         parts.append(
             "# Operator brain\n\n"
-            "Shared by every agent: course pack, soul, and whatever the operator has filled in. "
-            "This is not one person's job notes. Use all of it. Do not invent what is not here. "
+            "Shared knowledge for every agent in every channel: course pack, soul, and whatever "
+            "the operator has filled in. Use all of it. Do not invent what is not here. "
             "Update it with update_brain when you learn something durable.\n\n"
             + brain_text
         )
@@ -508,25 +537,24 @@ def _team_system(agent: Agent, payload: dict) -> str:
         where = (
             f"#{room}, with the operator{with_others}. The operator sees every reply. Everyone answers. "
             f"You are {agent.label}, {agent.role}. Speak in your voice. "
-            "The brain below is shared, so answer from all of it, not only your job line. "
+            "The brain above is shared, so answer from all of it, not only your job line. "
             "Do not chop the product into lanes. If a teammate already made a point in this turn, "
             "don't repeat it — add what they left out. A hello is one or two sentences. "
             "If they ask what you know, say it. No tools on this turn. "
             "A live lookup still belongs to whoever has that tool. Don't invent numbers."
         )
     parts = [
-        f"You are {agent.label}, {agent.role}, on a real estate operator's AI team.\n"
-        f"You are in {where}\n"
-        "Write only the reply. Plain sentences."
+        *_shared_context(),
+        (
+            f"You are {agent.label}, {agent.role}, on a real estate operator's AI team.\n"
+            f"You are in {where}\n"
+            "Write only the reply. Plain sentences. Same voice and same brain as in your own channel."
+        ),
     ]
-    parts.extend(_shared_context())
     persona = _read(agent.cwd / "CLAUDE.md")
     if persona:
         parts.append("# Your CLAUDE.md\n\n" + persona)
-    parts.append(
-        "If your CLAUDE.md tells you to stay in your lane, that applies to running a tool, "
-        "not to explaining the product. The shared brain is yours to use."
-    )
+    parts.append(_BRAIN_WINS)
     return "\n\n---\n\n".join(parts)
 
 
