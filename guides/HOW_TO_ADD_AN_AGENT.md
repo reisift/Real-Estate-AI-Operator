@@ -2,7 +2,7 @@
 
 How to add a new AI employee next to Atlas, Diggs, Roma, and Quinn. The example below hires **Casey**. Easiest way: tell your AI "Add a new employee named `<name>`, role `<role>`, following guides/HOW_TO_ADD_AN_AGENT.md." It does steps 1, 2 and 5. You do the chat part (step 3: a new bot on Discord, or just a channel on Slack).
 
-Add a person when a job is big enough to deserve its own owner. Smaller capabilities are **skills** under an existing employee — see [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md).
+Add a person when a job is big enough to deserve its own owner. Smaller capabilities are **skills** under an existing employee — see [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md). Layers: [`HOW_THE_PIECES_FIT.md`](HOW_THE_PIECES_FIT.md).
 
 ---
 

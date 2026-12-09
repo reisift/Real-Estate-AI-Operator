@@ -1,42 +1,52 @@
-# How to set up your own GitHub repo and auto-deploy
+# How to set up your GitHub repo and auto-deploy
 
-You end up with **your own private copy** of the project on GitHub. Every time you (or your AI) push a change, GitHub checks it for errors. If the checks pass and the change is on `main`, it deploys to your Fly app automatically. No more running `fly deploy` by hand.
+You end up with **your own private copy** of the project on GitHub. Every push runs a lint and project check. If the check passes on `main`, GitHub can deploy to your Fly app. You do this from the **GitHub website** and your **IDE** — you do not need the GitHub CLI (`gh`).
+
+**You need:** Git installed ([git-scm.com](https://git-scm.com/downloads)), a free [GitHub](https://github.com/signup) account, and this folder already open in VS Code, Cursor, or Claude Code.
 
 About 10 minutes. Easiest: tell your AI "Set up my GitHub repo and auto-deploy following guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md."
 
-**You need:** a free [GitHub](https://github.com/signup) account, and the **GitHub CLI** (`gh`):
-- **Mac:** `brew install gh`, or download it from [cli.github.com](https://cli.github.com/)
-- **Windows:** `winget install --id GitHub.cli`, or download it from [cli.github.com](https://cli.github.com/)
-
-Then close and reopen the terminal and run `gh auth login` (choose GitHub.com → HTTPS → log in with a browser).
-
 ---
 
-## 1. Make it your own repo
+## 1. Create a private repo on GitHub
 
-You cloned the shared Bootcamp repo. Point that at `upstream` (where updates come from), and create your own private repo as `origin` (where your changes go). Run these in the project folder:
+1. Go to [github.com/new](https://github.com/new).
+2. **Repository name:** anything you like (for example `my-ai-team`).
+3. **Private.**
+4. Do **not** add a README, `.gitignore`, or license (this folder already has them).
+5. **Create repository.**
+
+Copy the repo URL, for example `https://github.com/<you>/my-ai-team.git`.
+
+## 2. Point this folder at that repo
+
+You originally cloned the class repo (`reisift/AI-Operator`). Keep that as `upstream` for later updates, and add your repo as `origin`.
+
+In the IDE terminal, from this project folder:
 
 ```text
 git remote rename origin upstream
-gh repo create my-ai-team --private --source . --remote origin --push
+git remote add origin https://github.com/<you>/my-ai-team.git
+git branch -M main
+git push -u origin main
 ```
 
-Change `my-ai-team` to any name you like. Your repo is now at `https://github.com/<you>/my-ai-team`, and it's **private**, so only you can see it.
+Or use the IDE: **Source Control** → remotes / publish → sign in to GitHub → push to the private repo you created.
 
-`.gitignore` keeps `.env` out of git, so your keys never go to GitHub. Don't change that.
+`.gitignore` keeps `.env` out of git. Don't change that. Confirm `.env` is never listed as a file to commit.
 
-## 2. Watch the first check run
+## 3. What the GitHub Action does
 
-Open your repo on GitHub → **Actions** tab. The run **Check and deploy** starts on every push to `main` and on every pull request:
+Open your repo on GitHub → **Actions**. The workflow **Check and deploy** (`.github/workflows/ci.yml`) runs on every push to `main` and on every pull request:
 
 | Job | What it does |
 |---|---|
-| **Lint and project check** | Looks for code errors (`ruff`), makes sure every file compiles, and runs `scripts/check.py`: skills installed and matching `Skills/`, schedules with valid times and time zones, no `.env` committed. |
-| **Deploy to Fly** | Only on `main`, only if the check passed. It skips (with a note) until you finish step 3. |
+| **Lint and project check** | `ruff`, compileall, and `scripts/check.py` (skills match, schedules valid, no `.env` committed) |
+| **Deploy to Fly** | Only on `main`, only if the check passed, and only after you add the Fly secret below. Until then it skips with a notice |
 
-A green check means it's good. A red X means something's wrong. Click it, read the error, or tell your AI "the GitHub check failed, fix it."
+A green check is good. A red X: open the run, or tell your AI "the GitHub check failed, fix it."
 
-Run the same check on your computer before pushing:
+Same check on your computer before pushing:
 
 ```text
 pip install ruff
@@ -44,22 +54,20 @@ ruff check .
 python scripts/check.py
 ```
 
-## 3. Connect your Fly app
+## 4. Connect Fly (after the cloud guide)
 
-Do this after [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md) steps 1–3: your app is created, and your keys have been sent to Fly. Your keys stay in Fly. GitHub only gets a **deploy token**, which can deploy this one app and nothing else.
+Do this after [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md) steps 1–3: Fly app created, keys already in Fly secrets. GitHub only gets a **deploy token** for that one app.
 
-Use your Fly app name in place of `<your-app>`:
+1. In a terminal (Fly CLI installed):  
+   `fly tokens create deploy -a <your-app>`  
+   Copy the token once. Don't paste it into chat.
+2. GitHub → your repo → **Settings** → **Secrets and variables** → **Actions**:
+   - **New repository secret** → name `FLY_API_TOKEN` → paste the token.
+   - **Variables** tab → **New repository variable** → name `FLY_APP_NAME` → value `<your-app>` (no quotes).
 
-```text
-fly tokens create deploy -a <your-app> | gh secret set FLY_API_TOKEN
-gh variable set FLY_APP_NAME --body <your-app>
-```
+## 5. Deploy by pushing
 
-The first line hands the token straight to GitHub without showing it on screen. Check both are there: `gh secret list` and `gh variable list`.
-
-## 4. Deploy by pushing
-
-Any push to `main` now deploys:
+Commit and push from the IDE (or):
 
 ```text
 git add -A
@@ -67,23 +75,21 @@ git commit -m "describe the change"
 git push
 ```
 
-Then watch **Actions**. When **Deploy to Fly** goes green, it has already checked `https://<your-app>.fly.dev/health`. To redeploy without changing anything: **Actions** → **Check and deploy** → **Run workflow**.
+Watch **Actions**. When **Deploy to Fly** is green, `https://<your-app>.fly.dev/health` was already checked. To redeploy with no code change: **Actions** → **Check and deploy** → **Run workflow**.
 
 ---
 
-## Getting updates from the Bootcamp
-
-When the shared repo gets fixes or new skills:
+## Getting updates from the class repo
 
 ```text
 git pull upstream main
 git push
 ```
 
-The push deploys the update. If git says there's a **conflict** (you and the update changed the same lines), tell your AI "resolve the merge conflict from git pull upstream main, keeping my settings."
+If git reports a conflict, tell your AI "resolve the merge conflict from git pull upstream main, keeping my settings."
 
 ## Good habits
 
-- Let your AI commit and push after each working change, so every step can be undone.
-- Bigger changes: ask your AI to "push this to a new branch and open a pull request." The check runs on the pull request without deploying. Merge it on GitHub when it's green, and that deploys.
-- Never paste keys into code, commit messages or GitHub. They live in `.env` (your computer) and Fly secrets (the cloud).
+- Commit after each working change so you can undo.
+- Bigger changes: a branch + pull request. The check runs on the PR without deploying; merge to `main` to deploy. Prefer PRs once the class repo turns on branch protection.
+- Never paste keys into code, commit messages, or GitHub. Keys live in `.env` and Fly secrets.

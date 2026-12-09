@@ -25,8 +25,8 @@ How you build and change it:  an AI coding assistant (Claude Code or Cursor) tha
 
 ### DataSift
 **What:** your CRM, where your leads, properties, owners, tasks and boards live.
-**Here:** Diggs looks up property records. Roma runs the daily Lead Management KPI and QA report. Both are **read-only**, so nothing in your account gets changed.
-**Account:** your DataSift account → create an **Open API key**. That's `DATASIFT_API_KEY`.
+**Here:** Diggs looks up property records. Roma runs the daily Lead Management KPI and QA report. Both are **read-only**, so nothing in your account gets changed. New skills should use DataSift as the **primary** data source (market, comps, lists, pipelines); other vendor APIs are optional extras.
+**Account:** your DataSift account → create an **Open API key**. That's `DATASIFT_API_KEY` (put the same value in `REISIFT_API_KEY` too).
 **Docs:** [developers.datasift.ai](https://developers.datasift.ai/)
 
 ### Discord
@@ -51,9 +51,14 @@ How you build and change it:  an AI coding assistant (Claude Code or Cursor) tha
 
 ### OpenRouter (optional)
 **What:** one account that gives you access to hundreds of AI models from many companies.
-**Here:** after a skill runs, a cheaper model writes the reply, picked by an A/B test against Claude. Today that saves 96–97% on the skill step ([`reference/cost-savings.md`](../reference/cost-savings.md)). Without this key, everything runs on Claude and still works.
+**Here:** after a skill runs, a cheaper model writes the reply, picked by an A/B test against Claude. Today that saves 96–97% on the skill step ([`reference/cost-savings.md`](../reference/cost-savings.md)). Without this key, everything runs on Claude and still works. Skill calls default to providers that don't store or train on prompts (`OPENROUTER_DATA_COLLECTION=deny`).
 **Account:** [openrouter.ai/keys](https://openrouter.ai/keys). That's `OPENROUTER_API_KEY`. When you create the key, **don't set an expiry**, or the savings stop when it runs out.
 **Cost:** pay per use, usually fractions of a cent per reply.
+
+### Google (optional, for skills you build)
+**What:** Gmail and Google Calendar via a personal OAuth client.
+**Here:** good first custom skills — inbox sweep, morning brief. Env names: `GOOGLE_PERSONAL_CLIENT_ID`, `GOOGLE_PERSONAL_CLIENT_SECRET`, `GOOGLE_PERSONAL_REFRESH_TOKEN`. Read-only until a human OK's any send.
+**Account:** Google Cloud OAuth client + a one-time browser refresh token.
 
 ### Artificial Analysis
 **What:** a free website that ranks AI models on quality, speed and price.
@@ -74,15 +79,15 @@ On your computer, the whole team runs from one terminal window. It stops when yo
 
 ### Fly.io
 **What:** a hosting company that runs your code on its servers.
-**Here:** it runs three small machines: `web` (a health-check page), `worker` (the employees and the daily schedule) and `discord` (the bots listening for messages).
-**Setup:** [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md). Install the `fly` command (see [the Bootcamp start page](../AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md)), run `fly auth login`, then deploy. Your keys go into **Fly secrets**, never into the code.
+**Here:** it runs three small machines: `web` (a health-check page), `worker` (the employees and the daily schedule) and `chat` (Discord or Slack gateway, from `CHAT_PLATFORM`).
+**Setup:** [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md). Install the `fly` command (see [`START_HERE.md`](../START_HERE.md)), run `fly auth login`, then deploy. Your keys go into **Fly secrets**, never into the code. One Fly app for the whole team — add machines later for SMS/scrapers; do not create a second Fly project.
 **Cost:** about $10–15 a month for the three machines. Needs a credit card.
 
 ---
 
 ## The AI coding assistant (how you build it)
 
-You don't write code. You tell an AI assistant what you want, and it reads and edits the files in this folder and runs the commands. Pick one ([the Bootcamp start page](../AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md) → Step 0):
+You don't write code. You tell an AI assistant what you want, and it reads and edits the files in this folder and runs the commands. Pick one ([`START_HERE.md`](../START_HERE.md) → Tools):
 
 | Tool | What it is | Cost |
 |---|---|---|
@@ -90,7 +95,7 @@ You don't write code. You tell an AI assistant what you want, and it reads and e
 | **Claude desktop app → Code tab** | The Claude app you may already have. The **Code** tab is Claude Code with no editor around it. | Claude Pro or higher |
 | **Cursor** | A code editor with AI built in, based on VS Code. | Free tier; Pro about $20/mo |
 
-All three read `CLAUDE.md` in this folder. That's the instruction file that tells the AI how this project works and what not to break.
+All three read `AGENTS.md` in this folder (`CLAUDE.md` points there). That file tells the AI how this project works and what not to break.
 
 ### MCP: plugging the AI into your accounts
 **What:** MCP (Model Context Protocol) lets your AI coding assistant use outside services directly. With Supabase connected, you can say "run the schema on my Supabase project" and it does it. You don't copy and paste SQL.
@@ -102,11 +107,16 @@ All three read `CLAUDE.md` in this folder. That's the instruction file that tell
 
 ## The pieces inside this folder
 
+Full map: [`HOW_THE_PIECES_FIT.md`](HOW_THE_PIECES_FIT.md).
+
 | Thing | What it is |
 |---|---|
 | **Python** | The programming language this project is written in. You install it once. |
 | **`.env`** | A file on your computer that holds your keys. It never gets shared or uploaded. You make it from `.env.example`. |
 | **Agent** (`agents/<name>/`) | One employee: name, role, personality, channel. |
-| **Skill** (`Skills/<name>/`) | One job an employee knows how to do, like "look up a record" or "run the KPI report". [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) |
+| **Skill** (`Skills/<name>/`) | One job an employee knows how to do. Built from `SKILL.md` + a tool adapter + a Python script. [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) |
+| **Script** | Plain Python under `Skills/<skill>/scripts/` that does the work (usually DataSift). |
+| **App** | Separate machine for SMS / scrapers / dialer — not a skill. Not wired yet. |
 | **Schedule** | A skill that runs on its own at a set time, like Roma's report every morning. Set in `agents/<name>/agent.yaml`. |
-| **`CLAUDE.md`** | Instructions for the AI coding assistant. Each agent also has its own `CLAUDE.md`, which is that employee's job description. |
+| **`brain/`** | Your company facts (from the interview). Agents read filled pages only. |
+| **`AGENTS.md`** | Instructions for the AI coding assistant. Each agent also has `agents/<name>/CLAUDE.md` (that employee's job description). |

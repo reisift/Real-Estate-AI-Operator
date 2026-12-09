@@ -2,10 +2,10 @@
 # Guide: guides/HOW_TO_SET_UP_CHANNELS.md
 # Channel names: lowercase, no "#".
 
-# The main team chat. Every agent is here.
+# The main team chat. Every agent is here (invite all Discord bots to #general).
 #   "hello world" starts the meet-the-team chain.
-#   A message that names an agent ("diggs, look up ...") goes to that agent.
-#   Anything else goes to `lead`.
+#   @Diggs or "diggs, look up ..." goes to that agent.
+#   Anything else goes to `lead` (Atlas) — one voice for the room.
 team:
   channels: [general, ai-team]
   lead: atlas

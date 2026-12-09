@@ -1,7 +1,8 @@
 # Every push to main and every pull request: lint + project check. Push to main: deploy to your Fly app.
 # Setup (one time): guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md
-#   repo secret   FLY_API_TOKEN  (fly tokens create deploy -a <your-app> | gh secret set FLY_API_TOKEN)
-#   repo variable FLY_APP_NAME   (gh variable set FLY_APP_NAME --body <your-app>)
+#   GitHub → Settings → Secrets and variables → Actions
+#   repo secret   FLY_API_TOKEN  (from: fly tokens create deploy -a <your-app>)
+#   repo variable FLY_APP_NAME   (your Fly app name)
 # Without FLY_API_TOKEN the deploy job is skipped, so the checks still run on any copy of the repo.
 name: Check and deploy
 
@@ -57,7 +58,7 @@ jobs:
       - name: Need the app name
         if: env.FLY_API_TOKEN != '' && env.FLY_APP_NAME == ''
         run: |
-          echo "::error::FLY_API_TOKEN is set but the FLY_APP_NAME variable isn't. Run: gh variable set FLY_APP_NAME --body <your-app>"
+          echo "::error::FLY_API_TOKEN is set but the FLY_APP_NAME variable isn't. Add it under Settings → Secrets and variables → Actions → Variables."
           exit 1
 
       - uses: actions/checkout@v5

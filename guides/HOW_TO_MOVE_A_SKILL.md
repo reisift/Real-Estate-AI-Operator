@@ -17,7 +17,7 @@ Each skill belongs to exactly one employee. To hand a job from one to another, s
 6. **Update what people see:**
    - `TEAM.md`: move the skill in the **Live skills** and **Scheduled** columns.
    - Both employees' `job_for_operator` and `introduction` in `agent.yaml`.
-   - Root `CLAUDE.md` → "What exists right now" table.
+   - [`AGENTS.md`](../AGENTS.md) → **What exists right now** table.
 7. **Check it:** `python scripts/run_schedule_now.py --list` shows the schedule under the new owner. Ask the new owner for it in their channel.
 8. **Cloud:** commit and `git push` (with [auto-deploy](HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md)), or `fly deploy --ha=false -a <your-app>`, then check `/health` lists the skill under the new owner.
 

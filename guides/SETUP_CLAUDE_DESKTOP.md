@@ -1,6 +1,6 @@
 # Setup: Claude desktop app (Code tab)
 
-About 20 minutes. Do [the Bootcamp start page](../AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md) → **Step 0: Install the basics** first.
+About 20 minutes. Do [`START_HERE.md`](../START_HERE.md) → **Tools** first.
 
 The Code tab is Claude Code inside the Claude app you may already use. There's no code editor around it, so you mostly just chat. Claude Code needs a Pro plan or higher.
 
@@ -14,7 +14,7 @@ The Code tab is Claude Code inside the Claude app you may already use. There's n
 ## 2. Open this folder
 
 1. In the row under the message box, click the first control (the environment) and pick **Local** (this computer).
-2. Click the folder control next to it → **Open folder…** and choose the project folder (`AI-Operator` if you cloned it from GitHub): the one that contains `CLAUDE.md` and `STARTER_PROMPT.md`.
+2. Click the folder control next to it → **Open folder…** and choose the project folder (`AI-Operator` if you cloned it from GitHub): the one that contains `START_HERE.md`, `AGENTS.md`, and `STARTER_PROMPT.md`.
 
 ## 3. Connect Supabase and Fly (only if you're going to the cloud)
 

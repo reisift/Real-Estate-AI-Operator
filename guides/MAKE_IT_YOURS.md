@@ -13,7 +13,7 @@ The team ships set up for the person who built it. Change these before or right 
 | **Roma's report time zone (the data)** | `Skills/lead-management-kpi-qa/config.json` → `timezone` | Decides what counts as "yesterday" in the report. Match the line above. |
 | **Test addresses** | `Skills/datasift-record-lookup/ab_cases.yaml` → the first two `prompt:` lines | They point at a property in the original builder's DataSift account. Use one that's in yours, or Diggs's A/B test fails. |
 
-After changing anything under `Skills/`, run `python scripts/install_skill.py <skill> <agent>` so the agent's copy matches (your AI knows this from `CLAUDE.md`).
+After changing anything under `Skills/`, run `python scripts/install_skill.py <skill> <agent>` so the agent's copy matches (your AI knows this from `AGENTS.md`).
 
 ## Worth changing
 
@@ -23,13 +23,14 @@ After changing anything under `Skills/`, run `python scripts/install_skill.py <s
 | Team chat name, shared channels like `#marketing` | `channels.yaml`: [`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md) |
 | Your company name on Roma's dashboard | `config.json` → `account_name` |
 | Only your lead managers should own leads | `config.json` → `lead_manager_user_ids`: the DataSift user ids. Turns on the "assignee isn't a lead manager" check. |
-| Renamed boards, statuses or task presets | `config.json` → `boards`, `status_roles`, `phase_roles`, `task_roles`. Only needed if you changed the Bootcamp defaults. Anything Roma can't match shows up as **Unmapped status** in her report, so you'll know. |
+| Renamed boards, statuses or task presets | `config.json` → `boards`, `status_roles`, `phase_roles`, `task_roles`. Only needed if you changed the shipped defaults. Anything Roma can't match shows up as **Unmapped status** in her report, so you'll know. |
 | Employee names, roles, personalities | `agents/<name>/agent.yaml` and `agents/<name>/CLAUDE.md` |
 | Which days Roma posts | `agents/roma/agent.yaml` → `days:` |
 
 ## Then grow the team
 
-- Teach an employee a new job: [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md)
+- How the pieces fit: [`HOW_THE_PIECES_FIT.md`](HOW_THE_PIECES_FIT.md)
+- Teach an employee a new job (DataSift-first): [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md)
 - Hire a fifth employee: [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md)
 - Run a skill on a schedule: [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md)
 - See what the cheaper models save you: [`reference/cost-savings.md`](../reference/cost-savings.md)

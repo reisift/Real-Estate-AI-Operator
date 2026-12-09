@@ -82,7 +82,7 @@ How it behaves:
 - Employees wait for 4 seconds of quiet before answering, so a few messages in a row are read as one.
 - Write in the channel and they answer in the channel. Write inside a thread and they answer in that thread.
 - Slack shows an **APP** tag next to each employee's name. That's normal for apps posting under custom names.
-- Icons come from `icon:` in each `agents/<name>/agent.yaml` (any Slack emoji, e.g. `":compass:"`).
+- Icons come from `icon:` in each `agents/<name>/agent.yaml` (any Slack emoji, e.g. `":compass:"`). To use the portraits in [`avatars/`](../avatars/), upload each PNG as a custom emoji named `atlas`, `diggs`, `roma`, and `quinn` (workspace name → **Customize** → **Add emoji**), then set that agent's `icon:` to `":atlas:"`, `":diggs:"`, `":roma:"`, or `":quinn:"`.
 - Roma's report can @mention you: put your **Slack member ID** (your profile → **⋮** → **Copy member ID**) in `Skills/lead-management-kpi-qa/config.json` under `mention_user_id`, then reinstall the skill: `python scripts/install_skill.py lead-management-kpi-qa roma`.
 
 ## 5. Cloud

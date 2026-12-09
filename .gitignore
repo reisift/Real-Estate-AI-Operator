@@ -4,6 +4,10 @@
 *.env
 !.env.example
 
+# Local only — Tyler + Ty (Slack). Not for student clones.
+internal/
+SiftStack/
+
 # Python
 .venv/
 venv/
@@ -15,3 +19,5 @@ __pycache__/
 *.log
 ab-testing/
 .DS_Store
+.cursor/
+.ruff_cache/

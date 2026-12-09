@@ -1,6 +1,6 @@
 # Troubleshooting
 
-First move for anything: paste the error into your AI assistant and say "fix this, following CLAUDE.md." Below are the common ones and what they mean.
+First move for anything: paste the error into your AI assistant and say "fix this, following AGENTS.md." Below are the common ones and what they mean. You do not need the GitHub CLI.
 
 ---
 
@@ -9,7 +9,7 @@ First move for anything: paste the error into your AI assistant and say "fix thi
 | You see | Fix |
 |---|---|
 | `python is not recognized` / `command not found: python` | Python isn't installed or isn't on your PATH. Reinstall from python.org and tick **Add python.exe to PATH** (Windows). On Mac, try `python3` instead of `python`. Close and reopen the terminal afterwards. |
-| `fly is not recognized` / `command not found: fly` | Close and reopen the terminal after installing the Fly CLI. Still missing? Rerun the install command from [the Bootcamp start page](../AI_AGENT_TEAM_REAL_ESTATE_AI_OPERATOR_BOOTCAMP.md). |
+| `fly is not recognized` / `command not found: fly` | Close and reopen the terminal after installing the Fly CLI. Still missing? Rerun the install from [`START_HERE.md`](../START_HERE.md). |
 | `.venv\Scripts\activate cannot be loaded because running scripts is disabled` (Windows) | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, answer `Y`, then try again. |
 | `pip install` fails building a package | Your Python is too old. Check with `python --version` (needs 3.12 or newer). |
 
@@ -61,8 +61,8 @@ First move for anything: paste the error into your AI assistant and say "fix thi
 | Red X on **Lint and project check** | Open the run and read the failed step. `scripts/check.py` says exactly what to run, e.g. `python scripts/install_skill.py <skill> <agent>` when an installed skill doesn't match `Skills/`. Run `ruff check .` and `python scripts/check.py` locally until both pass, then push again. |
 | **Deploy to Fly** says "No FLY_API_TOKEN secret" | Auto-deploy isn't connected yet: [`HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md`](HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md) step 3. |
 | **Deploy to Fly** fails with `unauthorized` | The deploy token is for a different app, or it expired. Rerun step 3's first command. |
-| `gh repo create`: "remote origin already exists" | Run `git remote rename origin upstream` first (step 1). |
-| `git push` asks for a password | Run `gh auth login`, then `gh auth setup-git`. |
+| `remote origin already exists` when adding your repo | Rename the class repo remote first: `git remote rename origin upstream`, then `git remote add origin https://github.com/<you>/<repo>.git` ([`HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md`](HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md)). |
+| `git push` asks for a password | Sign in to GitHub from the IDE (VS Code / Cursor account menu), or use a [Personal Access Token](https://github.com/settings/tokens) as the password over HTTPS. |
 
 ## Checking what's live
 
