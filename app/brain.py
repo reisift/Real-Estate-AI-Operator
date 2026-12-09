@@ -1,9 +1,10 @@
-"""Operator brain: interview pages + DataSift course pack + durable learnings.
+"""Operator brain: every markdown file under brain/ plus durable learnings.
 
-- `brain/*.md` — operator interview pages + core defaults (skipped while they still say Not filled in.)
-  (`soul.md`, `anti-ai-style.md` ship filled; edit, don't blank them)
-- `brain/datasift/` — shared DataSift course knowledge (always loaded)
-- Learnings — `kv_state` key `brain:learned` (survives Fly); optional local `brain/learned.md`
+Nothing in this folder is private. Every agent, in every channel, gets the whole tree:
+soul, anti-AI style, the interview, and every DataSift training page. Empty
+"Not filled in." templates are still included so the agent can see what is blank.
+
+Learnings — `kv_state` key `brain:learned` (survives Fly); optional local `brain/learned.md`.
 
 Never invent company facts. Never store full phone numbers or one-off seller dossiers.
 """
@@ -19,10 +20,8 @@ PAGES = ("soul.md", "anti-ai-style.md", "user.md", "voice.md", "roles.md", "bio.
 PAGE_KEYS = ("soul", "user", "voice", "roles", "bio", "business", "learned")
 LEARNED_KEY = "brain:learned"
 LEARNED_FILE = "learned.md"
-DATASIFT_DIR = "datasift"
 MAX_LEARNED = 80
 MAX_FACT_CHARS = 400
-MAX_DATASIFT_CHARS = 48_000
 
 
 def _root() -> Path:
@@ -43,38 +42,23 @@ def _notes() -> list[dict[str, Any]]:
     return []
 
 
-def _datasift_chunks() -> list[str]:
-    folder = _root() / DATASIFT_DIR
-    if not folder.is_dir():
+def _all_pages() -> list[tuple[str, str]]:
+    """Every markdown file under brain/, relative path, nothing dropped for size or privacy."""
+    root = _root()
+    if not root.is_dir():
         return []
-    chunks: list[str] = []
-    total = 0
-    for path in sorted(folder.glob("*.md")):
-        if path.name.upper() == "README.MD" or path.name == "README.md":
-            continue
+    pages: list[tuple[str, str]] = []
+    for path in sorted(root.rglob("*.md")):
         text = _read(path)
         if not text:
             continue
-        block = f"## datasift/{path.name}\n\n{text}"
-        if total + len(block) > MAX_DATASIFT_CHARS:
-            break
-        chunks.append(block)
-        total += len(block)
-    return chunks
+        pages.append((path.relative_to(root).as_posix(), text))
+    return pages
 
 
 def render() -> str:
-    """Markdown for the system prompt: operator pages + datasift/ + learnings."""
-    chunks: list[str] = []
-    for name in PAGES:
-        text = _read(_root() / name)
-        if not text or "Not filled in." in text:
-            continue
-        chunks.append(f"## {name}\n\n{text}")
-
-    datasift = _datasift_chunks()
-    if datasift:
-        chunks.append("# DataSift (course brain)\n\n" + "\n\n".join(datasift))
+    """The entire brain folder, then learnings. No page is withheld."""
+    chunks = [f"## {rel}\n\n{text}" for rel, text in _all_pages()]
 
     notes = _notes()
     if notes:
@@ -91,10 +75,6 @@ def render() -> str:
             lines.append(f"- [{at}] ({agent} → {page}) {fact}{tail}")
         if len(lines) > 2:
             chunks.append("\n".join(lines))
-    else:
-        learned_file = _read(_root() / LEARNED_FILE)
-        if learned_file and "Not filled in." not in learned_file:
-            chunks.append(f"## {LEARNED_FILE}\n\n{learned_file}")
 
     return "\n\n".join(chunks)
 

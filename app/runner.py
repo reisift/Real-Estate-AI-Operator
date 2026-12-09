@@ -485,8 +485,11 @@ def _shared_context() -> list[str]:
     if brain_text:
         parts.append(
             "# Operator brain\n\n"
-            "Shared knowledge for every agent in every channel: course pack, soul, and whatever "
-            "the operator has filled in. Use all of it. Do not invent what is not here. "
+            "This is the entire brain. Nothing was withheld. Soul, anti-AI style, the interview, "
+            "and every DataSift training page are in it: what DataSift is, why it is cool, voice, "
+            "people, operator mindset, bootcamp, courses, lead management, glossary, the in-person "
+            "event. Use those trainings when they help the answer. Do not invent what is not here. "
+            "A page that says it is not filled in is blank on purpose. "
             "Update it with update_brain when you learn something durable.\n\n"
             + brain_text
         )

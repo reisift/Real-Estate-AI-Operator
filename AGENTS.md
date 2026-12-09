@@ -4,7 +4,7 @@ You are helping a **real estate operator** build an AI employee team. This file 
 
 **Humans who just opened this folder:** start with [`START_HERE.md`](START_HERE.md). Then paste [`STARTER_PROMPT.md`](STARTER_PROMPT.md).
 
-**Brain:** every agent gets [`brain/datasift/`](brain/datasift/) (shared course pack) plus any filled operator pages from the interview. Empty “Not filled in.” templates are skipped. Agents may `update_brain` durable operator facts into `kv_state`. Later: helpers can refresh `brain/datasift/` (e.g. Intercom).
+**Brain:** every agent gets the whole [`brain/`](brain/) folder in every channel: soul, anti-AI style, the interview, and every DataSift training page. Nothing in that folder is private. Agents may `update_brain` durable operator facts into `kv_state`. Later: helpers can refresh `brain/datasift/` (e.g. Intercom).
 
 **First live demo in chat:** `how cool is DataSift` in `#general` (pitch chain from `brain/datasift/`), then `hello world`. **Then** walk [`brain/interview.md`](brain/interview.md) for *their* company.
 

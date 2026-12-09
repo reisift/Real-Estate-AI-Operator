@@ -161,8 +161,17 @@ def check_routing() -> None:
         if is_pitch_trigger(text):
             problem(f"app/hello.py: {text!r} is a request, but it starts the DataSift pitch chain")
     rendered = brain.render()
-    if "DataSift" not in rendered or "datasift/" not in rendered.lower():
-        problem("brain/datasift/: render() should always include the DataSift course pack")
+    for needle in (
+        "datasift/what-is-datasift.md",
+        "datasift/courses.md",
+        "datasift/bootcamp.md",
+        "datasift/glossary.md",
+        "datasift/lead-management.md",
+        "anti-ai-style.md",
+        "soul.md",
+    ):
+        if needle not in rendered:
+            problem(f"brain render is missing {needle}; every agent should get the whole brain")
     room = Room("team", "general", ("atlas", "diggs", "roma", "quinn"))
     for text, meant in (
         ("Quinn, what did Atlas say about the follow-up?", ["quinn"]),
