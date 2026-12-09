@@ -5,7 +5,7 @@ the curative verdicts). Every command runs from the SiftStack folder.
 
 ## Step 1: from the ranking workbook to a lane
 
-`python src/curative_title.py rank` writes `output/curative_title/<market>/<Market>_Curative_Title_<date>.xlsx`.
+`python skills/research/estates-heirs-chain/scripts/curative_title.py rank` writes `output/curative_title/<market>/<Market>_Curative_Title_<date>.xlsx`.
 Its tabs sort the estates:
 
 | Workbook tab | What it holds | Lane | Next |
@@ -40,8 +40,8 @@ owner_on_title, reading, action, source_url.
 
 ## Step 3: the two research files
 
-`src/deep_prospect_record.py` renders and writes only what two files in the run folder say. The session writes
-them, following `deep-prospecting-v5`:
+`skills/research/deep-prospecting/scripts/deep_prospect_record.py` renders and writes only what two files in the run folder say. The session writes
+them, following `deep-prospecting`:
 
 - `research/<slug>.json`: sourced facts. Who owns the house, whether they are living, every death found (name,
   relationship to the owner, date of birth and death, the obituary URL, the survivors paragraph word for word), the
@@ -70,7 +70,7 @@ Rules for both files:
 
 ## Step 5: the curative verdicts
 
-`python src/curative_title.py stories summarize` gives each researched house one verdict:
+`python skills/research/estates-heirs-chain/scripts/curative_title.py stories summarize` gives each researched house one verdict:
 
 | Verdict | Means |
 |---|---|

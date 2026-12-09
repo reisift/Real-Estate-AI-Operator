@@ -30,7 +30,7 @@ After changing anything under `Skills/`, run `python scripts/install_skill.py <s
 ## Then grow the team
 
 - How the pieces fit: [`HOW_THE_PIECES_FIT.md`](HOW_THE_PIECES_FIT.md)
-- Teach an employee a new job (DataSift-first): [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md)
+- Create a skill (DataSift-first): [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md). Put it on an employee: [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md). Take it off: [`HOW_TO_REMOVE_A_SKILL.md`](HOW_TO_REMOVE_A_SKILL.md)
 - Hire a fifth employee: [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md)
 - Run a skill on a schedule: [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md)
 - See what the cheaper models save you: [`reference/cost-savings.md`](../reference/cost-savings.md)

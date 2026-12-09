@@ -1,6 +1,6 @@
 """underwrite: the post-walkthrough package for one house, built on the brain for Roma.
 
-What src/post_walkthrough.py plus src/offer_sheet.py build on the workstation, in three shapes
+What skills/sales/deal-desk-dispo-chain/scripts/post_walkthrough.py plus skills/sales/deal-desk-dispo-chain/scripts/offer_sheet.py build on the workstation, in three shapes
 decided by what the request carries:
 
   * REHAB ONLY: a walk and no comps asked for (no boundary, no "radius", no streets). Ty drops the

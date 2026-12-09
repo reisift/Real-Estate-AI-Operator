@@ -25,9 +25,9 @@ can call, inside DataSift's acceptable use (developers.datasift.ai):
                 census tract, Freddie Mac weekly rates, the Census geocoder; free, no key).
 Then the engine's own offers and export phases run unchanged. It sends nothing.
 
-    python src/mls_offers.py --source api --county "Knox, TN" --phase all
-    python src/mls_offers.py --source api --county "Knox, TN" --phase all --add --commit
-    python src/mls_offers.py --source api --zips 37914,37917 --phase all --shortlist 40
+    python skills/sales/mls-offer-engine/scripts/mls_offers.py --source api --county "Knox, TN" --phase all
+    python skills/sales/mls-offer-engine/scripts/mls_offers.py --source api --county "Knox, TN" --phase all --add --commit
+    python skills/sales/mls-offer-engine/scripts/mls_offers.py --source api --zips 37914,37917 --phase all --shortlist 40
 
 Keys: REISIFT_API_KEY (the DataSift Open API key) is required; OPENWEBNINJA_API_KEY is optional
 (the Zillow check: still for sale, remarks, broker phone, rent estimate; paid per call).

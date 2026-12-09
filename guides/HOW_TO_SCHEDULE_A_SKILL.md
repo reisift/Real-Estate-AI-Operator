@@ -1,6 +1,6 @@
 # How to schedule a skill
 
-Make an employee run one of their skills on their own at a set time, like Roma's Lead Management report every morning. The skill has to be installed on that employee first ([`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md)).
+Make an employee run one of their skills on their own at a set time, like Roma's Lead Management report every morning. The skill has to be on that employee first ([`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md)). Building the skill is [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md).
 
 ---
 

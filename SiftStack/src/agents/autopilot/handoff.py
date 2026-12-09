@@ -5,7 +5,7 @@ from the closer before the closer's first call: it names the teammate the seller
 the call comes in a few minutes from this number, so the seller picks up a number they have never
 seen and never has to tell their story twice (C8.21: never make the seller repeat answers at a
 handoff). Nothing sent it: the texting app's speed-to-lead text covers New Lead only, and nobody was
-told when a lead moved to acquisitions (grepped "closer|handoff text" in src/sms_agent and the lead
+told when a lead moved to acquisitions (grepped "closer|handoff text" in apps/sms/sms_agent and the lead
 stages on 2026-11-15: no hits).
 
 The stage kind is `closertext` because `handoff` is already the base kind that hands a preset's

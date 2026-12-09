@@ -3,14 +3,14 @@
 Built 2026-10-20 for prod-account's Priority 1 tier (5,334 records, 5,102 with a phone),
 already connected to Smarter Contact through the DataSift integration.
 
-Source of truth for every message: `src/smarter_contact_templates.py`. Never edit
+Source of truth for every message: `apps/sms/smarter_contact_templates.py`. Never edit
 copy in Smarter Contact first. Edit the module, run `--check`, then paste.
 
 ```bash
-python src/smarter_contact_templates.py --check        # every template against every rule
-python src/smarter_contact_templates.py --export       # paste-ready CSVs in output/smarter_contact/
-python src/smarter_contact_templates.py --tag-no-name  # dry; --commit tags new Priority 1 records
-python src/smarter_contact_templates.py --tag-control 0.5   # dry; --commit splits the test arms
+python apps/sms/smarter_contact_templates.py --check        # every template against every rule
+python apps/sms/smarter_contact_templates.py --export       # paste-ready CSVs in output/smarter_contact/
+python apps/sms/smarter_contact_templates.py --tag-no-name  # dry; --commit tags new Priority 1 records
+python apps/sms/smarter_contact_templates.py --tag-control 0.5   # dry; --commit splits the test arms
 ```
 
 ## What the copy does
@@ -57,7 +57,7 @@ If either is over, move touch 3 to day 3 before the next wave.
 
 ## What is live in Smarter Contact (built 2026-10-20)
 
-Built over the app's own GraphQL by `src/smarter_contact_setup.py`, every object
+Built over the app's own GraphQL by `apps/sms/smarter_contact_setup.py`, every object
 read back after writing. Rerunning `--phase build` is a no-op once the account
 matches (last run: 0 to create, 75 already there).
 
@@ -131,7 +131,7 @@ Any reply pulls them out automatically. Switch each workflow to Active first.
 
 ## Launch log
 
-`src/smarter_contact_launch.py` (plan / groups / campaign) runs the waves.
+`apps/sms/smarter_contact_launch.py` (plan / groups / campaign) runs the waves.
 `plan` splits the textable group "Priority 1- Attempt 1" (9,954 contacts, one
 per phone) into 158 no-name contacts and 10 waves of ~1,000 named contacts,
 grouped by property (the DataSift record id the integration writes into the
@@ -165,8 +165,8 @@ Smarter Contact did not filter on Sift status or DNC. Build every later touch, a
 wave, from an audited group:
 
 ```bash
-python src/smarter_contact_audit.py --drafts "<campaign names>" --suppression <fly suppression json>
-python src/smarter_contact_launch.py --phase touch --wave 1 --tz east --touch 2 --source-date 2026-10-28 --start "2026-10-29 09:00" --commit --schedule
+python apps/sms/smarter_contact_audit.py --drafts "<campaign names>" --suppression <fly suppression json>
+python apps/sms/smarter_contact_launch.py --phase touch --wave 1 --tz east --touch 2 --source-date 2026-10-28 --start "2026-10-29 09:00" --commit --schedule
 ```
 
 `touch` rebuilds the group (Touch N-1's group, minus anyone who replied by text or call, minus
@@ -182,7 +182,7 @@ first run.
 
 ### Follow-up touches
 
-`python src/smarter_contact_launch.py --phase followup --wave 1 --tz east --touch 2 --source-date 2026-10-28 --start "2026-10-29 09:00" [--commit [--schedule]]`
+`python apps/sms/smarter_contact_launch.py --phase followup --wave 1 --tz east --touch 2 --source-date 2026-10-28 --start "2026-10-29 09:00" [--commit [--schedule]]`
 builds touch N off the finished touch N-1 campaign, to non-responders only (Smarter Contact's
 own follow-up, mode NO_RESPONSE, so anyone who replied or opted out is left out by the
 platform). `--commit` makes a DRAFT; only `--schedule` starts it.
@@ -216,7 +216,7 @@ every later one back.
 ## The text leads agent on Smarter Contact (built 2026-10-27)
 
 Every reply Smarter Contact's webhook delivers runs through the SMS agent on Fly
-(`src/sms_agent/sc_inbound.py`). It reads the real Smarter Contact thread first,
+(`apps/sms/sms_agent/sc_inbound.py`). It reads the real Smarter Contact thread first,
 so a bare "yes" is judged against the question it answers, then:
 
 | Reply | Agent does | Slack (text leads channel) |
@@ -233,7 +233,7 @@ so a bare "yes" is judged against the question it answers, then:
 | Anything unclear | No text back, left for a person | Nothing |
 | Smarter Contact login or sends failing | Retries 3 times | Always posts, at most every 3 hours |
 
-**The copy is fixed, not written by a model** (`src/sms_agent/knowledge/sc_replies.py`):
+**The copy is fixed, not written by a model** (`apps/sms/sms_agent/knowledge/sc_replies.py`):
 no company, no price or offer, nothing about the owner's situation, no promise.
 It passes the same validator as every other outbound text plus Smarter
 Contact's filtered words. Sample: "Sorry, should have said! It's Emerson. I'm
@@ -273,7 +273,7 @@ table (`source='smartercontact'`). Switching off cancels anything still queued.
 account with a Firebase refresh token (`SMARTERCONTACT_REFRESH_TOKEN` +
 `SMARTERCONTACT_FIREBASE_API_KEY`). Not an official integration, so it can change
 without notice. **A password change or "sign out of all devices" kills the
-token**: run `python src/smarter_contact_token.py --save` (reads the session from
+token**: run `python apps/sms/smarter_contact_token.py --save` (reads the session from
 the saved browser profile, log in there first if it lapsed) and push the two
 values to Fly with the one-line command in its docstring.
 
@@ -335,7 +335,7 @@ Smarter Contact has land merge tags (`findMergeTags`, read live): `<APN>`,
 writes its RECORD UUID into APN and leaves acres and county empty**, so a land
 template would print a uuid until the contacts are patched.
 
-Templates: 94 land variants in `src/smarter_contact_templates.py` (`LAND_LOT`,
+Templates: 94 land variants in `apps/sms/smarter_contact_templates.py` (`LAND_LOT`,
 `LAND_TRACT`, `LAND_LATE`), checked on a land profile (same gates as Priority 1,
 except "vacant" is allowed because on a land list it names the asset; tracts
 never say vacant because some carry a farmhouse). Titles `Land Lot T1 Named 01`
@@ -343,14 +343,14 @@ and `Land Tract T1 ...`. Paste-ready: `output/smarter_contact/sc_land_templates.
 
 What actually ran on 2026-11-10 (first land campaigns, 1,860 contacts):
 
-1. Land records into prod-account with `src/pull_by_ids.py` (lists `Land - Builder Lots`,
+1. Land records into prod-account with `skills/market-analysis/best-lists-chain/scripts/pull_by_ids.py` (lists `Land - Builder Lots`,
    `Land - Entitlement Tracts`, tag `Land Pilot 1`; 1,268 new records, 25 existing).
 2. **DataSift's push did not work.** `POST /api/internal/property/smarter_contact/`
    (what the Send To button calls) answered `{"count": 1}` on a one-record probe
    list and created the Smarter Contact group at once, but no contact ever arrived
    (two probes, 30 minutes, none of the probe owner's 9 numbers anywhere in
    Smarter Contact). Groups `Land SC Probe` / `Land SC Probe 2` are those probes.
-3. So contacts are created directly: `python src/smarter_contact_land.py --phase
+3. So contacts are created directly: `python apps/sms/smarter_contact_land.py --phase
    create` (dry), `--commit`. It reads each record, applies the Priority 1 audit's
    exclusions BEFORE anyone is texted (Smarter Contact suppressions, any number
    already a Smarter Contact contact, DNC/wrong/dead phone status, landlines, the
@@ -365,7 +365,7 @@ What actually ran on 2026-11-10 (first land campaigns, 1,860 contacts):
    `SC_SIMILAR` guard is 0.90.
 5. Test text first: `--phase test --phone <your number> --commit`, then a
    one-person campaign on group `Land Test`.
-6. `python src/smarter_contact_launch.py --phase campaign --http --land lot|tract
+6. `python apps/sms/smarter_contact_launch.py --phase campaign --http --land lot|tract
    --wave 1 (0 = no-name) --tz east|other --group "<group>" --per-min N
    --start "YYYY-MM-DD HH:MM" --commit --schedule`. `--http` uses the agent's
    own login, so the browser session lapsing does not block a launch.
@@ -381,7 +381,7 @@ picks up a contact mid-send.
 
 ### Deal cards: the numbers behind every land reply
 
-`python src/smarter_contact_land.py --phase deals --commit` (`--first <uuid>` to
+`python apps/sms/smarter_contact_land.py --phase deals --commit` (`--first <uuid>` to
 probe one, `--refresh` to rewrite fields already written) puts the land model's
 numbers on every land record, for the team and never for the agent:
 
@@ -408,9 +408,9 @@ so a price can still never reach a text.
 
 Per group, Late 1110 groups included:
 
-1. `python src/smarter_contact_launch.py --phase followup --http --land lot|tract
+1. `python apps/sms/smarter_contact_launch.py --phase followup --http --land lot|tract
    --group "<group>" --source-date 2026-11-10 --commit` (drafts, no `--schedule`).
-2. `python src/smarter_contact_audit.py --drafts ...` on every draft.
+2. `python apps/sms/smarter_contact_audit.py --drafts ...` on every draft.
 3. `--phase touch ... --commit --schedule`.
 
 `--group` is required for land: followup and touch otherwise build the Priority 1

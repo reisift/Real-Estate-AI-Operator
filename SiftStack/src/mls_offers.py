@@ -20,18 +20,18 @@ Where the data comes from (verified 2026-11-15 on Knox, 1,318 active single-fami
 TWO SOURCES feed the same offer math:
   * api (the default, and the only one a DataSift user has): the published SiftMap search and detail on
     the account's own Open API key, inside DataSift's acceptable use. See mls_offers_api.py.
-        python src/mls_offers.py --county "Knox, TN" --phase all                 # screen, price, read what is in the account
-        python src/mls_offers.py --county "Knox, TN" --phase all --add --commit  # also add the shortlist first
-        python src/mls_offers.py --zips 37914,37917 --phase all --zillow --limit 50
+        python skills/sales/mls-offer-engine/scripts/mls_offers.py --county "Knox, TN" --phase all                 # screen, price, read what is in the account
+        python skills/sales/mls-offer-engine/scripts/mls_offers.py --county "Knox, TN" --phase all --add --commit  # also add the shortlist first
+        python skills/sales/mls-offer-engine/scripts/mls_offers.py --zips 37914,37917 --phase all --zillow --limit 50
   * cluster (staff only): the read-only OpenSearch MCP into SiftMap's own index.
-        python src/mls_offers.py --source cluster --market knox --phase all
+        python skills/sales/mls-offer-engine/scripts/mls_offers.py --source cluster --market knox --phase all
 
 Cluster phases (state in output/mls_offers/<market>/):
-    python src/mls_offers.py --source cluster --phase pull     # listings from the SiftMap index
-    python src/mls_offers.py --source cluster --phase history  # mls-history: cuts, relists, days on market
-    python src/mls_offers.py --phase zillow --limit 50         # remarks + broker phone on the top rows (paid)
-    python src/mls_offers.py --phase offers                    # screen, score, cash + creative offers
-    python src/mls_offers.py --phase export                    # workbook + agent call list + outreach drafts
+    python skills/sales/mls-offer-engine/scripts/mls_offers.py --source cluster --phase pull     # listings from the SiftMap index
+    python skills/sales/mls-offer-engine/scripts/mls_offers.py --source cluster --phase history  # mls-history: cuts, relists, days on market
+    python skills/sales/mls-offer-engine/scripts/mls_offers.py --phase zillow --limit 50         # remarks + broker phone on the top rows (paid)
+    python skills/sales/mls-offer-engine/scripts/mls_offers.py --phase offers                    # screen, score, cash + creative offers
+    python skills/sales/mls-offer-engine/scripts/mls_offers.py --phase export                    # workbook + agent call list + outreach drafts
 """
 from __future__ import annotations
 

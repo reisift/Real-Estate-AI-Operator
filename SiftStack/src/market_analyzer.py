@@ -9,8 +9,8 @@ Data sources:
   - Knox County Tax API (delinquency density)
 
 Usage:
-  python src/main.py market-analysis --counties Knox,Blount
-  python src/main.py market-analysis --counties Knox --zip-codes 37918,37919,37920
+  python apps/bots-and-scrapers/src/main.py market-analysis --counties Knox,Blount
+  python apps/bots-and-scrapers/src/main.py market-analysis --counties Knox --zip-codes 37918,37919,37920
 
 Two named weight sets (build plan 5.2, decision D26, not decided yet):
   today   the six weights below, exactly as they have always scored. This is the default.

@@ -50,7 +50,7 @@ from deal_buyer_match import REG_DIR, norm_name  # noqa: E402  (one registry fol
 log = logging.getLogger("deal_buyer_dp")
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILL_SCRIPTS = ROOT / "skills/deep-prospecting-v5/scripts"
+SKILL_SCRIPTS = ROOT / "skills/research/deep-prospecting/scripts"
 REAL_CONTACT = "https://api.trestleiq.com/1.1/real_contact"
 SMARTSKIP_PER_HIT = 0.15
 TIERS = [(81, "Dial First"), (61, "Dial Second"), (41, "Dial Third"), (21, "Dial Fourth"), (0, "Drop")]

@@ -1,7 +1,7 @@
 """Deep prospecting v5 on the top of the Dream 100 (build 1.0.56, 2026-09-23).
 
 Takes the N largest opportunities in output/dream100/dream100_ranked.json through the whole
-deep-prospecting v5 chain (skills/deep-prospecting-v5) and hands back three things: a research
+deep-prospecting chain (skills/research/deep-prospecting) and hands back three things: a research
 pack PDF per property, one demo-grade workbook plus a redacted twin for audiences outside the
 team, and a CRM write-back.
 
@@ -58,7 +58,7 @@ RANKED = ROOT / "output/dream100/dream100_ranked.json"
 FULL = ROOT / "output/dream100/full_records.json"
 VENDOR_GLOB = "output/visual_distress/job_*.jsonl"
 D4D_SCORES = ROOT / "output/d4d_call_list/phone_scores.json"
-SKILL_SCRIPTS = ROOT / "skills/deep-prospecting-v5/scripts"
+SKILL_SCRIPTS = ROOT / "skills/research/deep-prospecting/scripts"
 # The Deal Room checkout is an opt-in for the team's own workstation (SIFTSTACK_DEAL_ROOM_CLIENTS, as in
 # post_walkthrough); everywhere else the same reads go over the Open API key alone (_crm_clients).
 API_CLIENTS = Path(os.environ["SIFTSTACK_DEAL_ROOM_CLIENTS"]) if os.environ.get("SIFTSTACK_DEAL_ROOM_CLIENTS") else None

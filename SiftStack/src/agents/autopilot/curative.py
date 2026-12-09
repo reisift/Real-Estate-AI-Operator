@@ -727,7 +727,7 @@ class Run:
         missing = [t for t in COLUMNS if t not in self.cols]
         if not missing:
             return True
-        say = ("the %s board's columns %s are not known: run python src/agents/autopilot/curative_setup.py board, then "
+        say = ("the %s board's columns %s are not known: run python skills/research/estates-heirs-chain/scripts/curative_setup.py board, then "
                "put each column's id under column_ids in this stage's block" % (o["board"], ", ".join(missing)))
         if ctx.live:
             ctx.out.problem(say)
@@ -826,7 +826,7 @@ class Run:
         tag = str(self.o["tag"])
         tid = self.ctx.crm.tag_uuid(tag)
         if not tid:
-            self.ctx.out.problem("there is no %r tag in this account yet; python src/agents/autopilot/curative_setup.py "
+            self.ctx.out.problem("there is no %r tag in this account yet; python skills/research/estates-heirs-chain/scripts/curative_setup.py "
                                  "board makes it" % tag)
             return
         for row in self.ctx.crm.rows({"all_tags": [tid]}, cap=int(self.o["max_scan"])):

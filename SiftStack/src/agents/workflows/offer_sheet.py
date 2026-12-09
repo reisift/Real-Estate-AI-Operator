@@ -2,7 +2,7 @@
 
 The default deliverable after a walkthrough (Ty, 2026-08-27): one page that answers OFFER TO SELLER,
 laid out like the Fortune Builders analyzer, every figure a live Excel formula. This is
-src/offer_sheet.py run on the brain, through the same build_offer() the command line prints from, so
+skills/sales/deal-desk-dispo-chain/scripts/offer_sheet.py run on the brain, through the same build_offer() the command line prints from, so
 the number posted in Slack is the number on the page.
 
 Where the inputs come from:

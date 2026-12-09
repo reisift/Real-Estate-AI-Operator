@@ -46,7 +46,7 @@ POLICY = None
 
 NOT_VISIBLE = [
     "Delivery and carrier refusals for texts sent through the texting app (smrtPhone): its deliverability readout on the "
-    "siftstack app, `python src/sms_agent/cli.py deliverability` (add `--full` for each sending number). It reads the "
+    "siftstack app, `python apps/sms/sms_agent/cli.py deliverability` (add `--full` for each sending number). It reads the "
     "carriers' delivery callbacks: delivered, refused, and the reason given.",
     "Smarter Contact campaigns: each campaign's report in Smarter Contact shows its delivered, undelivered and opted-out "
     "contacts. Those texts never reach DataSift's log.",

@@ -39,7 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]
-                       / "Skills for REI" / "improved" / "deep-prospecting-v5" / "scripts"))
+                       / "Skills for REI" / "improved" / "deep-prospecting" / "scripts"))
 
 TRACERFY_TRACE_URL = "https://tracerfy.com/v1/api/trace/"
 TRACERFY_QUEUE_URL = "https://tracerfy.com/v1/api/queue/"

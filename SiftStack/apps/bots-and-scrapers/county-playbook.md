@@ -21,11 +21,11 @@ SiftStack carries a full copy of that data, so it works the day you clone the fo
 
 The copy taken 2026-12-01 covers all 3,144 counties in 51 states (the 50 states and DC): 2,478 counties with a ladder (the thinnest have too few investor deals to rank) and 32,766 first-to-market sources (16,932 verified, 15,834 verify locally).
 
-`python src/county_playbook.py verify` proves the copy is whole: every file matches its hash, and every county is in all three families.
+`python apps/bots-and-scrapers/src/county_playbook.py verify` proves the copy is whole: every file matches its hash, and every county is in all three families.
 
 ## Where a number comes from
 
-Every reader in SiftStack (the county save, the live Doors per Deal ladder, the ladder check, the agency and Top 1,000 pools) reads through `src/county_playbook.py`, in this order:
+Every reader in SiftStack (the county save, the live Doors per Deal ladder, the ladder check, the agency and Top 1,000 pools) reads through `apps/bots-and-scrapers/src/county_playbook.py`, in this order:
 
 1. The local cache, when it was checked in the last 24 hours (`COUNTY_PLAYBOOK_MAX_AGE_HOURS`).
 2. The live page. An unchanged file costs no download. A file that lost counties compared with the saved copy is refused and never cached, so a broken publish cannot wipe a county out.
@@ -38,8 +38,8 @@ Every saved file says which one it used: "learn.datasift.ai, checked 2026-12-01"
 When someone starts (the onboarding handoff lists their counties), save each county before any chain runs. It is the account setup chain's step 2.
 
 ```
-python src/county_playbook.py save --county "Knox, TN"
-python src/county_playbook.py check --county "Knox, TN"
+python apps/bots-and-scrapers/src/county_playbook.py save --county "Knox, TN"
+python apps/bots-and-scrapers/src/county_playbook.py check --county "Knox, TN"
 ```
 
 A county can be named as `Knox, TN`, `Knox County, Tennessee`, `knox tn` or its FIPS code `47093`. A name several states share (Washington, Jefferson) needs the state.
@@ -79,12 +79,12 @@ Across the country the work this leaves is concrete: 6,688 of the 19,473 Priorit
 - **Maintainers:** after the playbook page publishes new data, rewrite the copy and commit it:
 
   ```
-  python src/county_playbook.py refresh --baseline
-  python src/county_playbook.py verify
+  python apps/bots-and-scrapers/src/county_playbook.py refresh --baseline
+  python apps/bots-and-scrapers/src/county_playbook.py verify
   ```
 
   The rewrite refuses a state file that lost counties (exit code 2, the old file kept). The gzip is deterministic, so an unchanged file rewrites to the same bytes and only real changes show in the diff.
-- `python src/county_playbook.py refresh` fills the local cache from the live page without touching the saved copy. `python src/county_playbook.py status` shows the copy's date and what is cached.
+- `python apps/bots-and-scrapers/src/county_playbook.py refresh` fills the local cache from the live page without touching the saved copy. `python apps/bots-and-scrapers/src/county_playbook.py status` shows the copy's date and what is cached.
 
 ## Settings
 
@@ -98,6 +98,6 @@ Across the country the work this leaves is concrete: 6,688 of the 19,473 Priorit
 
 ## Known caveats
 
-- The county list file (`county/`) reads its newest month as zero in every county that carries a monthly trend, because deeds reach the data four to eight weeks after a closing. `src/shard_guard.py` drops that month at read time, and the county save says which window it used for ZIPs and price bands. The ladder (`capture/`) was built later and does not have the gap.
+- The county list file (`county/`) reads its newest month as zero in every county that carries a monthly trend, because deeds reach the data four to eight weeks after a closing. `apps/bots-and-scrapers/src/shard_guard.py` drops that month at read time, and the county save says which window it used for ZIPs and price bands. The ladder (`capture/`) was built later and does not have the gap.
 - The page's Last-Modified header is its deploy time, not the data's build date. The ladder carries its own build date per county, and each file its measured window.
-- A ladder count is published, not live. `python src/dpd_live.py --fips <fips> --table` keeps the ladder current from your own Open API key (live doors and market speed; deals measured forward from monthly member saves).
+- A ladder count is published, not live. `python apps/bots-and-scrapers/src/dpd_live.py --fips <fips> --table` keeps the ladder current from your own Open API key (live doors and market speed; deals measured forward from monthly member saves).

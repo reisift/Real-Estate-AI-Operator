@@ -90,7 +90,7 @@ Every command that writes or spends carries `--commit` (or `--yes` for the email
 Pull every ZIP row, every neighborhood row and the county summary from Market Finder, on the key, then build the 7-sheet workbook.
 
 ```
-python src/extract_market_finder.py --state TN --county Knox --source api --output-dir output/best-lists-chain/knox_tn
+python skills/market-analysis/sift-market-research/scripts/extract_market_finder.py --state TN --county Knox --source api --output-dir output/best-lists-chain/knox_tn
 ```
 
 The sift-market-research skill's own `skills/sift-market-research/scripts/extract_market_finder.py` makes the same pull without `--source` once its key-only release is in your copy (its `--help` then says it runs on your Open API key).
@@ -121,15 +121,15 @@ Claude writes `output/best-lists-chain/<county>_<st>/buy_box.json` from step 1 a
 Doors per deal is how many houses on a list you market for each one an investor buys. Fewer is better. This keeps the County List Playbook's ladder current from your own key.
 
 ```
-python src/dpd_live.py --fips 47093 --table
-python src/dpd_live.py --fips 47093 --phase all
+python apps/bots-and-scrapers/src/dpd_live.py --fips 47093 --table
+python apps/bots-and-scrapers/src/dpd_live.py --fips 47093 --phase all
 ```
 
 Run the second form on the first run of each month: it also saves every list's members, so later sales can be matched to the lists that held them before they sold.
 
 - Doors are live counts. Market speed is the county's live investor purchases a month. Deals per list start on the published ladder, adjusted for today's speed, and move to the list's own measured rate as it earns sales. Every number says which it is.
 - It cannot add a record or spend anything.
-- The published ladder is read from the live County List Playbook first and falls back to the copy that ships in the SiftStack folder (`data/county_playbook/`, every county), so a page change or an outage never leaves this step without a ladder. `python src/county_playbook.py show --county "<County>, <ST>"` prints the published work order on its own, with no key.
+- The published ladder is read from the live County List Playbook first and falls back to the copy that ships in the SiftStack folder (`data/county_playbook/`, every county), so a page change or an outage never leaves this step without a ladder. `python apps/bots-and-scrapers/src/county_playbook.py show --county "<County>, <ST>"` prints the published work order on its own, with no key.
 - **In:** `fips`. **Out:** `output/dpd_live/<fips>/ladder.json` and `ladder.csv`; Claude copies the best lists, best first, to `best_lists.md` in the chain folder.
 - **Check:** each list's doors against the published number (a list that moved more than 25% is named). "The published ladder has no county" means no ladder for your county: go to step 4 with `--rank ai` if your account holds the county's AI add-on; with neither, build the list by hand in SiftMap (see Built in the app).
 - **Then:** the best lists decide step 4's ranking: the AI score, or the ladder's lists in work order.
@@ -137,7 +137,7 @@ Run the second form on the first run of each month: it also saves every list's m
 ### 4. Rank the owners (AI pools, or the Top 1,000)
 
 ```
-python src/ai_pools.py --county "Knox, TN" --pool investor:1000 --name knox_tn_2026-12 --value 100000-700000 --since 2023-01-01 --exclude-zips <zips from step 1>
+python skills/market-analysis/best-lists-chain/scripts/ai_pools.py --county "Knox, TN" --pool investor:1000 --name knox_tn_2026-12 --value 100000-700000 --since 2023-01-01 --exclude-zips <zips from step 1>
 ```
 
 - `--rank ladder` walks the county's Doors per Deal ladder in work order, then fills by the investor score. Use it when step 3 shows the ladder's lists beating the AI score.
@@ -152,9 +152,9 @@ python src/ai_pools.py --county "Knox, TN" --pool investor:1000 --name knox_tn_2
 ### 5. Pull, quoted first (pull_by_ids)
 
 ```
-python src/pull_by_ids.py --ids output/ai_pools/knox_tn_2026-12/investor.json --list "Knox Best Lists 2026-12"
-python src/pull_by_ids.py --ids output/ai_pools/knox_tn_2026-12/investor.json --list "Knox Best Lists 2026-12" --commit --probe-only
-python src/pull_by_ids.py --ids output/ai_pools/knox_tn_2026-12/investor.json --list "Knox Best Lists 2026-12" --commit --approve <max_records>
+python skills/market-analysis/best-lists-chain/scripts/pull_by_ids.py --ids output/ai_pools/knox_tn_2026-12/investor.json --list "Knox Best Lists 2026-12"
+python skills/market-analysis/best-lists-chain/scripts/pull_by_ids.py --ids output/ai_pools/knox_tn_2026-12/investor.json --list "Knox Best Lists 2026-12" --commit --probe-only
+python skills/market-analysis/best-lists-chain/scripts/pull_by_ids.py --ids output/ai_pools/knox_tn_2026-12/investor.json --list "Knox Best Lists 2026-12" --commit --approve <max_records>
 ```
 
 `max_records` is the new count from the quote, once the person says yes to it.
@@ -173,14 +173,14 @@ python src/pull_by_ids.py --ids output/ai_pools/knox_tn_2026-12/investor.json --
 Wait about an hour after the pull: the add's own skip trace lags, and an untraced record reads like one with no number.
 
 ```
-python src/pull_by_ids.py --ids <pool file> --list "<list_name>" --phase qa
-python src/pull_by_ids.py --ids <pool file> --list "<list_name>" --phase skiptrace
-python src/pull_by_ids.py --ids <pool file> --list "<list_name>" --phase skiptrace --commit
-python src/phone_tiers.py --list "<list_name>"
-python src/phone_tiers.py --list "<list_name>" --commit
-python src/tracerfy_ftm.py --list "<list_name>"
-python src/tracerfy_ftm.py --list "<list_name>" --commit --score --max-usd <budget_usd>
-python src/enformion_ftm.py --list "<list_name>" --limit 2 --commit --score
+python skills/market-analysis/best-lists-chain/scripts/pull_by_ids.py --ids <pool file> --list "<list_name>" --phase qa
+python skills/market-analysis/best-lists-chain/scripts/pull_by_ids.py --ids <pool file> --list "<list_name>" --phase skiptrace
+python skills/market-analysis/best-lists-chain/scripts/pull_by_ids.py --ids <pool file> --list "<list_name>" --phase skiptrace --commit
+python skills/research/phone-validator/scripts/phone_tiers.py --list "<list_name>"
+python skills/research/phone-validator/scripts/phone_tiers.py --list "<list_name>" --commit
+python skills/research/deep-prospecting/scripts/tracerfy_ftm.py --list "<list_name>"
+python skills/research/deep-prospecting/scripts/tracerfy_ftm.py --list "<list_name>" --commit --score --max-usd <budget_usd>
+python skills/research/deep-prospecting/scripts/enformion_ftm.py --list "<list_name>" --limit 2 --commit --score
 ```
 
 In order: `qa` counts the list, the records with a phone and the records the trace has not reached. `skiptrace` traces only those, after DataSift's free estimate confirms the scope (dry, then `--commit`; skip it when `qa` shows none, and on a metered plan it refuses because the estimate carries a cost). `phone_tiers` scores every untiered number with Trestle and writes one tier per phone (dry shows the count and cost). `tracerfy_ftm` re-skips the owners who still have no phone, then scores the new numbers. `enformion_ftm` tests a third source on two records before you run more.
@@ -212,7 +212,7 @@ Every channel reaches a homeowner. Each one's first send waits for a person's ye
 **Calling agency.**
 
 ```
-python src/agency_call_list.py --pool output/ai_pools/knox_tn_2026-12/investor.json --list "Knox Best Lists 2026-12" --phase all --about "Knox single family, investor AI order, no sale since 2023"
+python skills/market-analysis/best-lists-chain/scripts/agency_call_list.py --pool output/ai_pools/knox_tn_2026-12/investor.json --list "Knox Best Lists 2026-12" --phase all --about "Knox single family, investor AI order, no sale since 2023"
 ```
 
 It reads every record once and writes `output/agency_call_lists/<list>_Call_List_<date>.csv` and `.xlsx` (one row per owner, mobiles first), a `_no_phones.csv`, and a Held out sheet with the reason on each row. Read the Held out sheet, then a person sends the file. `--not-on "<other list>"` holds owners already on another list's call file.
@@ -231,13 +231,13 @@ It reads every record once and writes `output/agency_call_lists/<list>_Call_List
 
 - **KPIs:** `python skills/kpi-engine/scripts/pull_kpis.py --days 7 --xlsx` (on the key once the kpi-engine key-only release is in your copy; its `--help` then says so). It reports per caller and for the whole account.
 - **Leads by list:** kpi-engine does not split by list, so filter the list's records by the lead statuses in the app and count them.
-- **Doors per Deal:** `python src/dpd_live.py --fips <fips> --table`, and `--phase all` on the first run of the month.
+- **Doors per Deal:** `python apps/bots-and-scrapers/src/dpd_live.py --fips <fips> --table`, and `--phase all` on the first run of the month.
 - **The sold check:** in the app, filter the list's records by last sale date on or after the day you pulled it. Those are real sales: tag them `recently sold`, and the Recently Sold to Sold Status sequence sets them Sold. A sale dated before the pull is the owner's own purchase; never mark it sold.
 - **In:** the list and the week. **Out:** `weekly_<date>.md` in the chain folder.
 - **Check:** this week's numbers against last week's.
 - **Then:** next month, step 3 with `--phase all` and step 4 with `--exclude` last month's pool.
 
-**Optional branches.** Vacant land (buildable lots) runs in Union County, OH today: `python src/vacant_land.py --phase probe` first, then `--phase all`, or Atlas's `buildable_lots` on the Slack team. Active MLS listings go to the Deal Desk & Dispo chain (mls-offer-engine).
+**Optional branches.** Vacant land (buildable lots) runs in Union County, OH today: `python skills/market-analysis/best-lists-chain/scripts/vacant_land.py --phase probe` first, then `--phase all`, or Atlas's `buildable_lots` on the Slack team. Active MLS listings go to the Deal Desk & Dispo chain (mls-offer-engine).
 
 ## Stand it up
 
@@ -286,7 +286,7 @@ Check weekly: the doors per deal on the lists you work, the allowance left after
 - **The Top 1,000 on deal odds:** Knox and Blount counties, on the Slack team. The model was trained on their sales.
 - **Cold email:** `--states` sets where the copy's "local buyer" line is true (TN by default), and the copy needs your own name first.
 - **Buildable lots:** Union County, OH only today.
-- **The sold check by script** (`src/sold_guard.py`) is set up for Knox and Blount; everywhere else, use the filter in step 9.
+- **The sold check by script** (`skills/market-analysis/best-lists-chain/scripts/sold_guard.py`) is set up for Knox and Blount; everywhere else, use the filter in step 9.
 
 ## Gotchas
 

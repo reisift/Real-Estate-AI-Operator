@@ -371,7 +371,7 @@ Give the user the Word doc as the primary deliverable, keep the `.md` as the edi
 
 ## Investment Blueprint Definitions
 
-When generating acquisition playbooks, these are the four blueprint types. Definitions match `src/playbook_generator.py`.
+When generating acquisition playbooks, these are the four blueprint types. Definitions match `skills/operations/playbook-creator/scripts/playbook_generator.py`.
 
 | Blueprint | Timeline | Exit Strategy | Key Detail |
 |-----------|----------|---------------|------------|

@@ -161,7 +161,7 @@ def render(task: dict, result: dict) -> str:
     where = "%s %s" % (result.get("county") or "", result.get("state") or "")
     if not result.get("ok"):
         return ("Market report for %s did not run: %s\nOn a workstation the browser pull still works: "
-                "python src/extract_market_finder.py --state %s --county %s"
+                "python skills/market-analysis/sift-market-research/scripts/extract_market_finder.py --state %s --county %s"
                 % (where.strip(), result.get("problem") or "no reason given",
                    result.get("state") or "<state>", result.get("county") or "<county>"))
     lines = ["Market report, %s County %s: %d ZIP codes and %d neighborhoods from Market Finder." % (

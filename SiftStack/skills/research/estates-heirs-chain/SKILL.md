@@ -32,8 +32,11 @@ a living heir has a confirmed number and the heir report is on the record, and R
 
 ## Before you start
 
-- **The SiftStack folder** (the starter folder or a clone of the repo). Every script runs from it as
-  `python src/<file>.py`, and every key goes in `.env` at its root. Install the packages once:
+- **The SiftStack folder** (the starter folder or a clone of the repo). Run each command from that
+  folder. This skill's scripts are in `scripts/` (`curative_title.py`, `curative_setup.py`,
+  `curative_engine/`). Deep prospecting scripts are in
+  `skills/research/deep-prospecting/scripts/`. Every key goes in `.env` at the SiftStack root.
+  Install the packages once:
   `pip install -r requirements.txt`.
 - **Your DataSift Open API key** as `REISIFT_API_KEY` in `.env`. An account admin makes it in DataSift
   (developers.datasift.ai explains it). Every DataSift read and write here uses it and nothing else.
@@ -44,7 +47,7 @@ a living heir has a confirmed number and the heir report is on the record, and R
 ```
 /plugin marketplace add DataSift-Ty-Personal/SiftStack
 /plugin install probate-property-finder@siftstack
-/plugin install deep-prospecting-v5@siftstack
+/plugin install deep-prospecting@siftstack
 /plugin install phone-validator@siftstack
 /plugin install siftstack-core@siftstack
 ```
@@ -82,8 +85,8 @@ A full deep prospect on one record runs about $0.24 in vendor fees.
 ### 1. Gather and sort the estates
 
 ```bash
-python src/curative_title.py rank --county "<County>, <ST>" --tags "Verify Deceased" --max-records 200
-python src/curative_title.py next --market <market>
+python skills/research/estates-heirs-chain/scripts/curative_title.py rank --county "<County>, <ST>" --tags "Verify Deceased" --max-records 200
+python skills/research/estates-heirs-chain/scripts/curative_title.py next --market <market>
 ```
 
 The ranking reads every record on the lists in scope, in full, plus SiftMap's detail for each house (deed owners,
@@ -125,15 +128,15 @@ record at every lane A address and apply the house check in `references/estate-f
 
 ### 3. Who must sign
 
-One record at a time, with `deep-prospecting-v5`'s method, on the key. Set the record's street line and a run
+One record at a time, with `deep-prospecting`'s method, on the key. Set the record's street line and a run
 folder once, then run the phases in order (bash):
 
 ```bash
 A="123 Example St"; R=output/estates-heirs-chain/123-example-st
-python src/deep_prospect_record.py --address "$A" --run "$R" --phase records --context "Probate list record"
-python src/deep_prospect_record.py --address "$A" --run "$R" --phase smartskip            # free: uploads the batch, prints the billable count
-python src/deep_prospect_record.py --address "$A" --run "$R" --phase smartskip --commit   # pays, waits, downloads ($0.15 a hit)
-python src/deep_prospect_record.py --address "$A" --run "$R" --phase merge
+python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase records --context "Probate list record"
+python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase smartskip            # free: uploads the batch, prints the billable count
+python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase smartskip --commit   # pays, waits, downloads ($0.15 a hit)
+python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase merge
 ```
 
 Now the session researches and writes `research/<slug>.json` and `analysis/<slug>.json` in the run folder
@@ -150,13 +153,13 @@ Now the session researches and writes `research/<slug>.json` and `analysis/<slug
    successor trustee when a trust holds the title; otherwise the heirs under the state's law.
 
 ```bash
-python src/deep_prospect_record.py --address "$A" --run "$R" --phase heirs            # free: each signer as a subject at their own street
-python src/deep_prospect_record.py --address "$A" --run "$R" --phase heirs --commit
-python src/deep_prospect_record.py --address "$A" --run "$R" --phase merge
+python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase heirs            # free: each signer as a subject at their own street
+python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase heirs --commit
+python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase merge
 ```
 
 - A company owner cannot be name-traced: route it to Enformion BusinessV2 (the skill's
-  `deep-prospecting-v5/references/entity-owners-enformion-business.md`). A family trust's successor trustee is
+  `deep-prospecting/references/entity-owners-enformion-business.md`). A family trust's successor trustee is
   found by the research and traced like any person.
 - The records phase reads Knox County's tax roll by street. Outside Knox its "title owner" line is not your
   county's: confirm the title on your own assessor (step 2) and ignore that line.
@@ -170,17 +173,17 @@ with a source; whose obituary it is is answered in writing.
 `phone-validator`'s tier bands, plus a check of whose name is on each line.
 
 ```bash
-python src/deep_prospect_record.py --address "$A" --run "$R" --phase score              # dry: the numbers it would score
-python src/deep_prospect_record.py --address "$A" --run "$R" --phase score --commit     # Trestle, about $0.015 a number
-python src/deep_prospect_record.py --address "$A" --run "$R" --phase gapfill --commit   # only when a signer has no live number: Tracerfy
-python src/deep_prospect_record.py --address "$A" --run "$R" --phase verify             # dry: the name checks it would buy
-python src/deep_prospect_record.py --address "$A" --run "$R" --phase verify --commit    # Trestle Real Contact, about $0.03 a pair
+python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase score              # dry: the numbers it would score
+python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase score --commit     # Trestle, about $0.015 a number
+python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase gapfill --commit   # only when a signer has no live number: Tracerfy
+python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase verify             # dry: the name checks it would buy
+python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase verify --commit    # Trestle Real Contact, about $0.03 a pair
 ```
 
 - For estate records outside a deep prospect run, tier their numbers with
-  `python src/phone_tiers.py --uuids <uuid>,<uuid>` (dry), then the same with `--commit`.
+  `python skills/research/phone-validator/scripts/phone_tiers.py --uuids <uuid>,<uuid>` (dry), then the same with `--commit`.
 - For curative houses (lane B), the heirs' numbers are checked by
-  `python src/curative_title.py phones --market <market>` (dry: how many checks, about what it costs), then the same
+  `python skills/research/estates-heirs-chain/scripts/curative_title.py phones --market <market>` (dry: how many checks, about what it costs), then the same
   with `--commit` (cap `--max-pairs 250`; a pair checked once is never paid for twice).
 - Tiers: Dial First 81-100, Dial Second 61-80, Dial Third 41-60, Dial Fourth 21-40, Drop 0-20; a litigator risk is
   tagged DNC instead. A number belongs to a signer only when Real Contact matches the signer's name with grade A or B
@@ -198,14 +201,14 @@ signer has a Dial First or Second number that matched their name, or the estate 
 Family trees are optional; the research is not.
 
 ```bash
-python src/curative_title.py family --market <market>            # builds the batch
-python src/curative_title.py family --market <market> --quote    # SmartSkip's free estimate
-python src/curative_title.py family --market <market> --commit   # pays, waits, downloads (cap --max-usd 60)
+python skills/research/estates-heirs-chain/scripts/curative_title.py family --market <market>            # builds the batch
+python skills/research/estates-heirs-chain/scripts/curative_title.py family --market <market> --quote    # SmartSkip's free estimate
+python skills/research/estates-heirs-chain/scripts/curative_title.py family --market <market> --commit   # pays, waits, downloads (cap --max-usd 60)
 
-python src/curative_title.py stories select    --market <market> --top 5
-python src/curative_title.py stories run       --market <market>
-python src/curative_title.py stories status    --market <market>
-python src/curative_title.py stories summarize --market <market>
+python skills/research/estates-heirs-chain/scripts/curative_title.py stories select    --market <market> --top 5
+python skills/research/estates-heirs-chain/scripts/curative_title.py stories run       --market <market>
+python skills/research/estates-heirs-chain/scripts/curative_title.py stories status    --market <market>
+python skills/research/estates-heirs-chain/scripts/curative_title.py stories summarize --market <market>
 ```
 
 `run` researches each house in its own headless Claude Code session, in a clean folder outside the repo, following
@@ -219,18 +222,18 @@ it stopped.
 Then step 4's `phones`, then re-rank with the research:
 
 ```bash
-python src/curative_title.py score --market <market>
+python skills/research/estates-heirs-chain/scripts/curative_title.py score --market <market>
 ```
 
 Set up the board and load the work-now houses. Every write needs `--commit` and `CURATIVE_ALLOW=1` together:
 
 ```bash
-python src/agents/autopilot/curative_setup.py board                              # dry
-CURATIVE_ALLOW=1 python src/agents/autopilot/curative_setup.py board --commit    # the tag Curative and the board Curative Title
+python skills/research/estates-heirs-chain/scripts/curative_setup.py board                              # dry
+CURATIVE_ALLOW=1 python skills/research/estates-heirs-chain/scripts/curative_setup.py board --commit    # the tag Curative and the board Curative Title
 # make the board's nine columns in the app (Built in the app), put one record on Research, then:
-python src/agents/autopilot/curative_setup.py columns
-python src/agents/autopilot/curative_setup.py load --results output/curative_title/<market>/stories --out output/estates-heirs-chain/curative
-CURATIVE_ALLOW=1 python src/agents/autopilot/curative_setup.py load --results output/curative_title/<market>/stories --out output/estates-heirs-chain/curative --commit --limit 1
+python skills/research/estates-heirs-chain/scripts/curative_setup.py columns
+python skills/research/estates-heirs-chain/scripts/curative_setup.py load --results output/curative_title/<market>/stories --out output/estates-heirs-chain/curative
+CURATIVE_ALLOW=1 python skills/research/estates-heirs-chain/scripts/curative_setup.py load --results output/curative_title/<market>/stories --out output/estates-heirs-chain/curative --commit --limit 1
 ```
 
 Read that first record back in the app: each living heir's confirmed numbers tagged with the heir's tie, the heir
@@ -255,9 +258,9 @@ person at their own mailing address, so calls, mail and DataSift's own sequences
 who died.
 
 ```bash
-python src/deep_prospect_record.py --address "$A" --run "$R" --phase build    # the research pack PDF and the board note
-AGENTS_DP_OWNER_SWAP=1 python src/deep_prospect_record.py --address "$A" --run "$R" --phase writeback            # dry: what it would write
-AGENTS_DP_OWNER_SWAP=1 python src/deep_prospect_record.py --address "$A" --run "$R" --phase writeback --commit
+python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase build    # the research pack PDF and the board note
+AGENTS_DP_OWNER_SWAP=1 python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase writeback            # dry: what it would write
+AGENTS_DP_OWNER_SWAP=1 python skills/research/deep-prospecting/scripts/deep_prospect_record.py --address "$A" --run "$R" --phase writeback --commit
 ```
 
 The write-back adds the Dial First and Second numbers (Third only as a reserve), one pinned research note, the
@@ -364,7 +367,7 @@ due, and the new Verify Deceased holds from `first-to-market-chain`.
 
 - **Any county:** the ranking from your own records and SiftMap, SmartSkip family trees, the research, Trestle, the
   board, the load and the owner change. Pulling in more death-flagged houses that are not records yet:
-  `python src/curative_title.py widen --county "<County>, <ST>"` (the count and the allowance quote), then
+  `python skills/research/estates-heirs-chain/scripts/curative_title.py widen --county "<County>, <ST>"` (the count and the allowance quote), then
   `--commit --approve <n>`.
 - **Knox and Blount (Tennessee):** the ranking also reads the county tax roll. Knox adds the City of Knoxville's tax
   page, the library's obituary index and its probate index. A new county's own sources are one entry in

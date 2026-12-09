@@ -114,9 +114,9 @@ Full map: [`HOW_THE_PIECES_FIT.md`](HOW_THE_PIECES_FIT.md).
 | **Python** | The programming language this project is written in. You install it once. |
 | **`.env`** | A file on your computer that holds your keys. It never gets shared or uploaded. You make it from `.env.example`. |
 | **Agent** (`agents/<name>/`) | One employee: name, role, personality, channel. |
-| **Skill** (`Skills/<name>/`) | One job an employee knows how to do. Built from `SKILL.md` + a tool adapter + a Python script. [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) |
+| **Skill** (`Skills/<name>/`) | One job an employee knows how to do. Built from `SKILL.md` + a tool adapter + a Python script. [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md), then [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) |
 | **Script** | Plain Python under `Skills/<skill>/scripts/` that does the work (usually DataSift). |
-| **App** | Separate machine for SMS / scrapers / dialer — not a skill. Not wired yet. |
+| **App** | One function, not a skill. The phone is `SiftStack/apps/SiftPhone`. SMS and the county scraper are still one folder each. |
 | **Schedule** | A skill that runs on its own at a set time, like Roma's report every morning. Set in `agents/<name>/agent.yaml`. |
 | **`brain/`** | Your company facts (from the interview). Agents read filled pages and may append durable learnings via `update_brain` (saved in the cloud key/value store). |
 | **`AGENTS.md`** | Instructions for the AI coding assistant. Each agent also has `agents/<name>/CLAUDE.md` (that employee's job description). |

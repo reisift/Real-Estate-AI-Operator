@@ -1,6 +1,6 @@
 """What each call outcome writes, as one table.
 
-The texting app already has the table every texted "no" follows (src/sms_agent/dispositions.py: a stop,
+The texting app already has the table every texted "no" follows (apps/sms/sms_agent/dispositions.py: a stop,
 a wrong number, a relative, a plain no, not now, a hand raise). A call outcome is the same fact arriving
 by voice, so each row here names the texting kind it is (`sms`), and the texting app applies its OWN half
 of that row when the dialer tells it about the call: the thread paused or closed, queued texts cancelled,
@@ -24,8 +24,11 @@ The rules the rows encode, each with its reason:
 """
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps" / "sms"))
 from sms_agent import gate_rules
 
 

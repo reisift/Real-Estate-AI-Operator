@@ -1,6 +1,6 @@
 """buildable_lots: the buildable vacant lots in a county, screened, priced and ranked, asked for in Slack.
 
-Atlas's workflow (team/roster.yaml). It runs src/vacant_land.py, the buildable lot finder, on the box:
+Atlas's workflow (team/roster.yaml). It runs skills/market-analysis/best-lists-chain/scripts/vacant_land.py, the buildable lot finder, on the box:
 
   quick   once a county has a run: hydrate, score and export. hydrate checks which lots are DataSift
           records now (one ids-typed SiftMap search per 100 lots) and reads their owners from the
@@ -133,7 +133,7 @@ def resolve_county(text: str) -> tuple[dict | None, str]:
         name = [w for w in re.split(r"[^a-z]+", c["name"].lower()) if w]
         if name and all(w in words for w in name) and state in ("", c["state"]):
             return c, ""
-    return None, ("%s is not set up. Set up: %s. A new county is a COUNTIES entry in src/vacant_land.py (its "
+    return None, ("%s is not set up. Set up: %s. A new county is a COUNTIES entry in skills/market-analysis/best-lists-chain/scripts/vacant_land.py (its "
                   "parcel, road, flood, zoning, plat, sale, dwelling and permit layers and their field names)"
                   % (raw, configured()))
 

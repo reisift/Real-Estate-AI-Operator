@@ -4,8 +4,8 @@ Calculates MAO (Maximum Allowable Offer), ROI projections, holding costs,
 selling costs, and financing scenarios for flip/wholesale/hold strategies.
 
 Usage:
-  python src/main.py analyze-deal --address "123 Main St, Knoxville, TN 37918"
-  python src/main.py analyze-deal --address "123 Main St" --purchase-price 150000 --rehab-tier 2
+  python apps/bots-and-scrapers/src/main.py analyze-deal --address "123 Main St, Knoxville, TN 37918"
+  python apps/bots-and-scrapers/src/main.py analyze-deal --address "123 Main St" --purchase-price 150000 --rehab-tier 2
 """
 
 import logging

@@ -2,7 +2,7 @@
 
 Atlas's workflow (team/roster.yaml, spend class `paid`: DataSift charges each record a run takes, so
 the employee shows the quote and the operator approves the exact count). The engine is
-src/visual_distress_api.py, the same code the command line, the autopilot stage and the community
+skills/sift/visual-distress/scripts/visual_distress_api.py, the same code the command line, the autopilot stage and the community
 skill run, here riding the brain's budgeted DataSift client.
 
 Inputs:
@@ -164,7 +164,7 @@ def render(task: dict, result: dict) -> str:
         why = ("This box is not live for Slack asks, so nothing was scored." if result.get("approved", 0) > 0
                else "Nothing was scored.")
         return ("%s Scoring the other %d costs %s (%s a record) and takes up to %.0f minutes. %s To run it, approve "
-                "%d records and ask again with that count, or run: python src/visual_distress_api.py run --commit "
+                "%d records and ask again with that count, or run: python skills/sift/visual-distress/scripts/visual_distress_api.py run --commit "
                 "--approve %d" % (head, q.get("to_score", 0), vd.money(q.get("cost")), vd.money(q.get("cost_per_record")),
                                   q.get("estimated_minutes") or 0, why, q.get("to_score", 0), q.get("to_score", 0)))
     if mode == "started":

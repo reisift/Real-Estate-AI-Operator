@@ -12,7 +12,7 @@ translate, apply, probe, report, cli) is stdlib-only and imports nothing from
 the Deal Room checkout. staff_creds.py holds the staff-only credentials and is
 never needed to apply with a key.
 
-Entry point: python src/clone_account.py --phase export|validate|plan|apply|verify
+Entry point: python skills/sift/account-blueprint/scripts/clone_account.py --phase export|validate|plan|apply|verify
 """
 
 BLUEPRINT_VERSION = 1

@@ -12,8 +12,8 @@ and generates daily STABM (Status-Task-Board-Message) reports.
 2+ Hot pillars → Closer queue. 2+ Cold → Long-term drip.
 
 Usage:
-  python src/main.py lead-manage --action qualify --csv-path output/records.csv
-  python src/main.py lead-manage --action report
+  python apps/bots-and-scrapers/src/main.py lead-manage --action qualify --csv-path output/records.csv
+  python apps/bots-and-scrapers/src/main.py lead-manage --action report
 """
 
 import csv

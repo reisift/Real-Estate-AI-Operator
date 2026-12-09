@@ -11,8 +11,8 @@ Organized into 5 folders:
   - Default (4 sequences)
 
 Usage:
-  python src/main.py setup-sequences --folder all
-  python src/main.py setup-sequences --folder lead-management --dry-run
+  python apps/bots-and-scrapers/src/main.py setup-sequences --folder all
+  python apps/bots-and-scrapers/src/main.py setup-sequences --folder lead-management --dry-run
 """
 
 import logging

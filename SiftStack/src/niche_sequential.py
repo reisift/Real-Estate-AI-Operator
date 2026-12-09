@@ -20,8 +20,8 @@ Channels escalate by cost: SMS ($0.01) → Call ($0.03-0.06) → Mail ($0.50-2.0
   11. Completed Cycle
 
 Usage:
-  python src/main.py niche-sequential --list-name "Foreclosure" --channel sms --day 1
-  python src/main.py niche-sequential --action setup-presets
+  python apps/bots-and-scrapers/src/main.py niche-sequential --list-name "Foreclosure" --channel sms --day 1
+  python apps/bots-and-scrapers/src/main.py niche-sequential --action setup-presets
 """
 
 import csv
@@ -292,7 +292,7 @@ def run_niche_sequential(list_name: str = "", channel: str = "sms",
     """
     if action == "setup-presets":
         logger.info("Preset creation requires Playwright — use: "
-                     "python src/main.py manage-presets --discover")
+                     "python apps/bots-and-scrapers/src/main.py manage-presets --discover")
         return {"presets": PRESETS, "folder": PRESET_FOLDER,
                 "note": "Use manage-presets CLI to create/modify in DataSift"}
 
@@ -329,7 +329,7 @@ def run_niche_sequential(list_name: str = "", channel: str = "sms",
     elif channel == "mail":
         result["output"] = export_mail_list(records)
     elif channel == "dp":
-        result["note"] = "Route to: python src/main.py deep-prospect --csv-path <path> --depth 3"
+        result["note"] = "Route to: python apps/bots-and-scrapers/src/main.py deep-prospect --csv-path <path> --depth 3"
     else:
         return {"error": f"Unknown channel: {channel}"}
 

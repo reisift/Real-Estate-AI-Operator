@@ -16,10 +16,10 @@ nothing in this module. Everything here is for staff:
   * the target gate for a token, which reads the token's own claims.
 
 Staff usage:
-    python src/clone_account.py --phase export                     # source key from the store
-    python src/clone_account.py --phase plan  --blueprint <bp> --target you@x.com --jwt <paste>
-    python src/clone_account.py --phase apply --blueprint <bp> --target client@x.com --impersonate --commit
-    python src/clone_account.py --phase apply --blueprint <bp> --target you@x.com --email you@x.com --password ... --commit
+    python skills/sift/account-blueprint/scripts/clone_account.py --phase export                     # source key from the store
+    python skills/sift/account-blueprint/scripts/clone_account.py --phase plan  --blueprint <bp> --target you@x.com --jwt <paste>
+    python skills/sift/account-blueprint/scripts/clone_account.py --phase apply --blueprint <bp> --target client@x.com --impersonate --commit
+    python skills/sift/account-blueprint/scripts/clone_account.py --phase apply --blueprint <bp> --target you@x.com --email you@x.com --password ... --commit
 """
 from __future__ import annotations
 

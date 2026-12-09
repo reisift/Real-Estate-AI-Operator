@@ -5,7 +5,7 @@ lists, tags), leaves out everything DataSift analysed in the last `fresh_days` (
 house with no Street View is charged too, and is never paid for twice) and anything that is not a
 single-family house unless `single_family: false`, quotes what is left (free), checks the quote
 against the stage, autopilot and brain day caps, and only then starts the run. The engine is
-src/visual_distress_api.py, the same code the command line and the community skill run.
+skills/sift/visual-distress/scripts/visual_distress_api.py, the same code the command line and the community skill run.
 
 A run is not waited on: DataSift queues it as an activity, and the next run of the stage reads how
 the jobs it started came out (scored, no Street View, not a house). The score lands on the record,

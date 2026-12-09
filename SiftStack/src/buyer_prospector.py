@@ -15,7 +15,7 @@ Data sources:
   - Skip trace (existing tracerfy_skip_tracer.py)
 
 Usage:
-  python src/main.py buyer-prospect --counties Knox,Blount --months-back 18
+  python apps/bots-and-scrapers/src/main.py buyer-prospect --counties Knox,Blount --months-back 18
 """
 
 import csv

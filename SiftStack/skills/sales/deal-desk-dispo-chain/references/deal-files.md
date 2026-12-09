@@ -18,7 +18,7 @@ every street that landed inside and compare it with the map before you trust the
 
 ## The walk (`walk.json`)
 
-Start from the template (`python src/post_walkthrough.py --walkthrough-template` writes
+Start from the template (`python skills/sales/deal-desk-dispo-chain/scripts/post_walkthrough.py --walkthrough-template` writes
 `walkthrough_template.json` in the folder you run it from), then change it to this shape. Anything
 filled in here overrides the DataSift record, so leave a field empty unless the walk proved the
 record wrong.
@@ -76,7 +76,7 @@ can leak into a message.
 - Disclosing the address is a per-deal choice: set `"disclose_address": true` and add
   `"address": "123 Example Rd, <City>, <ST> <ZIP>"` (a house number and a ZIP are then required).
 
-SiftStack's own texting app reads this same shape (`src/sms_agent/dispo_campaign.py --deal`).
+SiftStack's own texting app reads this same shape (`apps/sms/sms_agent/dispo_campaign.py --deal`).
 
 ## The cohort input (`cohort_input.json`)
 

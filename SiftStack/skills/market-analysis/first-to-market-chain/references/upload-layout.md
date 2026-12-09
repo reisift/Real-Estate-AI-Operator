@@ -5,7 +5,7 @@ the SiftStack folder.
 
 ## The upload file
 
-`python src/datasift_api_upload.py` reads these columns by their exact names. Any other column in the file is
+`python skills/market-analysis/first-to-market-chain/scripts/datasift_api_upload.py` reads these columns by their exact names. Any other column in the file is
 ignored, so the extra columns the formatter writes do no harm.
 
 | Column | What goes in it | Notes |
@@ -38,7 +38,7 @@ same records.
 
 ## Tags and lists, by record type
 
-The formatter (`src/datasift_formatter.py`) writes these. Foreclosures and probates carry the tag FTM, which is what
+The formatter (`apps/bots-and-scrapers/src/datasift_formatter.py`) writes these. Foreclosures and probates carry the tag FTM, which is what
 the foreclosure and estate lane presets read. The other county record types carry Courthouse Data without FTM.
 
 | Record type | List | Tags |
@@ -57,7 +57,7 @@ Photo imports also carry `photo_import`. A record with a tax balance carries `ta
 
 ## Intake columns for csv-import
 
-`python src/main.py csv-import --csv-path <file> --csv-county <County>` reads a CSV whose headers are these names.
+`python apps/bots-and-scrapers/src/main.py csv-import --csv-path <file> --csv-county <County>` reads a CSV whose headers are these names.
 Rename an export's headers to match before you run it. Unknown headers are ignored.
 
 | Column | What goes in it |
@@ -82,7 +82,7 @@ The photo, PDF and csv-import runs write the import format (lowercase columns), 
 One command turns one into the other, in Bash or PowerShell alike:
 
 ```bash
-python src/import_to_upload.py convert output/first-to-market-chain/intake/<import>.csv --out upload_<type>_<date>.csv --out-dir output/first-to-market-chain
+python skills/market-analysis/first-to-market-chain/scripts/import_to_upload.py convert output/first-to-market-chain/intake/<import>.csv --out upload_<type>_<date>.csv --out-dir output/first-to-market-chain
 ```
 
 It prints the path it wrote, `output/first-to-market-chain/upload_<type>_<date>.csv`, and the dry-run command to run
@@ -94,7 +94,7 @@ layout, so they skip this.
 After `--limit 1 --commit`, read the record over the key and compare it with the row you sent:
 
 ```bash
-python src/import_to_upload.py readback --street "123 Example St" --zip 12345
+python skills/market-analysis/first-to-market-chain/scripts/import_to_upload.py readback --street "123 Example St" --zip 12345
 ```
 
 It prints the record, its owner, lists, tags, notes and every custom field that holds a value. It only reads.

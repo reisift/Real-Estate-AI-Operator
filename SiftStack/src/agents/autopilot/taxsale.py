@@ -75,7 +75,7 @@ box's datacenter address got a 403 from knoxcounty.org (where two of the menu's 
 are no longer fetched), so the playbook sets `fetch_via: residential`: the plain request first, then
 Scrapfly's residential addresses for a request that was refused, as the first-to-market box fetches,
 and the run says how many went that way. A refusal Scrapfly cannot clear is a loud problem, with the
-last way round it (an archive captured on a workstation with `python src/knox_tax_sale.py
+last way round it (an archive captured on a workstation with `python apps/bots-and-scrapers/src/knox_tax_sale.py
 --capture-only`, copied to archive_dir). The page also announces each sale's date, which the results
 PDF does not print, so the date the page gave a document's sale number is the sale date when no
 setting and no text says otherwise. Capturing is this box's own knowledge, so a plan run captures too.
@@ -733,7 +733,7 @@ def fetch_documents(ctx, o: dict, arc: Path, today: date) -> dict:
     if any("page could not be read" in p for p in got.get("problems") or []):
         ctx.out.line("If the Trustee's site refuses this box, fetch_via: residential sends a refused request through "
                      "Scrapfly (SCRAPFLY_KEY on the box); otherwise capture on a workstation with python "
-                     "src/knox_tax_sale.py --capture-only --scratch <folder> and copy that folder to archive_dir.")
+                     "apps/bots-and-scrapers/src/knox_tax_sale.py --capture-only --scratch <folder> and copy that folder to archive_dir.")
     new = got.get("new") or []
     if new:
         ctx.out.line("%d new document%s on the Knox Trustee's tax sale page: %s" % (

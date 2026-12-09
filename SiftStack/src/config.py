@@ -39,6 +39,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 STATE_DIR = Path(os.getenv("SIFTSTACK_STATE_DIR", str(PROJECT_ROOT)))
 STATE_DIR.mkdir(parents=True, exist_ok=True)
 
+# Created when a script actually writes. Importing this module does not make the folders.
 OUTPUT_DIR = Path(os.getenv("SIFTSTACK_OUTPUT_DIR", str(PROJECT_ROOT / "output")))
 LOG_DIR = Path(os.getenv("SIFTSTACK_LOG_DIR", str(PROJECT_ROOT / "logs")))
 STATE_FILE = STATE_DIR / "last_run.json"
@@ -57,9 +58,6 @@ PHOTO_STATE_FILE = STATE_DIR / "photo_state.json"
 DROPBOX_POLL_INTERVAL = int(os.getenv("DROPBOX_POLL_INTERVAL", "900"))  # seconds (default 15 min)
 DROPBOX_ROOT_FOLDER = os.getenv("DROPBOX_ROOT_FOLDER", "")  # root folder path in Dropbox, e.g. "/TN Public Notice"
 DROPBOX_STORAGE_WARN_PERCENT = 80  # warn when storage usage exceeds this %
-
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 # ── Egress / proxy ─────────────────────────────────────────────────────
 # tnpublicnotice.com REFUSES notice detail pages to IPs it does not like:
@@ -209,7 +207,7 @@ class SavedSearch:
 # ── Saved Searches ─────────────────────────────────────────────────────
 # These names must match the site's dropdown EXACTLY. A typo scrapes zero
 # notices and looks identical to a quiet day, so verify against the live site
-# rather than guessing:  python src/main.py list-searches
+# rather than guessing:  python apps/bots-and-scrapers/src/main.py list-searches
 #
 # Verified live 2026-08-14. The account also carries "Tax Sale V2 {Knox,Blount}"
 # and "Tax Delinquent V2 {Knox,Blount}"; they are deliberately not enabled here

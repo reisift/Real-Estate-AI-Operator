@@ -1,6 +1,6 @@
 """deal_buyers: the top buyers for one contracted house, with the decision maker and their numbers.
 
-src/deal_buyer_match.py (sweep, hydrate, rank: free reads) and src/deal_buyer_dp.py (CRM read and
+skills/sales/deal-desk-dispo-chain/scripts/deal_buyer_match.py (sweep, hydrate, rank: free reads) and src/deal_buyer_dp.py (CRM read and
 dossier: free; SmartSkip trace and Trestle Real Contact: paid) run on the brain for one record. The
 ranking is the module's own; this file decides where it runs and what it may spend.
 

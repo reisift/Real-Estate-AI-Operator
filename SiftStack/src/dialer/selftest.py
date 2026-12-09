@@ -392,6 +392,9 @@ def sec_dispositions():
     eq(d.suggest("completed", answered=True, vm_dropped=True), "voicemail", "a drop suggests Left voicemail")
     ok(all(r.sms in d.SMS_KINDS or not r.sms for r in t.values()), "every texting kind is one the texting app knows")
     try:
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps" / "sms"))
         from sms_agent import dispositions as sms_d
         ok(all(r.sms in sms_d.TABLE or r.sms == "listed" or not r.sms for r in t.values()),
            "each row's texting kind is a row of the texting app's table")

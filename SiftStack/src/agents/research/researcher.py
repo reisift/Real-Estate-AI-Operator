@@ -41,13 +41,13 @@ if str(config.ROOT / "src") not in sys.path:
 
 log = logging.getLogger(__name__)
 
-SKILL = Path(config.ROOT) / "skills" / "deep-prospecting-v5" / "SKILL.md"
+SKILL = Path(config.ROOT) / "skills" / "research" / "deep-prospecting" / "SKILL.md"
 WEB_TOOLS = [{"type": "web_search_20260209", "name": "web_search", "max_uses": 30},
              {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 30}]
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # Funeral homes and Legacy.com sit behind bot protection that web_fetch cannot pass: on the first
 # single-record run the obituary that proves the death opened for nobody, so the death stayed unconfirmed.
-# Scrapfly's ASP fetch (src/scrapfly_browser.py) clears those pages; the agent calls it itself.
+# Scrapfly's ASP fetch (skills/research/deep-prospecting/scripts/scrapfly_browser.py) clears those pages; the agent calls it itself.
 PROTECTED_TOOL = {
     "name": "fetch_protected_page",
     "description": ("Open a page that web_fetch could not open because of Cloudflare or bot protection: "

@@ -349,7 +349,7 @@ class Enformion(Source):
 class SmartSkip(Source):
     """SmartSkip bulk skip: the lessons' second pass on first-to-market records (5-01: DataSift's
     free trace first, then SmartSkip at 15 cents a hit). Same client the deep prospect chain uses
-    (skills/deep-prospecting-v5/scripts): upload, calculate, pay the saved card through a payment
+    (skills/research/deep-prospecting/scripts): upload, calculate, pay the saved card through a payment
     intent, poll, download, parse. Billed per HIT. On a living owner only the subject's own numbers
     land; relatives' numbers belong to the deep prospect, where a person decides who signs.
 
@@ -395,7 +395,7 @@ class SmartSkip(Source):
         import importlib
         from .. import config
         os.environ.setdefault("SKIPTRACE_RUN_DIR", str(Path(config.DATA_DIR) / "smartskip"))
-        scripts = SRC.parent / "skills" / "deep-prospecting-v5" / "scripts"
+        scripts = SRC.parent / "skills" / "research" / "deep-prospecting" / "scripts"
         if str(scripts) not in sys.path:
             sys.path.insert(0, str(scripts))
         return importlib.import_module("smartskip_trace"), importlib.import_module("parse_smartskip")

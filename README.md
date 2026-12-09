@@ -44,7 +44,7 @@ Fill `.env`: `ANTHROPIC_API_KEY`, `CHAT_PLATFORM=discord` plus the four `DISCORD
 
 | Next | Where |
 |---|---|
-| Add a skill of your own | [`guides/HOW_TO_ADD_A_SKILL.md`](guides/HOW_TO_ADD_A_SKILL.md) |
+| Create a skill, then add it to an employee | [`guides/HOW_TO_CREATE_A_SKILL.md`](guides/HOW_TO_CREATE_A_SKILL.md), then [`guides/HOW_TO_ADD_A_SKILL.md`](guides/HOW_TO_ADD_A_SKILL.md) |
 | Schedule a skill | [`guides/HOW_TO_SCHEDULE_A_SKILL.md`](guides/HOW_TO_SCHEDULE_A_SKILL.md) |
 | Hire a fifth employee | [`guides/HOW_TO_ADD_AN_AGENT.md`](guides/HOW_TO_ADD_AN_AGENT.md) |
 | Operator company facts | [`brain/`](brain/interview.md) |

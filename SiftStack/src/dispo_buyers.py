@@ -1511,7 +1511,7 @@ def phase_skipinput(args) -> None:
         print("  skipped %-32s %s" % (reason, n))
     print("")
     print("SmartSkip is FREE up to the pay step. Next:")
-    print("  python skills/deep-prospecting-v5/scripts/smartskip_trace.py \\")
+    print("  python skills/research/deep-prospecting/scripts/smartskip_trace.py \\")
     print("      submit --csv " + str(path))
     print("  (read the quoted row count and price, THEN pay)")
 
@@ -2173,7 +2173,7 @@ def phase_phones(args) -> None:
     import csv
     sys.path.insert(0, os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-        "skills", "deep-prospecting-v5", "scripts"))
+        "skills", "research", "deep-prospecting", "scripts"))
     import parse_smartskip as ps
 
     vert = OUT / "smartskip_vertical.csv"

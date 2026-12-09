@@ -2,7 +2,7 @@
 
 How to add a new AI employee next to Atlas, Diggs, Roma, and Quinn. The example below hires **Casey**. Easiest way: tell your AI "Add a new employee named `<name>`, role `<role>`, following guides/HOW_TO_ADD_AN_AGENT.md." It does steps 1, 2 and 5. You do the chat part (step 3: a new bot on Discord, or just a channel on Slack).
 
-Add a person when a job is big enough to deserve its own owner. Smaller capabilities are **skills** under an existing employee — see [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md). Layers: [`HOW_THE_PIECES_FIT.md`](HOW_THE_PIECES_FIT.md).
+Add a person when a job is big enough to deserve its own owner. Smaller capabilities are **skills** under an existing employee. Create one with [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md), put an existing one on them with [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md). Layers: [`HOW_THE_PIECES_FIT.md`](HOW_THE_PIECES_FIT.md).
 
 ---
 
@@ -66,7 +66,7 @@ schedules: []                # optional: guides/HOW_TO_SCHEDULE_A_SKILL.md
 
 ## 5. Give Casey a job
 
-A new employee starts as a blank slate who can chat. Teach them skills: [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md). Have one run on its own every day: [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md).
+A new employee starts as a blank slate who can chat. Build a skill with [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md), then put it on them with [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md). Take one off with [`HOW_TO_REMOVE_A_SKILL.md`](HOW_TO_REMOVE_A_SKILL.md). Have one run on its own every day: [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md).
 
 ## 6. Go live and prove it
 

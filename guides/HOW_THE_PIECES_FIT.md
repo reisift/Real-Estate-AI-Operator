@@ -18,7 +18,7 @@ You (Discord / Slack)
    Result back to the agent → reply in chat
 ```
 
-A **playbook** is how an agent combines skills and apps into one workflow. An **app** is one function on its own machine (same Fly project). The agent calls it. The schedule stays on the agent. A person still approves a send.
+A **playbook** is how an agent combines skills and apps into one workflow. An **app** is one function the agent calls. The schedule stays on the agent. A person still approves a send.
 
 ---
 
@@ -106,11 +106,11 @@ An **app** is a bolt-on tool with one stated function. The agent calls it to exe
 | Smarter Contact | Not split out yet. Create a campaign. Reply on a campaign thread |
 | Bots / scrapers | Pull a county list once the script exists. No strategy inside it |
 
-Each app gets its own `requirements.txt` and its own machine on the **same** Fly project as the team (`worker` / `chat` already run there). Keys live in the Apps section of `.env`. A person still approves a send. Build an app only after its function is one sentence a user can bolt on.
+SiftPhone is its own Fly app. The employee image is Python, so the phone cannot be a process on that app. Follow `SiftStack/apps/SiftPhone/SETUP.md`. A county scraper can be another machine on the employee Fly app. Keys live in `.env`. A person still approves a send. Build an app only after its function is one sentence a user can bolt on.
 
 ### Name collision: “Fly app”
 
-In Fly docs, **app** means your cloud project name (`fly apps create …`). That is the hosting box for the whole team. Bolt-on **apps** (SMS, scrapers) are extra machines *inside* that one Fly app — not a second Fly project, and not skills.
+In Fly docs, **app** means your cloud project name (`fly apps create …`). The employees share one of those. SiftPhone is a second one, with its own name. A county scraper can be another machine inside the employee Fly app. Neither of those is a skill.
 
 ---
 
@@ -119,7 +119,7 @@ In Fly docs, **app** means your cloud project name (`fly apps create …`). That
 | | Agent | Skill | Script | App (bolt-on) |
 |---|---|---|---|---|
 | **Is** | Employee you talk to | One job that employee owns | Python that executes the job | One function the agent calls |
-| **Lives** | `agents/<name>/` | `Skills/<skill>/` + install under the agent | `Skills/<skill>/scripts/` | Its own process / machine on the same Fly project |
+| **Lives** | `agents/<name>/` | `Skills/<skill>/` + install under the agent | `Skills/<skill>/scripts/` | Its own process. SiftPhone is its own Fly app |
 | **Talks in Discord?** | Yes | No (agent does) | No | No |
 | **Calls APIs?** | Via skills and apps | Via its script | Yes | Yes (its own process) |
 | **You add one when…** | Role needs its own owner | Someone needs a new capability | Always, as part of a skill | A user should be able to bolt on that one function |

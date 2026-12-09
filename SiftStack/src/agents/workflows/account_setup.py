@@ -17,7 +17,7 @@ What an install can do on its own key, and why the rest stays a staff step:
   * SiftMap feeders are left out by default: the blueprint's carry the source market's counties, and
     in another account they would be clutter at best. ACCOUNT_SETUP_FAMILIES adds them back (auto-add
     is always forced off, because it spends the target's record allowance the moment it exists).
-Staff-only, on the command line (src/clone_account.py): exporting a blueprint (it reads statuses,
+Staff-only, on the command line (skills/sift/account-blueprint/scripts/clone_account.py): exporting a blueprint (it reads statuses,
 sequences and columns through unpublished routes), and any apply on a pasted token, a password or
 impersonation.
 

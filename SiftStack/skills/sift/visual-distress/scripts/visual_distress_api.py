@@ -12,13 +12,13 @@ driving: score the records you already hold, and work the ones that look rough f
 This module is the whole workflow on the install's own Open API key (REISIFT_API_KEY). It never
 logs in, never reads SiftMap detail, and charges nothing without --commit.
 
-    python src/visual_distress_api.py status                               # free
-    python src/visual_distress_api.py quote  --list "D4D Top 3000"         # free
-    python src/visual_distress_api.py run    --list "D4D Top 3000" --commit --approve 2986
-    python src/visual_distress_api.py watch                                # free
-    python src/visual_distress_api.py collect --list "D4D Top 3000" --full 200   # free
-    python src/visual_distress_api.py report  --list "D4D Top 3000"        # free
-    python src/visual_distress_api.py record  --address "123 Example St"   # free
+    python skills/sift/visual-distress/scripts/visual_distress_api.py status                               # free
+    python skills/sift/visual-distress/scripts/visual_distress_api.py quote  --list "D4D Top 3000"         # free
+    python skills/sift/visual-distress/scripts/visual_distress_api.py run    --list "D4D Top 3000" --commit --approve 2986
+    python skills/sift/visual-distress/scripts/visual_distress_api.py watch                                # free
+    python skills/sift/visual-distress/scripts/visual_distress_api.py collect --list "D4D Top 3000" --full 200   # free
+    python skills/sift/visual-distress/scripts/visual_distress_api.py report  --list "D4D Top 3000"        # free
+    python skills/sift/visual-distress/scripts/visual_distress_api.py record  --address "123 Example St"   # free
 
 Choosing records: --list and --tag (repeatable, any of, by title), --preset (a saved records
 preset, by title), --uuids (comma-separated record ids), --file (a CSV or JSON of record ids or

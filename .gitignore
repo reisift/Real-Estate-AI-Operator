@@ -17,7 +17,9 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# Scratch
+# Scratch. Old operator scripts write here when they run. Importing config does not create them.
+SiftStack/logs/
+SiftStack/output/
 *.log
 ab-testing/
 .DS_Store

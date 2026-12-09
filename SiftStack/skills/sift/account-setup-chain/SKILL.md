@@ -16,7 +16,7 @@ The first chain, run once before any other: it builds the folders, presets, list
 - Atlas runs `account_setup` with a phase (plan, verify or apply) on the box's own Open API key. Plan and verify are read only. Apply writes only when the box runs live and `ACCOUNT_SETUP_ALLOW_APPLY=1` is set on it.
 - Atlas posts the items the API cannot build (custom statuses, boards and their columns, sequences). A person builds them in the app and replies in the thread. Atlas then runs verify.
 - The doctor (step 1) and the readiness check (step 6) run in Claude Code.
-- The county playbook save (step 2) runs in Claude Code, or on the Slack team through Atlas as a read-only script (`python src/county_playbook.py save --county "<County>, <ST>"`).
+- The county playbook save (step 2) runs in Claude Code, or on the Slack team through Atlas as a read-only script (`python apps/bots-and-scrapers/src/county_playbook.py save --county "<County>, <ST>"`).
 - After setup, `python src/agents/cli.py autopilot check --live` confirms every preset the team's playbook reads exists in the account.
 
 ## Before you start
@@ -93,8 +93,8 @@ It reads which key names are set (never a value) and lists what works now, what 
 The County List Playbook (learn.datasift.ai/county-list-playbook) ranks the lists in every U.S. county by doors per deal and names the offices where each county's own distress records reach the public first. A full copy for all 3,144 counties ships in the SiftStack folder (`data/county_playbook/`), so this step needs no key and works offline; online, it reads the live page first and says which one it used. Save each county you work, main one first (the counties in `handoff.md`):
 
 ```
-python src/county_playbook.py save --county "<County>, <ST>"
-python src/county_playbook.py check --county "<County>, <ST>"
+python apps/bots-and-scrapers/src/county_playbook.py save --county "<County>, <ST>"
+python apps/bots-and-scrapers/src/county_playbook.py check --county "<County>, <ST>"
 ```
 
 The first writes four files to `output/county_playbook/<fips>-<County>-<ST>/`:
@@ -123,13 +123,13 @@ Work in this order, because each later family names things the earlier ones crea
 1. Validate the file. This is offline and works today:
 
    ```
-   python src/clone_account.py --phase validate --blueprint <blueprint>
+   python skills/sift/account-blueprint/scripts/clone_account.py --phase validate --blueprint <blueprint>
    ```
 
 2. Plan on your key (read only):
 
    ```
-   python src/clone_account.py --phase plan --blueprint <blueprint> --target <target_email> --report output/account-setup-chain/plan
+   python skills/sift/account-blueprint/scripts/clone_account.py --phase plan --blueprint <blueprint> --target <target_email> --report output/account-setup-chain/plan
    ```
 
    `output/account-setup-chain/plan.md` lists what would be created, every gap, and the items to build by hand in the app.
@@ -139,7 +139,7 @@ Work in this order, because each later family names things the earlier ones crea
 4. One family first. Lists change nothing on any record, so they go first:
 
    ```
-   python src/clone_account.py --phase apply --blueprint <blueprint> --target <target_email> --only lists --commit --skip siftmap --report output/account-setup-chain/apply_lists --state output/account-setup-chain/apply_state.json
+   python skills/sift/account-blueprint/scripts/clone_account.py --phase apply --blueprint <blueprint> --target <target_email> --only lists --commit --skip siftmap --report output/account-setup-chain/apply_lists --state output/account-setup-chain/apply_state.json
    ```
 
    Read the report: every list is read back after it is created.
@@ -147,7 +147,7 @@ Work in this order, because each later family names things the earlier ones crea
 5. The rest. It resumes from the state file, so nothing is created twice:
 
    ```
-   python src/clone_account.py --phase apply --blueprint <blueprint> --target <target_email> --commit --skip siftmap --report output/account-setup-chain/apply --state output/account-setup-chain/apply_state.json
+   python skills/sift/account-blueprint/scripts/clone_account.py --phase apply --blueprint <blueprint> --target <target_email> --commit --skip siftmap --report output/account-setup-chain/apply --state output/account-setup-chain/apply_state.json
    ```
 
    Add `--keep-neighborhoods` only if your market is the source market.
@@ -155,7 +155,7 @@ Work in this order, because each later family names things the earlier ones crea
 6. Verify (read only):
 
    ```
-   python src/clone_account.py --phase verify --blueprint <blueprint> --target <target_email> --report output/account-setup-chain/verify
+   python skills/sift/account-blueprint/scripts/clone_account.py --phase verify --blueprint <blueprint> --target <target_email> --report output/account-setup-chain/verify
    ```
 
 - **In:** the blueprint and your key. **Out:** the plan, apply and verify reports (`.md` and `.json`) in `output/account-setup-chain/`.

@@ -8,8 +8,8 @@ Tennessee is a non-disclosure state — MLS/Zillow data is the primary
 source, not public deed records.
 
 Usage:
-  python src/main.py comp --address "123 Main St, Knoxville, TN 37918"
-  python src/main.py comp --address "123 Main St" --city Knoxville --zip 37918 --radius 0.5 --months 6
+  python apps/bots-and-scrapers/src/main.py comp --address "123 Main St, Knoxville, TN 37918"
+  python apps/bots-and-scrapers/src/main.py comp --address "123 Main St" --city Knoxville --zip 37918 --radius 0.5 --months 6
 """
 
 import logging

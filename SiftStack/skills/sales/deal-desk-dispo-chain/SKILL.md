@@ -47,7 +47,7 @@ blast, the address, the photos and any lockbox code stay with a person.
 | A texting tool with numbers you own | the blast | your provider's rates |
 
 SmartSkip and Enformion each take the account details they issue you, saved in `.env`; the
-`deep-prospecting-v5` skill's setup names the SmartSkip lines. Measured on one deal with about 100
+`deep-prospecting` skill's setup names the SmartSkip lines. Measured on one deal with about 100
 buyers to call, the whole paid contact run cost about $22.
 
 Install the component skills:
@@ -69,7 +69,7 @@ Install the component skills:
 Then ask for the SiftStack doctor (from `siftstack-core`): it says which keys are set and what each
 missing one costs.
 
-The `python src/...` commands run from your SiftStack folder (the starter folder or a clone of
+The commands run from your SiftStack folder (the starter folder or a clone of
 github.com/DataSift-Ty-Personal/SiftStack) after `pip install -r requirements.txt`, with
 `REISIFT_API_KEY` in that folder's `.env`. A component skill's own script is written as
 `<skill>/scripts/<file>`: it sits in that skill's installed folder, or under `skills/` in a clone.
@@ -141,7 +141,7 @@ on same-bedroom comps.
   SiftMap deeds:
 
 ```
-python src/deal_buyer_match.py --slug <slug> --lat <lat> --lon <lon> --beds <beds> --sqft <sqft> \
+python skills/sales/deal-desk-dispo-chain/scripts/deal_buyer_match.py --slug <slug> --lat <lat> --lon <lon> --beds <beds> --sqft <sqft> \
     --ask <working ask> --comp-mi 0.75 --county none --detail-cap 60 --phase all
 ```
 
@@ -188,7 +188,7 @@ needs the `playbook-creator` skill and `OPENROUTER_API_KEY`). The frames are the
   `references/deal-files.md`):
 
 ```
-python src/post_walkthrough.py --walkthrough-template
+python skills/sales/deal-desk-dispo-chain/scripts/post_walkthrough.py --walkthrough-template
 ```
 
 - Input: photos, video frames, the comps' finishes. Output:
@@ -219,13 +219,13 @@ and the offer to the seller is that maximum minus your fee.
 - **Claude Code:**
 
 ```
-python src/post_walkthrough.py --address "123 Example St" --city "<City>" --state <ST> --zip <ZIP> \
+python skills/sales/deal-desk-dispo-chain/scripts/post_walkthrough.py --address "123 Example St" --city "<City>" --state <ST> --zip <ZIP> \
     --beds <beds> --baths <baths> --sqft <sqft> --year-built <year> --months 24 \
     --polygon output/deal-desk-dispo-chain/<slug>/polygon.json \
     --walkthrough output/deal-desk-dispo-chain/<slug>/walk.json \
     --save-pack output/deal-desk-dispo-chain/<slug>/pack.json \
     --out output/deal-desk-dispo-chain/<slug>/post_walkthrough.xlsx
-python src/offer_sheet.py --pack output/deal-desk-dispo-chain/<slug>/pack.json \
+python skills/sales/deal-desk-dispo-chain/scripts/offer_sheet.py --pack output/deal-desk-dispo-chain/<slug>/pack.json \
     --walk output/deal-desk-dispo-chain/<slug>/walk.json --rule 0.70 --fee 15000 \
     --arv <the ARV you judged in step 2> --out output/deal-desk-dispo-chain/<slug>/offer.xlsx
 ```
@@ -284,9 +284,9 @@ Make a cash offer on every active single-family listing in the county and a crea
 the seller's loan allows one, then work the listing agents.
 
 ```
-python src/mls_offers.py --county "<County>, <ST>" --phase all --shortlist 60 --sender "<your first name>" --out output/deal-desk-dispo-chain/mls
-python src/mls_offers.py --county "<County>, <ST>" --phase add --add --out output/deal-desk-dispo-chain/mls
-python src/mls_offers.py --county "<County>, <ST>" --phase all --shortlist 60 --add --commit --out output/deal-desk-dispo-chain/mls
+python skills/sales/mls-offer-engine/scripts/mls_offers.py --county "<County>, <ST>" --phase all --shortlist 60 --sender "<your first name>" --out output/deal-desk-dispo-chain/mls
+python skills/sales/mls-offer-engine/scripts/mls_offers.py --county "<County>, <ST>" --phase add --add --out output/deal-desk-dispo-chain/mls
+python skills/sales/mls-offer-engine/scripts/mls_offers.py --county "<County>, <ST>" --phase all --shortlist 60 --add --commit --out output/deal-desk-dispo-chain/mls
 ```
 
 - The first line is free (search only, nothing added). The second is a quote. The third adds the
@@ -326,7 +326,7 @@ python buyer-prospector/scripts/analyze_buyers.py buyer-prospector/data/nationwi
 The buyers for this house (free, read only, on your key):
 
 ```
-python src/buyer_search_cli.py --address "123 Example St, <City>, <ST> <ZIP>" --arv <ARV> \
+python skills/sales/deal-desk-dispo-chain/scripts/buyer_search_cli.py --address "123 Example St, <City>, <ST> <ZIP>" --arv <ARV> \
     --radius 5 --reads 150 --show 0 \
     --work output/deal-desk-dispo-chain/<slug>/buyer_search \
     --json output/deal-desk-dispo-chain/<slug>/buyer_search.json \
@@ -336,12 +336,12 @@ python src/buyer_search_cli.py --address "123 Example St, <City>, <ST> <ZIP>" --
 Who decides at each, and their numbers (dry until `--commit`; pass the same `--out` every time):
 
 ```
-python src/buyer_contacts.py --slug <slug> --phase seed --work output/deal-desk-dispo-chain/<slug>/buyer_search \
+python skills/sales/deal-desk-dispo-chain/scripts/buyer_contacts.py --slug <slug> --phase seed --work output/deal-desk-dispo-chain/<slug>/buyer_search \
     --record <record_uuid> --arv <ARV> --ask <ask> --out output/deal-desk-dispo-chain/<slug>/contacts
-python src/buyer_contacts.py --slug <slug> --phase houses --out output/deal-desk-dispo-chain/<slug>/contacts
-python src/buyer_contacts.py --slug <slug> --phase research --out output/deal-desk-dispo-chain/<slug>/contacts
-python src/buyer_contacts.py --slug <slug> --phase officers --out output/deal-desk-dispo-chain/<slug>/contacts
-python src/buyer_contacts.py --slug <slug> --phase contacts --out output/deal-desk-dispo-chain/<slug>/contacts
+python skills/sales/deal-desk-dispo-chain/scripts/buyer_contacts.py --slug <slug> --phase houses --out output/deal-desk-dispo-chain/<slug>/contacts
+python skills/sales/deal-desk-dispo-chain/scripts/buyer_contacts.py --slug <slug> --phase research --out output/deal-desk-dispo-chain/<slug>/contacts
+python skills/sales/deal-desk-dispo-chain/scripts/buyer_contacts.py --slug <slug> --phase officers --out output/deal-desk-dispo-chain/<slug>/contacts
+python skills/sales/deal-desk-dispo-chain/scripts/buyer_contacts.py --slug <slug> --phase contacts --out output/deal-desk-dispo-chain/<slug>/contacts
 ```
 
 Each paid phase's dry run prints what it would buy: a cost for research, officers and the SmartSkip
@@ -390,8 +390,8 @@ python dispo-deal-blast/scripts/cohort.py output/deal-desk-dispo-chain/<slug>/co
   under 320 characters, and it names a city that buyer has bought in.
 - Load the cohort into your texting tool as a held or scheduled batch. A person releases it.
 - If you run SiftStack's own texting app with a dispo number pool, it stages from the same deal
-  sheet: `python src/sms_agent/dispo_campaign.py --deal deals/<id>.json` (dry), add `--queue` to
-  stage it held, and `python src/sms_agent/cli.py release --touch 1` sends it.
+  sheet: `python apps/sms/sms_agent/dispo_campaign.py --deal deals/<id>.json` (dry), add `--queue` to
+  stage it held, and `python apps/sms/sms_agent/cli.py release --touch 1` sends it.
 - Output: `output/deal-desk-dispo-chain/<slug>/messages.csv` (buyer, number, message).
 
 You MUST NOT put the contract price or a lockbox code in the deal sheet, because what never enters
@@ -433,7 +433,7 @@ First run, on about 10 records:
 
 1. One house you already walked or sold: run steps 2 to 4 and compare the offer with what really
    happened.
-2. One ZIP on the listing screen: `python src/mls_offers.py --zips <ZIP> --phase all --shortlist 10
+2. One ZIP on the listing screen: `python skills/sales/mls-offer-engine/scripts/mls_offers.py --zips <ZIP> --phase all --shortlist 10
    --out output/deal-desk-dispo-chain/mls`.
 3. One buyer search with `--reads 40`, then the contact run's research on 10 buyers (`--limit 10`),
    dry first.

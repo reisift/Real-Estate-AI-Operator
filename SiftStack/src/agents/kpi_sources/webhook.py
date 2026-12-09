@@ -1,7 +1,7 @@
 """Webhooks as a KPI source: one receiver for every tool that posts, mapped per tool.
 
 The route (brain.py): POST /hooks/kpi/<AGENTS_KPI_HOOK_SECRET>/<connection>. It answers in milliseconds and does
-nothing slow, the rule the texting app's receiver lives by (src/sms_agent/receiver.py):
+nothing slow, the rule the texting app's receiver lives by (apps/sms/sms_agent/receiver.py):
   * the secret is checked the way the Slack relay checks its own: unset or wrong is a 404, so to a stranger the
     route does not exist, and so is a connection that is unknown, switched off or not a webhook;
   * when the connection names a signature (a header, an HMAC and the name of the secret it is keyed with), a

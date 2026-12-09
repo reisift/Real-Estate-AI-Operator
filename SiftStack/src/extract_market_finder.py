@@ -14,10 +14,10 @@ IMPORTANT: Always extracts EVERY row (every page of the table, every page of the
 truncate or stop at the visible rows.
 
 Usage:
-    python src/extract_market_finder.py --state "Tennessee" --county "Knox"
-    python src/extract_market_finder.py --state "Tennessee" --county "Knox" --headless
-    python src/extract_market_finder.py --state "Tennessee" --county "Knox,Blount"
-    python src/extract_market_finder.py --state TN --county Knox --source api
+    python skills/market-analysis/sift-market-research/scripts/extract_market_finder.py --state "Tennessee" --county "Knox"
+    python skills/market-analysis/sift-market-research/scripts/extract_market_finder.py --state "Tennessee" --county "Knox" --headless
+    python skills/market-analysis/sift-market-research/scripts/extract_market_finder.py --state "Tennessee" --county "Knox,Blount"
+    python skills/market-analysis/sift-market-research/scripts/extract_market_finder.py --state TN --county Knox --source api
 
 The command line stays on the browser unless --source api (or MARKET_FINDER_SOURCE=api) is given:
 the API's query parameter names are not in the published reference (only the routes and their

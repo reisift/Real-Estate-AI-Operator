@@ -11,7 +11,7 @@ Each skill belongs to exactly one employee. To hand a job from one to another, s
    python scripts/install_skill.py <skill> <new-owner>
    ```
 
-3. **Remove it from the old owner:** delete the folder `agents/<old-owner>/.claude/skills/<skill>/`.
+3. **Remove it from the old owner:** delete `agents/<old-owner>/.claude/skills/<skill>/`. Steps 4–6 move the schedule, the instructions, and the public description onto the new owner. That is the same uninstall as [`HOW_TO_REMOVE_A_SKILL.md`](HOW_TO_REMOVE_A_SKILL.md), except the pieces get pasted onto the new employee instead of dropped.
 4. **Move the schedule** (if it has one): cut the `- skill: <skill>` block from `agents/<old-owner>/agent.yaml` → `schedules:` and paste it into the new owner's. Change `channel:` if it should post somewhere else.
 5. **Move the instructions:** cut the skill's section from `agents/<old-owner>/CLAUDE.md` and paste it into `agents/<new-owner>/CLAUDE.md`. Fix any name inside it ("Roma writes…" becomes "Quinn writes…").
 6. **Update what people see:**

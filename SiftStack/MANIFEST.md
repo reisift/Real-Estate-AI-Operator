@@ -53,16 +53,16 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 | `deal-desk-dispo-chain` | `skills/sales` | Roma | chain | One hot lead through comps, rehab, and a buyer |
 | `dispo-deal-blast` | `skills/sales` | Roma | skill | Drafts the buyer text from deed history. Sending is the SMS app |
 | `text-touch-builder` | `skills/sales` | Roma | skill | Drafts a four-text sequence. Sending is the SMS app |
-| `cold-call-coach` | `skills/sales` | Roma | skill | Grades cold calls. Needs recordings from a dialer. The dialer app is parked |
-| `lead-manager-coach` | `skills/sales` | Roma | skill | Grades lead-manager calls. Dialer is parked |
-| `closer-coach` | `skills/sales` | Roma | skill | Grades closing calls. Dialer is parked |
+| `cold-call-coach` | `skills/sales` | Roma | skill | Grades cold calls. SiftPhone does not record calls yet |
+| `lead-manager-coach` | `skills/sales` | Roma | skill | Grades lead-manager calls. SiftPhone does not record calls yet |
+| `closer-coach` | `skills/sales` | Roma | skill | Grades closing calls. SiftPhone does not record calls yet |
 | `contractor-call-sheet` | `skills/sales` | Roma | skill | One-page call sheet from a vendor directory |
 | `buyer-prospector` | `skills/research` | Diggs | skill | Buyer list for a county. The nationwide CSV was left out |
 | `deep-prospecting` | `skills/research` | Diggs | skill | Heir research. SmartSkip, obituary pass, Tracerfy, Trestle. Not the county scraper |
 | `probate-property-finder` | `skills/research` | Diggs | skill | Parcel for a named decedent. A browser step waits on the scraper app |
 | `estates-heirs-chain` | `skills/research` | Diggs | chain | Deceased owner through property, heirs, and contacts |
 | `phone-validator` | `skills/research` | Diggs | skill | Trestle phone scores, then DataSift phone tags |
-| `caller-reputation-monitor` | `skills/operations` | Quinn | skill | Watches caller IDs for spam labels. Dialer is parked |
+| `caller-reputation-monitor` | `skills/operations` | Quinn | skill | Watches caller IDs for spam labels. Not wired |
 | `team-hiring` | `skills/operations` | Quinn | skill | Roles, posts, interviews, onboarding for a remote acquisitions team |
 | `team-performance-chain` | `skills/operations` | Quinn | chain | What the team did, from DataSift, plus coaching and hiring |
 | `candidate-intake` | `skills/operations` | Quinn | skill | Applicants into one scored sheet |

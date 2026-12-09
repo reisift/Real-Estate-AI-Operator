@@ -21,10 +21,13 @@ brain's. It imports nothing beyond the standard library, which is why this app c
 """
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps" / "sms"))
 from sms_agent import gate_rules
 
 from . import config, phone, store

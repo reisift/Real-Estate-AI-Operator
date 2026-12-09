@@ -32,8 +32,10 @@ person to release.
 
 ## Before you start
 
-- **The SiftStack folder** (the starter folder or a clone of the repo). Every script runs from it as
-  `python src/<file>.py`, and every key goes in `.env` at its root. Install the packages once:
+- **The SiftStack folder** (the starter folder or a clone of the repo). Run each command from that
+  folder. Upload and layout scripts are `scripts/` in this skill. The county pull is
+  `apps/bots-and-scrapers/src/`. Phone tiers are `skills/research/phone-validator/scripts/`.
+  Every key goes in `.env` at the SiftStack root. Install the packages once:
   `pip install -r requirements.txt`.
 - **Your DataSift Open API key** as `REISIFT_API_KEY` in `.env`. An account admin makes it in DataSift
   (developers.datasift.ai explains it). Every DataSift read and write in this chain uses it and nothing else.
@@ -92,8 +94,8 @@ confirmed on a live page and the rest are marked verify locally. A copy for ever
 folder. The account setup chain's step 2 saves it; if that has not run for this county:
 
 ```bash
-python src/county_playbook.py save --county "<County>, <ST>"     # four files, no key, works offline
-python src/county_playbook.py check --county "<County>, <ST>"    # opens each source link once
+python apps/bots-and-scrapers/src/county_playbook.py save --county "<County>, <ST>"     # four files, no key, works offline
+python apps/bots-and-scrapers/src/county_playbook.py check --county "<County>, <ST>"    # opens each source link once
 ```
 
 Then work `ftm_research.md` from that folder top to bottom with the `first-market-county-data` skill: confirm each
@@ -130,21 +132,21 @@ gets access themselves (open page, account, records request, or a subscription t
 working pull can be written with them. After that, `apps/bots-and-scrapers` runs that same pull on a
 schedule. No agent in the loop. The file it writes uses the columns in `references/upload-layout.md`.
 
-Scripts under `src/` that log into tnpublicnotice.com or the Knox Register of Deeds are one operator's
-machine. Leave them there as a reference for how a finished pull looks. Do not point a student at those
-logins, and do not add their keys to `.env`.
+`apps/bots-and-scrapers/src/` is one operator's finished Tennessee notice pull and Knox deed pull.
+Use it as the shape of a finished script. Do not point a student at those logins, and do not add
+their keys to `.env`.
 
 When the student already has a CSV from their source, rename the headers to the intake columns in
 `references/upload-layout.md`, then:
 
 ```bash
-python src/main.py csv-import --csv-path <file.csv> --csv-county <County> --skip-obituary --include-entities
+python apps/bots-and-scrapers/src/main.py csv-import --csv-path <file.csv> --csv-county <County> --skip-obituary --include-entities
 ```
 
 **b. Courthouse terminal photos.** One folder per county and record type, JPG or PNG only.
 
 ```bash
-python src/main.py photo-import --folder <photos> --photo-county <County> --photo-type eviction --photo-date 2026-11-20 --skip-obituary --include-entities
+python apps/bots-and-scrapers/src/main.py photo-import --folder <photos> --photo-county <County> --photo-type eviction --photo-date 2026-11-20 --skip-obituary --include-entities
 ```
 
 - `--photo-type` is one of foreclosure, tax_sale, tax_delinquent, probate, eviction, code_violation, divorce.
@@ -157,13 +159,13 @@ python src/main.py photo-import --folder <photos> --photo-county <County> --phot
   respondent and a code violation's deadline: add the ones you need in step 3.
 - Probate photos: the import drops a probate whose house it cannot find, and its house lookup is Knox only. Read
   probate photos in the session into step 3's probate list instead.
-- Optional Dropbox folder: `python src/main.py dropbox-watch --max-polls 1 --no-delete`, with the folders laid out
+- Optional Dropbox folder: `python apps/bots-and-scrapers/src/main.py dropbox-watch --max-polls 1 --no-delete`, with the folders laid out
   as `<root>/<County>/<type>/photo.jpg`. You MUST NOT start the watcher before the same county and type went
   through `photo-import` cleanly, because it uploads every batch straight to DataSift with no dry run, buys a
   Tracerfy trace for every record when `TRACERFY_API_KEY` is set, runs the import's obituary step whenever an
   Anthropic key is set, and deletes the photos unless `--no-delete` is passed.
 
-**c. Scanned PDFs.** `python src/main.py pdf-import --pdf-path <file.pdf> --pdf-county <County> --pdf-date <date>`
+**c. Scanned PDFs.** `python apps/bots-and-scrapers/src/main.py pdf-import --pdf-path <file.pdf> --pdf-county <County> --pdf-date <date>`
 (without an Anthropic key it reads the rows by pattern only). It reads Knox and Blount tax sale lists only: every
 row needs a dashed parcel id, every row comes out as a Tennessee tax sale, and the city defaults to Knoxville or
 Maryville. Any other PDF: read the pages in the session into the upload layout.
@@ -180,7 +182,7 @@ to explain, never a quiet day.
 
 ### 3. Clean and screen
 
-1. Turn each import into the upload layout: `python src/import_to_upload.py convert <import.csv> --out
+1. Turn each import into the upload layout: `python skills/market-analysis/first-to-market-chain/scripts/import_to_upload.py convert <import.csv> --out
    upload_<type>_<date>.csv --out-dir output/first-to-market-chain` (it writes nothing to DataSift). The
    Tennessee pull's file and the Knox pull's file already are in that layout.
 2. Probates with no house: run `probate-property-finder` on them (browser research on the county assessor and
@@ -208,12 +210,12 @@ to explain, never a quiet day.
 ### 4. Upload on the key
 
 ```bash
-python src/datasift_api_upload.py --csv output/first-to-market-chain/upload_eviction_2026-11-24.csv --limit 2            # dry: prints two payloads, writes nothing
-python src/datasift_api_upload.py --csv output/first-to-market-chain/upload_eviction_2026-11-24.csv --limit 1 --commit   # one record
-python src/datasift_api_upload.py --csv output/first-to-market-chain/upload_eviction_2026-11-24.csv --start 1 --commit   # the rest
+python skills/market-analysis/first-to-market-chain/scripts/datasift_api_upload.py --csv output/first-to-market-chain/upload_eviction_2026-11-24.csv --limit 2            # dry: prints two payloads, writes nothing
+python skills/market-analysis/first-to-market-chain/scripts/datasift_api_upload.py --csv output/first-to-market-chain/upload_eviction_2026-11-24.csv --limit 1 --commit   # one record
+python skills/market-analysis/first-to-market-chain/scripts/datasift_api_upload.py --csv output/first-to-market-chain/upload_eviction_2026-11-24.csv --start 1 --commit   # the rest
 ```
 
-- Between the second and third command, read the first record back with `python src/import_to_upload.py
+- Between the second and third command, read the first record back with `python skills/market-analysis/first-to-market-chain/scripts/import_to_upload.py
   readback --street "<street as DataSift stores it>" --zip <zip>` and open it in the app. You MUST NOT send the rest before that read matches, because a wrong tag
   format, a missing select option or a wrong list fails quietly on every row.
 - Each row lands on the list in its Lists column, with its tags, its custom fields and its note on the message
@@ -234,8 +236,8 @@ final line's created count equals the file's row count minus failures.
 2. **Tiers.** `phone-validator`'s tier bands, written on the key:
 
    ```bash
-   python src/phone_tiers.py --list Eviction            # dry: how many numbers, what scoring would cost
-   python src/phone_tiers.py --list Eviction --commit   # Trestle score, one tier on each phone, a sample read back
+   python skills/research/phone-validator/scripts/phone_tiers.py --list Eviction            # dry: how many numbers, what scoring would cost
+   python skills/research/phone-validator/scripts/phone_tiers.py --list Eviction --commit   # Trestle score, one tier on each phone, a sample read back
    ```
 
    Dial First 81-100, Dial Second 61-80, Dial Third 41-60, Dial Fourth 21-40, Drop 0-20; a litigator risk is tagged
@@ -244,10 +246,10 @@ final line's created count equals the file's row count minus failures.
 3. **Re-skip the owners still without a number:**
 
    ```bash
-   python src/tracerfy_ftm.py --list Eviction                     # dry: who would be traced, the most it can cost
-   python src/tracerfy_ftm.py --list Eviction --commit --score    # trace, add the numbers, tier them
-   python src/enformion_ftm.py --list Eviction --limit 2 --commit # a two-record test of the third source
-   python src/enformion_ftm.py --list Eviction --commit --score
+   python skills/research/deep-prospecting/scripts/tracerfy_ftm.py --list Eviction                     # dry: who would be traced, the most it can cost
+   python skills/research/deep-prospecting/scripts/tracerfy_ftm.py --list Eviction --commit --score    # trace, add the numbers, tier them
+   python skills/research/deep-prospecting/scripts/enformion_ftm.py --list Eviction --limit 2 --commit # a two-record test of the third source
+   python skills/research/deep-prospecting/scripts/enformion_ftm.py --list Eviction --commit --score
    ```
 
    Each run refuses to spend over `--max-usd` (default 25), leaves out company, trust and estate owners by name,
@@ -352,7 +354,7 @@ preset counting them; probates waiting for the estates chain; nothing texted or 
 
 **On a schedule.** Once two runs come out clean:
 
-- The Tennessee notice pull: `python src/ftm_runner.py --stages notices --commit` once a day, early, from your
+- The Tennessee notice pull: `python apps/bots-and-scrapers/src/ftm_runner.py --stages notices --commit` once a day, early, from your
   computer's scheduler (Task Scheduler on Windows, cron on Mac or Linux) or a Claude Code routine (`/schedule`).
 - Photos, PDFs and exports: as they come in, by hand in a session.
 - Knox reference pulls: daily, so no condemnation agenda is missed.

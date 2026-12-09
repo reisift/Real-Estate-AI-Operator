@@ -1,5 +1,5 @@
 """Live Doors per Deal on the brain: each county's ladder kept current every night from the Open API
-(src/dpd_live.py), so the team and the Top 1,000 read the best lists as they are now, not as they were
+(apps/bots-and-scrapers/src/dpd_live.py), so the team and the Top 1,000 read the best lists as they are now, not as they were
 when the published ladder was built.
 
 Ty, 2026-11-24: "as real-time data as we possibly can using the sold property data and the API ... Then

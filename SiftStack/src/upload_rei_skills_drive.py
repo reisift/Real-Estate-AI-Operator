@@ -27,7 +27,7 @@ REPO = Path(__file__).resolve().parent.parent
 SKILL_DIR = REPO / "Skills for REI" / "improved"
 FOLDER_NAME = "REI Skill Library"
 
-# Current release set (deep-prospecting-v4.skill supersedes deep-prospecting.skill)
+# Current release set. The heir skill is deep-prospecting.skill.
 SKILL_FILES = [
     "sift-market-research.skill",
     "first-market-county-data.skill",
@@ -35,7 +35,7 @@ SKILL_FILES = [
     "real-estate-comping.skill",
     "rehab-estimator.skill",
     "deal-analyzer.plugin",
-    "deep-prospecting-v4.skill",
+    "deep-prospecting.skill",
     "probate-property-finder.skill",
     "phone-validator.skill",
     "sequential-presets.skill",
