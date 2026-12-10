@@ -57,6 +57,7 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 | `lead-manager-coach` | `skills/sales` | Roma | skill | Grades lead-manager calls. SiftPhone does not record calls yet |
 | `closer-coach` | `skills/sales` | Roma | skill | Grades closing calls. SiftPhone does not record calls yet |
 | `contractor-call-sheet` | `skills/sales` | Roma | skill | One-page call sheet from a vendor directory |
+| `deal-analyzer` | `skills/sales` | Roma | plugin | Comps, rehab and the offer in one pass, plus an `/analyze-deal` command. Its comping skill is the API-first version. The material list CSV was left out |
 | `buyer-prospector` | `skills/research` | Diggs | skill | Buyer list for a county. The nationwide CSV was left out |
 | `deep-prospecting` | `skills/research` | Diggs | skill | Heir research. SmartSkip, obituary pass, Tracerfy, Trestle. Not the county scraper |
 | `probate-property-finder` | `skills/research` | Diggs | skill | Parcel for a named decedent. A browser step waits on the scraper app |
@@ -68,6 +69,13 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 | `candidate-intake` | `skills/operations` | Quinn | skill | Applicants into one scored sheet |
 | `vendor-directory-builder` | `skills/operations` | Quinn | skill | Vetted local contractors and trades |
 | `playbook-creator` | `skills/operations` | Quinn | skill | SOPs and playbooks from a transcript or a walkthrough |
+| `sift-operations` | `skills/sift` | Quinn | plugin | How a DataSift account is run day to day: boards, drips, tasks, filters, sequences. Three commands |
+| `inbound-attribution` | `skills/marketing` | New hire (marketing) | skill | Which channel brought each inbound seller lead, and what each channel really costs |
+| `local-seo-engine` | `skills/marketing` | New hire (marketing) | skill | Local search checks on the company's own site and Business Profile |
+| `local-rank-grid` | `skills/marketing` | New hire (marketing) | skill | Google Maps rank across the service area, one search per grid point. Needs a SerpApi key |
+| `seller-google-ads` | `skills/marketing` | New hire (marketing) | skill | Google search ads for seller leads, planned as a file. It never touches an ad account |
+| `seller-meta-ads` | `skills/marketing` | New hire (marketing) | skill | Facebook and Instagram seller lead ads inside the Housing category, planned as a file |
+| `seller-content-engine` | `skills/marketing` | New hire (marketing) | skill | A month of videos, Shorts and Business Profile posts for a local home buyer, planned on paper |
 
 ## Apps
 
