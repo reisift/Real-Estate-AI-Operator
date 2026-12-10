@@ -35,7 +35,8 @@ An **agent** is one AI employee: Diggs, Roma, Atlas, Quinn.
 What an agent does:
 
 - Talks to you in its channel, and in `#general` with the rest of the team unless you name or `@` one person.
-- Reads `TEAM.md` + `brain/datasift/` (always) + filled operator `brain/` pages from the interview.
+- Reads `TEAM.md` + the `brain/datasift/` course pages (always) + filled operator `brain/` pages from the interview.
+- Looks up DataSift help articles and customer stories in `brain/datasift/features/` and `brain/datasift/case-studies/` when a question needs one.
 - Decides whether a message needs a **skill** tool, then calls it.
 - Calls **`update_brain`** when a skill or the operator teaches a lasting company/operator fact (persists in `kv_state` for Fly; skips one-off seller dossiers).
 - Writes the chat reply (Anthropic for normal chat; after a skill runs, that skill’s A/B-picked model writes the summary).

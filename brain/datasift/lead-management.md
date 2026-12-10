@@ -6,7 +6,7 @@ see_when:
 ---
 # Lead management (Bootcamp method)
 
-See also [[index]], [[datasift/glossary]], [[datasift/bootcamp]].
+See also [[index]], [[datasift/acquisitions]], [[datasift/glossary]], [[datasift/bootcamp]].
 
 Lead management is the glue between marketing and sales. A dedicated lead manager owns every lead from New Lead to handoff to acquisitions. Every lead has exactly one next task. AI assists; humans stay in the loop.
 
@@ -21,7 +21,7 @@ Lead management is the glue between marketing and sales. A dedicated lead manage
 Phases around New Lead → No Contact / Nurture → Cold / Warm / Hot → Send to Acquisitions → Needs Review; terminals Lost Deal, Ghosting, Not Interested, Dead Lead. Only path into the pipeline: status change **to New Lead**. One pipeline task per record; loops recreate tasks on complete.
 
 ## Cadence (sign temperature)
-Lead temperature = when the seller will **sign**. Hot ~every 2 days · warm ~15 · cold ~45. Not-interested follow-up still produces a meaningful share of deals.
+Lead temperature = when the seller will **sign**. Hot ~every 2 days · warm ~15 · cold ~45. These are the Bootcamp defaults. With a hot lead who already has a date, check in like a person so you don’t wear them out. No Contact is daily for 3–5 days, then Nurture weekly for 3–6 months. **After a lead leaves the board:** Ghosting every 30 days, Not Interested at least every 90, and Not Interested probates every 30–45. Not-interested follow-up still produces a meaningful share of deals.
 
 ## QC / KPIs
 - Follow-through is the commodity: Google Voice + daily tasks beats most operators.

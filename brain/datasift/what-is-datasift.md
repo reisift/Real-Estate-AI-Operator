@@ -15,7 +15,7 @@ See also [[index]], [[datasift/people]], [[datasift/glossary]], [[datasift/why-i
 
 **In ten words:** Real estate software and community dedicated to clarity and certainty.
 
-**Who we serve:** wholesalers, flippers, buy-and-hold investors, agents, builders, and home-services operators — typically direct-to-homeowner marketers. Ideal customer often ~1 deal/month, $250K–$1.2M revenue, team of 2–5.
+**Who we serve:** wholesalers, flippers, buy-and-hold investors, agents, builders, and home-services operators — typically direct-to-homeowner marketers. It works for one person or a whole team.
 
 **Best at:** helping operators close more deals at a lower cost per deal, with less marketing waste and faster sales cycles.
 

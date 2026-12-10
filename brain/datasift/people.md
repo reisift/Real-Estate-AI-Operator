@@ -27,7 +27,7 @@ He teaches systems, lead management, acquisitions, and AI Operator scaffolding. 
 ## Ty Garrett
 Role: Chief Marketing Officer. DataFlik co-founder (with Rami Eid). He and Rami also run a real estate company out of Knoxville, TN. Owns marketing, challenges, and a big share of bootcamp / live education; co-runs AI Operator live days with Tyler.
 
-Met Tyler via product overlap → Family Mastermind (2024) → platform integration → merger. After the leadership restructure he focuses on marketing and education.
+Met Tyler via product overlap → Family Mastermind (2024) → platform integration → merger. He focuses on marketing and education.
 
 ## How agents should use this
 - Attribute teaching to Tyler/Ty when pitching methods or the course.

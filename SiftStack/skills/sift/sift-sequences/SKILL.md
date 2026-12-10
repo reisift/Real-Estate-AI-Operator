@@ -219,8 +219,8 @@ These presets come pre-configured but can be adjusted to match your workflow.
 | No Contact New Lead | Follow-up when lead hasn't responded | 3-5 days | Daily |
 | Nurture New Lead | Long-term nurture for unqualified leads | 3-6 months | Weekly |
 | Cold Follow-up | Re-engage cold leads | 45 days | Every 45 days |
-| Warm Follow-up | Maintain warm lead relationships | 14 days | Every 14 days |
-| Hot Follow-up | Aggressive follow-up for hot leads | 7 days | Every 7 days |
+| Warm Follow-up | Maintain warm lead relationships | 15 days | Every 15 days |
+| Hot Follow-up | Aggressive follow-up for hot leads | 2 days | Every 2 days |
 | Make Offer | Present offer to qualified lead | Same day | Once |
 | Offer Follow-Up | Follow up after offer presented | 1-2 days | Daily |
 | Send Back to LM | Return declined offers to Lead Management | 1 day | Once |

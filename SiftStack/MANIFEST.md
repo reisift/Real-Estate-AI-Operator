@@ -22,10 +22,10 @@ One job. Hand it to an agent. The same skill serves more than one playbook.
 |---|---|---|
 | Where should we market? | `skills/market-analysis/sift-market-research` | Atlas |
 | Which county office has the list? | `skills/market-analysis/first-market-county-data` | Atlas |
-| Is this address already in the account? | `clients/datasift_data.py in-account` | any |
-| Add a county row, or a batch of SiftMap ids | `clients/datasift_data.py add-one`, `add-bulk` | any |
-| Build the records preset, or a SiftMap filter with auto-add | `clients/datasift_account.py` | Quinn |
-| How many records, how many calls today | `clients/datasift_data.py record-count`, `calls` | any |
+| Is this address already in the account? | `clients/datasift_account.py find-record` | any |
+| Add a county row, or a batch of SiftMap ids | `clients/datasift_account.py add-property`, `add-from-map` | any |
+| Read or change almost anything in the account: counts, presets, lists, tags, tasks, SiftLine, SiftMap filters | `clients/datasift_account.py` | Quinn |
+| How many records, how many calls today | `clients/datasift_account.py record-count`, `calls` | any |
 
 Skip trace is DataSift's own skip trace on the records in the preset. It is a job you ask for. It is not a chain.
 

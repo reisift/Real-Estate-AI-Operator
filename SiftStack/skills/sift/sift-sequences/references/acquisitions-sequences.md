@@ -217,10 +217,9 @@ Continue this pattern for each follow-up stage.
 | **Condition** | Card moved to Acquisitions board, "Offer Declined" phase |
 
 **Actions**:
-1. Create Task: "Offer Rejected - Send Back to LM" (Due: 1 day)
-2. Assign Property to Lead Manager
+1. Create Task: "Rejected Offer Follow-Up" (Due: 2 days)
 
-This task prompts the Lead Manager to review whether to:
+Acquisitions follows up about every other day for a week. If the seller is within about 20% of the offer, try to meet in person. Still no? Move the card to Send Back to Lead Management, which hands it to the Lead Manager to review whether to:
 - Re-engage the lead later
 - Change status to Dead Lead
 - Attempt a different approach

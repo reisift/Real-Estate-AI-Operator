@@ -28,6 +28,10 @@ _GREETING_WORDS = frozenset(
 _PITCH_TRIGGERS = (
     "how cool is datasift",
     "how cool is data sift",
+    "how cool is sift",
+    "why is datasift cool",
+    "why is sift cool",
+    "why sift is cool",
     "why datasift",
     "tell me about datasift",
     "whats cool about datasift",

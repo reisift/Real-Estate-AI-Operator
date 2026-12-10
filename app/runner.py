@@ -72,6 +72,7 @@ def _hello_intro(agent: Agent, payload: dict) -> RunResult:
 def _pitch_datasift(agent: Agent, payload: dict) -> RunResult:
     """Team chain: each agent says why DataSift is cool from the brain, then passes the mic."""
     roster = list(payload.get("roster") or [])
+    said = list(payload.get("said") or [])
     chain = payload.get("chain_full") or CHAIN
     try:
         idx = chain.index(agent.name)
@@ -86,9 +87,12 @@ def _pitch_datasift(agent: Agent, payload: dict) -> RunResult:
             (
                 f"You are {agent.label}, {agent.role} on the Real Estate AI Operator team.\n"
                 f"Your job: {agent.job_for_operator.strip()}\n"
-                "The operator asked how cool DataSift is. Answer in 2–3 plain sentences from the "
-                "shared brain, in the voice above. Do not stay inside your job line. Do not claim a "
-                "live skill pull you didn't run. No tools. No tables. Under 600 characters.\n\n"
+                "The operator asked how cool DataSift is. Answer from datasift/why-its-cool.md in the "
+                f"shared brain, starting with the {agent.label} section, in the voice above. In 3 plain "
+                "sentences: one thing DataSift lets them do, one customer from that page who did it "
+                "(say what they reported, and link their story), and what to try first. Pick a feature "
+                "and a customer no teammate has used. Say what DataSift does, not that you did it. "
+                "No tools. No tables. Under 700 characters.\n\n"
                 f"# Persona\n\n{persona or '(none)'}\n\n"
                 f"{_BRAIN_WINS}"
             ),
@@ -107,9 +111,8 @@ def _pitch_datasift(agent: Agent, payload: dict) -> RunResult:
             messages=[
                 {
                     "role": "user",
-                    "content": "How cool is DataSift? Give your angle. Teammates already spoke: "
-                    + (", ".join(roster) if roster else "nobody yet")
-                    + ".",
+                    "content": "How cool is DataSift? Give your angle.\n\n"
+                    + ("Teammates already said:\n" + "\n".join(said) if said else "You go first."),
                 }
             ],
             tools=[],
@@ -121,10 +124,12 @@ def _pitch_datasift(agent: Agent, payload: dict) -> RunResult:
         )
 
     roster.append(agent.label)
+    said.append(f"{agent.label}: {line}")
     text = f"{line}\n\n_Team on this thread so far ({len(roster)}):_ " + ", ".join(roster)
     if not nxt:
         if len(chain) > 1:
             text += (
+                "\n\n_Customer results are their own. They aren't typical or promised._"
                 "\n\n**DataSift pitch — complete.** Next: fill your own `brain/` "
                 "(interview in `brain/interview.md`) so we talk about *your* company, then keep building skills."
             )
@@ -136,6 +141,7 @@ def _pitch_datasift(agent: Agent, payload: dict) -> RunResult:
             "task_type": "pitch_datasift",
             "payload": {
                 "roster": roster,
+                "said": said,
                 "chain_full": chain,
                 "channel_id": payload.get("channel_id"),
             },
@@ -181,20 +187,24 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
         )
 
     skill_tools = [
-        t.name for t in tools if t.name not in ("hand_off", "update_brain", "brain_list", "brain_read", "spend")
+        t.name for t in tools if t.name not in ("hand_off", "update_brain", "brain_search", "brain_list", "brain_read", "spend")
     ]
     if skill_tools:
         tool_line = "Your skill tools: " + ", ".join(skill_tools) + ". Use them instead of guessing a live pull."
     else:
         tool_line = "You have no live DataSift skill tools. Do not claim a record pull or a report ran."
     if any(t.name in ("brain_list", "brain_read") for t in tools):
-        tool_line += " brain_list and brain_read open a brain page. Use them for a person, a feature, or a definition."
+        tool_line += (
+            " brain_search finds a brain page and brain_read opens it. For a DataSift how-to, a feature, "
+            "a price, or a customer story, search and read before answering, and give the operator the "
+            "article's link. If no page covers it, say so."
+        )
     if any(t.name == "spend" for t in tools):
         tool_line += (
             " spend is the team model-cost ledger. When asked what you, a teammate, or a model has cost, "
             "or whether you track cost, call spend and answer from it. You do track it. Never say you don't."
         )
-    tool_line += " The brain pages are already in this prompt. Answering from them is not a live pull."
+    tool_line += " The core brain pages are already in this prompt. Answering from a brain page is not a live pull."
     tool_line += (
         " If the request needs a teammate's skill, call hand_off with that teammate and the full "
         "request instead of telling the operator to go elsewhere."
@@ -368,7 +378,7 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
             else:
                 _log(f"{agent.name} -> {tool.name} {use.get('input')}")
                 out, is_error = skills.run_tool(tool, use.get("input") or {}, attachments)
-                if tool.name not in ("hand_off", "update_brain", "brain_list", "brain_read", "spend") and tool.skill:
+                if tool.name not in ("hand_off", "update_brain", "brain_search", "brain_list", "brain_read", "spend") and tool.skill:
                     models = skill_models or skills.skill_models(agent, tool.skill)
             results.append(
                 {
@@ -506,8 +516,10 @@ def _shared_context() -> list[str]:
     if brain_text:
         parts.append(
             "# Operator brain\n\n"
-            "This is the whole vault. Nothing was withheld. index.md is first. It links every page. "
-            "Start there and follow the wikilinks. Do not invent what is not here. "
+            "These are the core pages. index.md is first and is the map. The library (a page for each "
+            "DataSift feature, the help articles, and customer case studies) is not printed here. "
+            "Pages that match the operator's message are opened next to it. "
+            "Do not invent what is not here. "
             "A page that says it is not filled in is an empty interview form. It does not override "
             "the page it links to. Update the brain with update_brain when you learn something durable.\n\n"
             + brain_text

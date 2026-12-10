@@ -156,7 +156,7 @@ def check_routing() -> None:
                  "Hello world. Look up 42 Oak Ave for me"):
         if is_hello_trigger(text):
             problem(f"app/hello.py: {text!r} is a request, but it starts the meet-the-team chain and gets dropped")
-    for text in ("How cool is DataSift", "why datasift", "tell me about datasift"):
+    for text in ("How cool is DataSift", "why datasift", "tell me about datasift", "why sift is cool"):
         if not is_pitch_trigger(text):
             problem(f"app/hello.py: {text!r} should start the DataSift pitch chain")
     for text in ("How cool is DataSift and pull 123 Main", "tell me about datasift then look up an address"):
@@ -171,12 +171,38 @@ def check_routing() -> None:
         "datasift/bootcamp.md",
         "datasift/glossary.md",
         "datasift/lead-management.md",
+        "datasift/acquisitions.md",
+        "datasift/features/index.md",
+        "datasift/case-studies/index.md",
         "anti-ai-style.md",
         "soul.md",
         "CEO / Chief Product Officer",
     ):
         if needle not in rendered:
-            problem(f"brain render is missing {needle}; every agent should get the whole brain")
+            problem(f"brain render is missing {needle}; every agent should get the core pages")
+    if len(rendered) > 80_000:
+        problem(f"the brain is {len(rendered):,} characters in every prompt; move pages into a library folder")
+    if "type: help-article" in rendered:
+        problem("a help article is in every prompt; library pages should open only when needed")
+    for question, page in (
+        ("how do I swap an owner", "datasift/features/owners-and-phonebook/how-to-update-owner-information.md"),
+        ("how to connect google calendar", "datasift/features/tasks-and-appointments/google-calendar-integration.md"),
+        ("visual distress score", "datasift/features/ai-scores/visual-distress-score.md"),
+    ):
+        if page not in [hit["path"] for hit in brain.search(question)]:
+            problem(f"brain_search for {question!r} should find {page}")
+    for question, page in (
+        ("Does viewing a record in SiftMap use property usage?", "datasift/features/credits-and-usage/index.md"),
+        ("What do I do after a rejected offer?", "datasift/acquisitions.md"),
+        ("Why should I use DataSift?", "datasift/why-its-cool.md"),
+        ("What makes DataSift better than a spreadsheet?", "datasift/why-its-cool.md"),
+        ("Do you have any testimonials?", "datasift/case-studies/testimonials.md"),
+        ("I have a full time job, can this work?", "datasift/case-studies/starting-out.md"),
+    ):
+        if page not in [rel for rel, _ in brain.open_for(question)]:
+            problem(f"{question!r} should open {page}")
+    if "google-calendar-integration.md" not in brain.opened_note("How do I connect google calendar?"):
+        problem("a how-to question should open its help article, even in a room with no tools")
     broken = brain.broken_links()
     for link in broken:
         problem(f"brain wikilink does not resolve: {link}")
@@ -351,6 +377,117 @@ def check_account_helpers() -> None:
         problem("clients/datasift_account.py: a filter preset body is wrong")
     if map_filter_body(name="Obituaries", filter_data={}, auto_add=True)["auto_add_enabled"] is not True:
         problem("clients/datasift_account.py: a SiftMap filter did not keep auto-add")
+    check_account_library()
+    from datasift_account import property_body
+
+    one = property_body(street="110 Hawkins Rd", city="Knoxville", state="TN", postal_code="37920", company="Hawkins LLC")
+    if "first_name" in one["owner"] or one["owner"].get("company") != "Hawkins LLC":
+        problem("clients/datasift_account.py: a company owner should not send a blank first name")
+
+
+def check_account_library() -> None:
+    """Runs every DataSift action against a fake account: nothing reaches DataSift, and no write goes out unasked."""
+    import datasift_account as lib
+
+    uid = "11111111-2222-4333-8444-555555555555"
+    sent: list[tuple[str, str, object]] = []
+
+    class Fake(lib.Account):
+        broke = False
+
+        def _call(self, method, path, *, body=None, params=None, base="api", as_get=False):
+            sent.append(("GET" if as_get else method, path, body))
+            if path.endswith("/compile/"):
+                return {"query": body["filters"]}
+            if method == "GET" and "/custom-fields/" in path:
+                return {"count": 1, "results": [{"uuid": uid, "id": 1, "label": "Notice", "field_type": "text"}]}
+            if path.endswith("/property-usage/view/"):
+                return {"out_of_usage": self.broke}
+            row = {"uuid": uid, "title": "Hot", "property_usage": {"credits_enabled": True, "usage_state": "normal"}, "type": "properties", "properties_count": "7",
+                   "filters": {"must": {"skiptraced": 0}}, "filter_data": {"filters": {"beds_min": 3}}, "columns": [{"uuid": uid, "title": "New"}]}
+            return {"count": 10 if as_get else 99 if path.endswith("/property/") else 1, "results": [row], **row}
+
+    values = {"preset": "Hot", "folder": "Hot", "list": "Hot", "tag": uid, "record": uid, "records": uid, "address": "1 Main",
+              "filters": {"must": {"any_lists": ["Hot"]}}, "must": {"any_tags": ["Hot"]}, "fields": {"title": "x"},
+              "values": {"Notice": "x"}, "property_id": "5", "day": "2026-12-09", "body": {"address": {"street": "1 Main St"}}, "query": {"filters": {"x": 1}},
+              "filter_data": {"x": 1}, "phones": "8655550100", "hotness": 3, "words": "task",
+              "method": "GET", "path": "/api/internal/list/"}
+    fake = Fake()
+    fake.crm.autocomplete = lambda address: []
+    fake.crm._request = lambda path, **kw: fake._call("GET", path)
+    reads = {"/api/internal/property/skip-trace/", "/api/internal/property/visual-distress/"}  # dry_run only
+    for name, spec in lib.ACTIONS.items():
+        sent.clear()
+        try:
+            extra = {"title": "x"} if name == "update-filter-preset" else {}
+            plan = fake.run(name, {**{k: values.get(k, uid) for k in spec["required"]}, **extra})
+        except Exception as e:  # noqa: BLE001
+            problem(f"clients/datasift_account.py: {name} does not run: {type(e).__name__}: {e}")
+            continue
+        for method, path, body in sent:
+            dry = path in reads and isinstance(body, dict) and body.get("dry_run") is True
+            if method != "GET" and path not in lib.READ_POSTS and not dry:
+                problem(f"clients/datasift_account.py: {name} sent {method} {path} without commit")
+        if isinstance(plan, dict) and "risk" in plan:
+            path = str(plan["path"]).replace("https://map.reisift.io", "").replace("(each)", uid)
+            if not lib.find_operation(plan["method"], path):
+                problem(f"clients/datasift_account.py: {name} writes to {path}, which DataSift does not publish")
+            if plan["method"] == "DELETE" and not plan.get("confirm_code"):
+                problem(f"clients/datasift_account.py: {name} deletes without a confirm code")
+
+    if fake.run("preset-count", {"preset": "hot"}).get("count") != 10:
+        problem("clients/datasift_account.py: preset-count did not return the filtered count")
+    for name, args in (
+        ("delete-list", {"list": "Hot"}),
+        ("skip-trace", {"filters": {"any_lists": ["Hot"]}}),
+        ("add-from-map", {"ids": "1"}),
+        ("map-detail", {"property_id": "5"}),
+    ):
+        sent.clear()
+        code = fake.run(name, args)["confirm_code"]
+        for wrong in ("", "000000"):
+            try:
+                fake.run(name, args, commit=True, confirm=wrong)
+                problem(f"clients/datasift_account.py: {name} ran without its confirm code")
+            except lib.CRMError:
+                pass
+        if not fake.run(name, args, commit=True, confirm=code).get("commit"):
+            problem(f"clients/datasift_account.py: {name} refused its own confirm code")
+    for method, path, body in (
+        ("POST", "/api/internal/property/smrtdialer/", {}),
+        ("PATCH", "/api/internal/credits/settings/", {}),
+        ("POST", f"/api/internal/owner/{uid}/sms/", {}),
+        ("POST", "/api/internal/owner/delete/", {"select_all": True, "expected_count": 9}),
+        ("POST", "/api/internal/property/skip-trace/", {"query": {"must": {"x": 1}}}),
+        ("DELETE", f"/api/internal/siftline/board/{uid}/", None),
+        ("GET", "/api/internal/../token/", None),
+        ("GET", "/properties/detail/5/", None),
+        ("POST", "/api/internal/property-usage/view/", {"dataflik_id": 5}),
+        ("GET", "https://example.com/", None),
+    ):
+        sent.clear()
+        try:
+            fake.run("api-call", {"method": method, "path": path, "body": body}, commit=True)
+            problem(f"clients/datasift_account.py: api-call allowed {method} {path}")
+        except lib.CRMError:
+            if sent:
+                problem(f"clients/datasift_account.py: a refused api-call still sent {sent}")
+
+    # Out of usage: the details must not load.
+    fake.broke = True
+    sent.clear()
+    try:
+        fake.map_detail("5", commit=True)
+        problem("clients/datasift_account.py: map-detail opened a property with no usage left")
+    except lib.CRMError:
+        if any("/properties/detail/" in path for _, path, _ in sent):
+            problem("clients/datasift_account.py: map-detail loaded details with no usage left")
+    try:
+        fake.create_map_filter("x", {"filters": {}}, auto_add=True)
+        problem("clients/datasift_account.py: an auto-add filter was made without a limit")
+    except lib.CRMError:
+        pass
+
     script = REPO / "Skills" / "datasift-account" / "scripts" / "account_ops.py"
     spec = importlib.util.spec_from_file_location("account_ops", script)
     if spec is None or spec.loader is None:
@@ -362,19 +499,24 @@ def check_account_helpers() -> None:
     result = preview.get("result") or {}
     if preview.get("exit_code") != 0 or result.get("commit") is not False:
         problem(f"datasift-account create ran or failed closed: {preview}")
-    if result.get("path") != "/api/internal/filter-preset-folder/":
-        problem(f"datasift-account preview is not the filter-folder route: {result}")
-    from datasift_data import add_bulk_plan, add_one_plan, property_body
 
-    one = property_body(street="110 Hawkins Rd", city="Knoxville", state="TN", postal_code="37920", last_name="Hawkins LLC")
-    if "first_name" in one["owner"] or one["owner"].get("company") != "Hawkins LLC":
-        problem("clients/datasift_data.py: a company owner should not send a blank first name")
-    plan = add_one_plan(one)
-    bulk = add_bulk_plan(["102752166"])
-    if plan.get("commit") is not False or bulk["quote"]["path"].endswith("/quote/") is False:
-        problem("clients/datasift_data.py: an add preview must not commit")
-    if "properties/search" in json.dumps(plan):
-        problem("clients/datasift_data.py: adding one account row must not call SiftMap")
+    # The model cannot preview and confirm in the same turn.
+    from app import skills as chat_skills
+
+    class Stub:
+        skills_dir = REPO / "Skills"
+
+    tool = chat_skills._account_ops(Stub())  # type: ignore[arg-type]
+    real, lib.Account = lib.Account, Fake
+    try:
+        ask = {"action": "delete-list", "args": {"list": uid}}
+        code = tool.run(ask)["result"]["confirm_code"]
+        if tool.run({**ask, "commit": True, "confirm": code}).get("ok"):
+            problem("app/skills.py: Quinn confirmed a delete in the same turn it was previewed")
+        if not chat_skills._account_ops(Stub()).run({**ask, "commit": True, "confirm": code}).get("ok"):  # type: ignore[arg-type]
+            problem("app/skills.py: the operator's confirm code did not work on the next turn")
+    finally:
+        lib.Account = real
 
 
 def check_discord_split() -> None:

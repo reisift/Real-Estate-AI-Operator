@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from collections import Counter
 from dataclasses import dataclass
@@ -229,17 +230,28 @@ def _lead_kpi_qa(agent: Agent) -> Tool:
 
 
 def _account_ops(agent: Agent) -> Tool:
-    script = agent.skills_dir / "datasift-account" / "scripts" / "account_ops.py"
+    ops = _load_module(agent.skills_dir / "datasift-account" / "scripts" / "account_ops.py")
+    # Tools are rebuilt for each message, so a code shown here was never seen by the operator yet.
+    shown_this_turn: set[str] = set()
 
     def run(args: dict) -> dict:
         action = (args.get("action") or "").strip()
         if not action:
-            return {"ok": False, "exit_code": 1, "error": "Name the action. custom-fields, siftline, filter-presets, map-filters, tasks."}
-        ops = _load_module(script)
-        payload = dict(args)
-        payload.pop("action", None)
-        commit = bool(payload.pop("commit", False))
-        return ops.run(action, commit=commit, **payload)
+            return {"ok": False, "exit_code": 1, "error": "Name the action. Use help to see them."}
+        confirm = str(args.get("confirm") or "").strip()
+        if confirm and confirm in shown_this_turn:
+            return {"ok": False, "exit_code": 1,
+                    "error": "Nothing was sent. Show the operator this preview and its code, then stop. "
+                             "They have to reply with the code themselves."}
+        values = args.get("args") or {}
+        if isinstance(values, str):
+            values = json.loads(values)
+        if not isinstance(values, dict) or {"action", "commit", "confirm"} & set(values):
+            return {"ok": False, "exit_code": 1,
+                    "error": "args is an object of the action's own values. action, commit, and confirm go beside it."}
+        out = ops.run(action, commit=args.get("commit") or False, confirm=confirm, **values)
+        shown_this_turn.update(re.findall(r'(?:confirm_code": "|Code: )([0-9a-f]{6})', json.dumps(out, default=str)))
+        return out
 
     return Tool(
         name="datasift_account",
@@ -247,31 +259,17 @@ def _account_ops(agent: Agent) -> Tool:
         schema={
             "name": "datasift_account",
             "description": (
-                "Read or build the operator's DataSift account with the API key. "
-                "Actions: custom-fields, custom-field-groups, filter-folders, filter-presets, "
-                "siftline, tasks, task-records, task-presets, map-filters, "
-                "create-custom-field-group, create-custom-field, create-filter-folder, "
-                "create-filter-preset, create-map-filter, create-task. "
-                "A create writes nothing unless commit is true. Read first."
+                "Read or change the operator's DataSift account. A [write] only previews until commit is true. "
+                "? marks an optional value. Records, lists, tags, presets, and boards can be named by title or address. "
+                "Actions by area:\n" + ops.menu()
             ),
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string"},
-                    "commit": {"type": "boolean", "description": "Send a create. Omit it to preview."},
-                    "title": {"type": "string"},
-                    "label": {"type": "string"},
-                    "field_type": {"type": "string"},
-                    "group_id": {"type": "string"},
-                    "options": {"type": "string", "description": "Comma-separated select options"},
-                    "folder": {"type": "string", "description": "Filter folder uuid"},
-                    "must": {"type": "string", "description": "JSON object, the records filter"},
-                    "name": {"type": "string", "description": "SiftMap filter name"},
-                    "filter_data": {"type": "string", "description": "JSON object"},
-                    "auto_add": {"type": "boolean", "description": "SiftMap filter keeps pulling new matches. Spends usage."},
-                    "property": {"type": "string", "description": "Property uuid for a task"},
-                    "preset": {"type": "string", "description": "Task preset uuid"},
-                    "task": {"type": "string", "description": "Task uuid, for task-records"},
+                    "action": {"type": "string", "description": "One action from the list, or help"},
+                    "args": {"type": "object", "description": "The action's values, by name"},
+                    "commit": {"type": "boolean", "description": "Send a write the operator agreed to. Omit it to preview."},
+                    "confirm": {"type": "string", "description": "The code the operator replied with, for a write that needs one"},
                 },
                 "required": ["action"],
             },

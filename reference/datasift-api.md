@@ -59,7 +59,7 @@ Where keys live: [`guides/API_KEYS_AND_SECRETS.md`](../guides/API_KEYS_AND_SECRE
 
 Same key works on both. Don't mix endpoints between them.
 
-Writes the key is documented for (same spec, 2026-12-09). `datasift_account.py` and `datasift_data.py` call these. A create previews until `--commit`:
+Writes the key is documented for (same spec, 2026-12-09). `datasift_account.py` calls these. A create previews until `--commit`:
 
 | What | Where |
 |------|--------|
@@ -78,11 +78,24 @@ Writes the key is documented for (same spec, 2026-12-09). `datasift_account.py` 
 |------|--------------|
 | `datasift_auth.py` | Reads `DATASIFT_API_KEY`, builds headers, holds the base URLs |
 | `datasift_crm.py` | Read-only CRM client: address autocomplete (records page), address search, record, messages, custom fields, SIFTline cards, activity, tasks |
-| `datasift_account.py` | Account helper for Quinn: list and create custom fields, records filter presets, SiftMap filters, tasks, and the SiftLine board. Creates preview until `--commit` |
-| `datasift_data.py` | Records page first, then SiftMap. Address already in the account, record count, calls today, one-property add, bulk add (quote first), SiftMap search and detail. Adds preview until `--commit` |
+| `datasift_account.py` | The whole account, as functions. Counts, filter presets, lists, tags, records, SiftLine, tasks, custom fields, owners, deals, SiftMap, and any published route. Build new skills on this. Writes preview until `commit`; deletes and spending also need a confirm code in chat |
+| `datasift_catalog.json` | Every route DataSift publishes. Refresh: `python scripts/update_datasift_catalog.py` |
 | `throttle.py` | Human-paced gap between calls, shared across every client in a process |
 
 `datasift_crm.py` is still the read-only slice. SiftMap filters, presets, custom fields, and tasks are on the key (table above). Add the call on the shared client when a skill needs it. Do not add a second client that logs in.
+
+---
+
+## Property usage and credits
+
+Property Usage is one monthly allowance shared by uploads, SiftMap, the API, and automations. One property is one use: opening its SiftMap details, adding it from SiftMap, or uploading a new address. A property already on the Records page is free to view in SiftMap, add again, or update. So is one already opened this month. The SiftMap filter `in_my_account_mode` (`in` or `not_in`) splits a search by whether the account already has the property. Searching, filters, counts, and CRM work are free. Skip trace and mail spend credits instead. It resets on the 1st.
+
+- `usage` shows what is left. `map-find` and `map-search` return basic facts, and say when a property is `saved` or `fetched_this_period`.
+- `map-detail` and `add-from-map` are the only way an agent spends usage. Each one previews and needs a confirm code.
+- Once the allowance is gone the API returns 402, unless Auto-use (pay with credits) is on. Auto top-up buys more credits. Both are in Settings, then Credits, for an owner, super admin, or admin. The API calls them Auto Use and Auto Add. Agents cannot change either.
+- Records added before about January 2026 may lack DataSift's property id, so SiftMap can charge for them once more.
+
+Rules: https://intercom.help/reisift/en/articles/17603450-understanding-property-usage · https://developers.datasift.ai/guides/property-usage-and-credits · SiftMap filter keys: [`siftmap-filters.md`](siftmap-filters.md)
 
 ---
 
@@ -111,3 +124,4 @@ Writes the key is documented for (same spec, 2026-12-09). `datasift_account.py` 
 | 2026-12-04 | Portal moved: API docs now at `/apis/datasift`, spec at `/_bundle/apis/datasift.json`. Record lookup uses `GET /api/internal/property/autocomplete/?address=` first (prefix match on stored address — abbreviate `Road`→`Rd`, `Florida`→`FL`). |
 | 2026-12-04 | Clients trimmed to read-only `datasift_auth.py` + `datasift_crm.py` (API key only). SiftMap client removed until a skill needs it. |
 | 2026-12-09 | Spec re-checked. The key creates SiftMap filters, records filter presets, custom fields, tasks, and properties. Email, password, and JWT are not a credential. |
+| 2026-12-10 | `datasift_account.py` rebuilt as the shared library for the whole API. A preset is counted by reading it, compiling its filter, and asking the records page for the count. Bulk, dialer, SMS, and billing routes follow https://developers.datasift.ai/guides/acceptable-use |

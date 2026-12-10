@@ -16,7 +16,7 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 
 ---
 
-**Brain:** every agent gets the whole [`brain/`](brain/) folder in every channel: soul, anti-AI style, the interview, and every DataSift training page. Nothing in that folder is private. Agents may `update_brain` durable operator facts into `kv_state`. Later: helpers can refresh `brain/datasift/` (e.g. Intercom).
+**Brain:** every agent gets the core [`brain/`](brain/) pages in every channel: soul, anti-AI style, the interview, and the DataSift training pages. The library (one folder per DataSift feature with its help articles in `brain/datasift/features/`, and customer stories in `brain/datasift/case-studies/`) is opened when needed with `brain_search` and `brain_read`. Nothing in that folder is private, so only public, customer-ready facts go in it. Agents may `update_brain` durable operator facts into `kv_state`. Later: helpers can refresh `brain/datasift/` (e.g. Intercom).
 
 **First live demo in chat:** `how cool is DataSift` in `#general` (pitch chain from `brain/datasift/`), then `hello world`. **Then** walk [`brain/interview.md`](brain/interview.md) for *their* company.
 

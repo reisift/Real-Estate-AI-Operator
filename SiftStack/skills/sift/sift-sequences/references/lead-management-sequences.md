@@ -46,8 +46,8 @@ Your default account includes sequences that work with the default task presets 
 | New Lead | Call New Lead | Due immediately (1 day) |
 | No Contact New Lead | No Contact New Lead | Due daily (3-5 days) |
 | Cold Lead | Cold Follow-up | Due every 45 days |
-| Warm Lead | Warm Follow-up | Due every 14 days |
-| Hot Lead | Hot Follow-up | Due every 7 days |
+| Warm Lead | Warm Follow-up | Due every 15 days |
+| Hot Lead | Hot Follow-up | Due every 2 days |
 
 ### How Default Sequences Work
 
