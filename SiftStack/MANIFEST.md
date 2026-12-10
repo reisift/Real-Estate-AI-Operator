@@ -49,6 +49,7 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 | `comp-package` | `skills/sales` | Roma | skill | Boundary-filtered comps workbook |
 | `real-estate-comping` | `skills/sales` | Roma | skill | ARV and comps. Catalog only until it is ported and A/B tested |
 | `rehab-estimator` | `skills/sales` | Roma | skill | Rehab and wholetail cost estimate |
+| `deal-analyzer` | `skills/sales` | Roma | plugin | Comps, rehab and the offer in one pass, plus an `/analyze-deal` command. Its comping skill is the API-first version. The material list CSV was left out |
 | `mls-offer-engine` | `skills/sales` | Roma | skill | Cash and creative offers on active MLS listings |
 | `deal-desk-dispo-chain` | `skills/sales` | Roma | chain | One hot lead through comps, rehab, and a buyer |
 | `dispo-deal-blast` | `skills/sales` | Roma | skill | Drafts the buyer text from deed history. Sending is the SMS app |
@@ -57,7 +58,6 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 | `lead-manager-coach` | `skills/sales` | Roma | skill | Grades lead-manager calls. SiftPhone does not record calls yet |
 | `closer-coach` | `skills/sales` | Roma | skill | Grades closing calls. SiftPhone does not record calls yet |
 | `contractor-call-sheet` | `skills/sales` | Roma | skill | One-page call sheet from a vendor directory |
-| `deal-analyzer` | `skills/sales` | Roma | plugin | Comps, rehab and the offer in one pass, plus an `/analyze-deal` command. Its comping skill is the API-first version. The material list CSV was left out |
 | `buyer-prospector` | `skills/research` | Diggs | skill | Buyer list for a county. The nationwide CSV was left out |
 | `deep-prospecting` | `skills/research` | Diggs | skill | Heir research. SmartSkip, obituary pass, Tracerfy, Trestle. Not the county scraper |
 | `probate-property-finder` | `skills/research` | Diggs | skill | Parcel for a named decedent. A browser step waits on the scraper app |
