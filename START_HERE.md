@@ -2,6 +2,8 @@
 
 You're setting up four AI employees — **Atlas, Diggs, Roma, Quinn** — that work in your **DataSift** account and talk to you in **Discord** (first choice) or **Slack**. You don't need to code. Your AI assistant does the technical work while you paste keys and approve steps.
 
+**The short version:** install the tools (step 1), get this folder (step 2), then **paste the starter prompt into your AI** (step 3). The AI walks you through everything after that. Already have this folder open in Claude or Cursor? Go straight to [step 3](#3-paste-the-starter-prompt).
+
 ---
 
 ## 1. Tools (about 10 minutes)
@@ -32,15 +34,22 @@ That folder should contain `START_HERE.md`, `AGENTS.md`, and `STARTER_PROMPT.md`
 
 ---
 
-## 3. Open the AI and start the interview
+## 3. Paste the starter prompt
 
 1. Open this folder in your IDE so Explorer shows the files.
-2. Make sure Claude (or Cursor Agent) can see the project.
-3. Paste the prompt in [`STARTER_PROMPT.md`](STARTER_PROMPT.md).
+2. Open the Claude (or Cursor Agent) chat.
+3. Copy this, paste it into the chat, and press Enter:
+
+```text
+Read STARTER_PROMPT.md and follow the prompt in its box as if I pasted it.
+I'm new. Start with your setup questions, then walk me through one step at a time.
+```
+
+The AI asks a few questions, then gives you a checklist. The full prompt it follows is in [`STARTER_PROMPT.md`](STARTER_PROMPT.md).
 
 Agents always know DataSift from [`brain/datasift/`](brain/datasift/). After [`brain/interview.md`](brain/interview.md) fills your pages, they also know *your* company.
 
-Then the AI continues setup: `.env`, Discord (or Slack), first messages in chat.
+The AI sets up your `.env`, Discord (or Slack), and your first messages in chat. If you stop partway, tell it “continue my setup.”
 
 ---
 

@@ -4,6 +4,18 @@ You are helping a **real estate operator** build an AI employee team. This file 
 
 **Humans who just opened this folder:** start with [`START_HERE.md`](START_HERE.md). Then paste [`STARTER_PROMPT.md`](STARTER_PROMPT.md).
 
+## First session: start the walkthrough yourself
+
+Operators are beginners, and many will skip the starter prompt. Don't wait for it.
+
+- **No `.env` file in this folder** means they haven't set up yet. Check that the file exists; never read or print it.
+- If they haven't set up and they say hi, "start", "help", "what is this", or anything else that isn't a specific task, point them to [`START_HERE.md`](START_HERE.md) in one line. Then read [`STARTER_PROMPT.md`](STARTER_PROMPT.md) and follow the prompt in its box as if they had pasted it. Ask its setup questions first.
+- At each step, open the matching guide from [`guides/README.md`](guides/README.md) and walk them through it. One step at a time; wait for them to confirm.
+- If they stopped partway and ask to continue, check what is already done and resume at the next step.
+- If they ask for something specific, do that. Don't push setup on them.
+
+---
+
 **Brain:** every agent gets the whole [`brain/`](brain/) folder in every channel: soul, anti-AI style, the interview, and every DataSift training page. Nothing in that folder is private. Agents may `update_brain` durable operator facts into `kv_state`. Later: helpers can refresh `brain/datasift/` (e.g. Intercom).
 
 **First live demo in chat:** `how cool is DataSift` in `#general` (pitch chain from `brain/datasift/`), then `hello world`. **Then** walk [`brain/interview.md`](brain/interview.md) for *their* company.
