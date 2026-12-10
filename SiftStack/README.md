@@ -24,6 +24,20 @@ Three shelves. `playbooks/` is the strategy. `skills/` is the repository. `apps/
 
 A skill's scripts live in that skill's `scripts/` folder. The county bot's example pull lives in `apps/bots-and-scrapers/src/`. The texting machine lives in `apps/sms/`. `src/` is what is left of the old operator runtime (the Slack agent package and helpers a skill has not taken). It is not the class path.
 
+## The rest of SiftStack
+
+The rest of SiftStack's code and docs is carried here too, so this repo holds all of it. These folders keep SiftStack's own names, because the old runtime finds its files from this folder (`src/agents/config.py` sets its root to `SiftStack/`). None of it is the class path, and none of it runs in this repo: CI skips `SiftStack/`, and the workflows under `SiftStack/.github/` stay inert because GitHub only runs the root `.github/`.
+
+| Folder | What it is |
+|---|---|
+| `src/` | The old operator runtime: the Slack agent brain (`src/agents`), the inbound engine, enrichment, deal analysis, dispo |
+| `team/` | The old runtime's roster, autopilot playbook and avatars |
+| `tests/`, `test_*.py` | Its tests |
+| `tools/` | Its build, docs, scan, release and issue-fixer tools |
+| `deploy/`, `Dockerfile`, `fly.*.toml`, `.actor/` | How SiftStack deployed its apps: one Fly app each, plus the Apify actor. Here the employees share one Fly app ([`guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md`](../guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md)) |
+| `docs/` | API contracts, setup guides, lessons learned, the agent map, and SiftStack's old README and Claude guide |
+| `sops/`, `deals/`, `archive/`, `extensions/` | Agent SOPs, the example lender spec, retired screenshot tooling, and the old dialer's Chrome extension (`apps/SiftPhone` is the phone now) |
+
 ## Deep prospecting
 
 `skills/research/deep-prospecting` calls SmartSkip, Tracerfy, and Trestle. It does not run the county scraper. `first-market-county-data` is the skill that finds where a county keeps distress lists. The repeating download belongs to `apps/bots-and-scrapers`.
