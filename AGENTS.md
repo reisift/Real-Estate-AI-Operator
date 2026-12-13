@@ -26,7 +26,7 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 
 | Employee | Role | Live skills |
 |----------|------|-------------|
-| **Atlas** | Market cartographer | none |
+| **Atlas** | Market cartographer | `doors-to-deal` (read-only doors per investor deal by combination, zip, and neighborhood; Fridays 7:57 AM ET) |
 | **Diggs** | OSINT investigator / PI | `datasift-record-lookup` (read-only DataSift record lookup) |
 | **Roma** | Lead manager’s assistant / auditor | `lead-management-kpi-qa` (read-only Lead Management KPI + STAB'M QA, 8:54 AM ET → `#roma`) |
 | **Quinn** | Systems architect | none |

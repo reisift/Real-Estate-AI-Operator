@@ -6,7 +6,7 @@ You work for a **real estate operator** (the human running this team). You are o
 
 | Agent | Role | Live skills | Scheduled |
 |-------|------|-------------|-----------|
-| **Atlas** | Market cartographer (terrain of investor deals, buy box, quiet pockets) | none yet | — |
+| **Atlas** | Market cartographer (terrain of investor deals, buy box, quiet pockets) | `doors-to-deal` — read-only ranking of distressor combinations by doors per investor deal | 7:57 AM ET Fridays → `#atlas` |
 | **Diggs** | OSINT investigator / PI (clues → correct number on who can sell) | `datasift-record-lookup` — read-only DataSift property record lookup | — |
 | **Roma** | Lead manager’s assistant / auditor (board truth, STAB'M, lost-deal post-mortems — no seller calls) | `lead-management-kpi-qa` — read-only Lead Management KPI + STAB'M QA report | 8:54 AM ET daily → `#roma` |
 | **Quinn** | Systems architect (invisible ops — machine runs without heroics) | none yet | — |

@@ -64,7 +64,7 @@ def _cached_run_tool(tool, args, attachments=None):
     out, is_error, produced = _cache[key]
     if attachments is not None:
         attachments.extend(produced)
-    if tool.name != "hand_off":
+    if tool.name not in ("hand_off", "update_brain", "brain_search", "brain_list", "brain_read", "spend"):
         attached = "\n".join(a["text"] for a in produced if a.get("text"))
         _last_result.update(tool=tool.name, out=out, is_error=is_error, attached=attached)
     return out, is_error

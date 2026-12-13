@@ -1,0 +1,28 @@
+# A/B test cases. Run: python scripts/ab_test_skill.py doors-to-deal
+# Rules for picking a model: reference/models.md
+agent: atlas
+tool: doors_to_deal
+
+# The script does the counting and writes the digest. The model under test writes one sentence on top.
+# Candidate: Artificial Analysis, 2026-12-11. Muse Ember 1.1 scores 40.8 at $0.08 per task.
+task_type: Writing that goes to a person (one line on top of a computed digest)
+baseline: anthropic:claude-sonnet-4-6
+candidates:
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: scheduled Friday run
+    mode: scheduled
+    expect_ok: true
+    checks:
+      - tool_called
+      - no_invented_numbers
+      - { max_chars: 300 }
+
+  - name: operator asks in chat
+    prompt: which distressor combinations are converting in Pinellas County, FL?
+    expect_ok: true
+    checks:
+      - tool_called
+      - no_invented_numbers
+      - { max_chars: 300 }

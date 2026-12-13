@@ -278,7 +278,45 @@ def _account_ops(agent: Agent) -> Tool:
     )
 
 
+def _doors_to_deal(agent: Agent) -> Tool:
+    script = agent.skills_dir / "doors-to-deal" / "scripts" / "doors_to_deal.py"
+
+    def run(args: dict) -> dict:
+        result = _load_module(script).run_safely(
+            county=str(args.get("county") or "").strip(), state=str(args.get("state") or "").strip())
+        digest = result.pop("digest", None)
+        if digest:
+            result["_attach_text"] = digest
+            result["note"] = (
+                "The operator already sees the full digest, posted under your reply. Your whole reply is ONE sentence, "
+                "under 200 characters. No list, no headings, no second paragraph. Do not call update_brain."
+            )
+        return result
+
+    return Tool(
+        name="doors_to_deal",
+        skill="doors-to-deal",
+        schema={
+            "name": "doors_to_deal",
+            "description": (
+                "Doors to Deal: for one US county, which distressor combinations, zips, and neighborhoods take the "
+                "fewest properties per investor sale over the last six months. Read-only, about a minute. The digest "
+                "posts automatically. With no county, runs the default county."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "county": {"type": "string", "description": "County name, e.g. Pinellas"},
+                    "state": {"type": "string", "description": "Two-letter state, e.g. FL"},
+                },
+            },
+        },
+        run=run,
+    )
+
+
 _ADAPTERS: dict[str, Callable[[Agent], Tool]] = {
+    "doors-to-deal": _doors_to_deal,
     "datasift-record-lookup": _record_lookup,
     "lead-management-kpi-qa": _lead_kpi_qa,
     "datasift-account": _account_ops,
