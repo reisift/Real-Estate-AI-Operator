@@ -57,8 +57,9 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 | `lead-manager-coach` | `skills/sales` | Roma | skill | Grades lead-manager calls. SiftPhone does not record calls yet |
 | `closer-coach` | `skills/sales` | Roma | skill | Grades closing calls. SiftPhone does not record calls yet |
 | `contractor-call-sheet` | `skills/sales` | Roma | skill | One-page call sheet from a vendor directory |
-| `buyer-prospector` | `skills/research` | Diggs | skill | Buyer list for a county. The nationwide CSV was left out |
+| `buyer-prospector` | `skills/research` | Diggs | skill | Buyer list for a county. Ships the nationwide buyers CSV, company buyers only |
 | `deep-prospecting` | `skills/research` | Diggs | skill | Heir research. SmartSkip, obituary pass, Tracerfy, Trestle. Not the county scraper |
+| `deep-prospecting-v4` | `skills/research` | Diggs | skill | Superseded by `deep-prospecting`. Kept so older runs and notes still resolve |
 | `probate-property-finder` | `skills/research` | Diggs | skill | Parcel for a named decedent. A browser step waits on the scraper app |
 | `estates-heirs-chain` | `skills/research` | Diggs | chain | Deceased owner through property, heirs, and contacts |
 | `phone-validator` | `skills/research` | Diggs | skill | Trestle phone scores, then DataSift phone tags |
