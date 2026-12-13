@@ -60,14 +60,21 @@ If you change scopes later, Slack asks you to **reinstall** the app. The bot tok
 
 ## 3. Make the channels and invite the app
 
-Create these channels (or use ones you have):
+Same layout as Discord: one team channel where all four work, plus **a separate channel for each employee**. That's five channels:
 
-| Channel | What it's for |
-|---|---|
-| `#ai-team` (or `#general`) | Main team chat. Name one employee and only they answer. Otherwise the whole room answers, Atlas first. `hello world` makes all four introduce themselves. |
-| `#atlas`, `#diggs`, `#roma`, `#quinn` | One-on-one with that employee. |
+| Channel | Who answers | What it's for |
+|---|---|---|
+| `#ai-team` (or `#general`) | **All four** | Team room. Name one employee (`atlas, …`) and only they answer. Otherwise the whole room answers, Atlas first. `hello world` makes all four introduce themselves. |
+| `#atlas` | Atlas only | One-on-one with Atlas. His Friday Doors to Deal posts here. |
+| `#diggs` | Diggs only | One-on-one with Diggs. Property record lookups. |
+| `#roma` | Roma only | One-on-one with Roma. Her daily KPI report posts here. |
+| `#quinn` | Quinn only | One-on-one with Quinn. |
 
-**Invite the app to every one of them.** In each channel, type `/invite @AI Team` and send it. The app only hears channels it's in. Public or private channels both work.
+Create each one: in the sidebar, **+** next to **Channels** → **Create a channel** → type the name → **Create**. Repeat until all five exist.
+
+**Invite the app to every one of them.** In each of the five channels, type `/invite @AI Team` and send it. The app only hears channels it's in, so a missed invite means that employee stays silent there. Public or private channels both work.
+
+Different names? Put each employee's channel in `channel:` in `agents/<name>/agent.yaml`, and in the schedule's `channel:` too if that employee has one.
 
 Newer Slack workspaces name the default channel `#all-<your-workspace>` instead of `#general`. To use a different name for the team chat, put it in `channels.yaml` under `team: channels:` ([`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md)).
 

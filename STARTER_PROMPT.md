@@ -40,7 +40,9 @@ Steps:
    any key. Run python scripts/catalog_doctor.py (names only).
 4. Set CHAT_PLATFORM in .env, then walk the matching guide:
    guides/HOW_TO_CREATE_THE_DISCORD_BOTS.md (invite ALL FOUR bots to #general
-   and to their own channels) or guides/HOW_TO_CREATE_THE_SLACK_APP.md.
+   and to their own channels) or guides/HOW_TO_CREATE_THE_SLACK_APP.md
+   (a team channel plus one channel per employee: #atlas, #diggs, #roma,
+   #quinn, with the app invited to all five).
    Confirm channels.yaml team chat includes general.
 5. Apply guides/MAKE_IT_YOURS.md → Roma's time/zone and Diggs test addresses
    (ask me for an address in my DataSift). Skip Fly app name unless deploying.
