@@ -1,6 +1,6 @@
 # DataSift API — shared reference (all agents)
 
-**Audience:** Atlas, Diggs, Roma, Quinn, and any future AI employee
+**Audience:** Atlas, Diggs, Reed, Roma, Quinn, and any future AI employee
 **Product:** DataSift (formerly REISift) is the **system of record** for this team. Any skill that touches customer or property data reads or writes through DataSift.
 
 ---
@@ -77,12 +77,12 @@ Writes the key is documented for (same spec, 2026-12-09). `datasift_account.py` 
 | File | What it does |
 |------|--------------|
 | `datasift_auth.py` | Reads `DATASIFT_API_KEY`, builds headers, holds the base URLs |
-| `datasift_crm.py` | Read-only CRM client: address autocomplete (records page), address search, record, messages, custom fields, SIFTline cards, activity, tasks |
-| `datasift_account.py` | The whole account, as functions. Counts, filter presets, lists, tags, records, SiftLine, tasks, custom fields, owners, deals, SiftMap, and any published route. Build new skills on this. Writes preview until `commit`; deletes and spending also need a confirm code in chat |
+| `datasift_account.py` | The one DataSift client. Counts, filter presets, lists, tags, records, message board, activity, SiftLine, tasks, custom fields, owners, deals, SiftMap, and any published route. `Account.request` is the HTTP call. Build new skills on this. Writes preview until `commit`; deletes and spending also need a confirm code in chat |
+| `owner_current.py` | Whether the owner already on a property is still the person in the row. Owner 1 plus the other deed names. Does not write. SiftFTM keeps a copy in its own `clients/` folder |
 | `datasift_catalog.json` | Every route DataSift publishes. Refresh: `python scripts/update_datasift_catalog.py` |
 | `throttle.py` | Human-paced gap between calls, shared across every client in a process |
 
-`datasift_crm.py` is still the read-only slice. SiftMap filters, presets, custom fields, and tasks are on the key (table above). Add the call on the shared client when a skill needs it. Do not add a second client that logs in.
+On a property already in the account, call `owner-current` before changing the owner. It compares the row's name to Owner 1 and to the other names on the deed (the property's `secondary_owners`, up to four, from SiftMap). A match on one of those, with the same mailing, means the owner is current: do not update, swap, or merge. A new mailing comes back as `lookup` until it has been checked against other owners. The catalog has no owner-by-mailing route, and no swap or merge route. Those choices are the screen's modal. Do not patch the owner in their place. The agent action is `owner-current` on `datasift_account`. Apps call `decide` in `owner_current.py`.
 
 ---
 
@@ -125,3 +125,5 @@ Rules: https://intercom.help/reisift/en/articles/17603450-understanding-property
 | 2026-12-04 | Clients trimmed to read-only `datasift_auth.py` + `datasift_crm.py` (API key only). SiftMap client removed until a skill needs it. |
 | 2026-12-09 | Spec re-checked. The key creates SiftMap filters, records filter presets, custom fields, tasks, and properties. Email, password, and JWT are not a credential. |
 | 2026-12-10 | `datasift_account.py` rebuilt as the shared library for the whole API. A preset is counted by reading it, compiling its filter, and asking the records page for the count. Bulk, dialer, SMS, and billing routes follow https://developers.datasift.ai/guides/acceptable-use |
+| 2026-12-13 | `owner_current.py`: before an owner write on a property already in the account, compare Owner 1 and the other deed names. No owner-by-mailing, swap, or merge route. |
+| 2026-12-14 | `datasift_crm.py` folded into `datasift_account.py`. One client per account. `Account.request` is the HTTP call. |

@@ -15,12 +15,12 @@ You need a Discord server you own. To make one: Discord → the **+** at the bot
    - **Reset Token** → **Copy**. Paste it into `.env` after `DISCORD_BOT_TOKEN_ATLAS=`. The token is only shown once; if you lose it, reset it again.
    - Scroll to **Privileged Gateway Intents** and turn on **Message Content Intent** → **Save Changes**. Without this, the bot comes online but never replies.
 3. Left menu → **Installation**: under Installation Contexts, tick **Guild Install** (and User Install), and set **Install Link** to **None** → **Save**.
-4. **General Information** → upload that employee's picture from [`avatars/`](../avatars/): `atlas.png`, `diggs.png`, `roma.png`, or `quinn.png`.
+4. **General Information** → upload that employee's picture from [`avatars/`](../avatars/): `atlas.png`, `diggs.png`, `roma.png`, or `quinn.png`. Reed has no portrait yet.
 
 ## 2. Invite it to your server
 
 1. Left menu → **OAuth2** → **URL Generator** → tick the scope **`bot`**.
-2. Tick these permissions (the same set on all four bots):
+2. Tick these permissions (the same set on all five bots):
 
    | Group | Permissions |
    |---|---|
@@ -39,8 +39,8 @@ Create these text channels in your server:
 
 | Channel | Who's in it | What it's for |
 |---|---|---|
-| `#general` | **All four bots** (required) | Team room. Untagged message → all four answer. `@Diggs` or "diggs, …" → only Diggs. `hello world` → all four introduce themselves. |
-| `#atlas`, `#diggs`, `#roma`, `#quinn` | That one bot | One-on-one with that employee. |
+| `#general` | **All five bots** (required) | Team room. Untagged message → all five answer. `@Diggs` or "diggs, …" → only Diggs. `hello world` → all five introduce themselves. |
+| `#atlas`, `#diggs`, `#reed`, `#roma`, `#quinn` | That one bot | One-on-one with that employee. |
 
 Invite every bot into `#general`. If a channel is private, open its settings → **Permissions** → add the bot(s).
 
@@ -51,7 +51,7 @@ In `.env`, keep `CHAT_PLATFORM=discord` (the default).
 ## 4. Check it
 
 1. Start the team: `python -m app.gateway` (your AI can run it).
-2. All four bots should show **online** in the member list.
+2. All five bots should show **online** in the member list.
 3. Type `hello world` in `#general`. All four introduce themselves in order.
 
 Employees wait for 4 seconds of quiet before answering, so you can send a few messages in a row and they're read as one.

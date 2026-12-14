@@ -48,7 +48,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-_BOT = Path(__file__).resolve().parents[4] / "apps" / "bots-and-scrapers" / "src"
+_BOT = Path(__file__).resolve().parents[4] / "apps" / "SiftFTM" / "src"
 sys.path.insert(0, str(_BOT))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dpd_live as D  # noqa: E402

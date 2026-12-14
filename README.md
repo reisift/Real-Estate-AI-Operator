@@ -1,11 +1,12 @@
 # Real Estate AI Operator
 
-Hire four AI employees — **Atlas, Diggs, Roma, Quinn** — talk to them in Discord (or Slack), and give them jobs against your **DataSift** account. Clone the repo, fill `.env`, say `hello world`, and the team is online. No reprogramming.
+Hire five AI employees — **Atlas, Diggs, Reed, Roma, Quinn** — talk to them in Discord (or Slack), and give them jobs against your **DataSift** account. Clone the repo, fill `.env`, say `hello world`, and the team is online. No reprogramming.
 
 | Employee | Job today |
 |---|---|
 | **Atlas** | Analysis. Blank slate until you add a skill. |
 | **Diggs** | Research. Live: `datasift-record-lookup` (read-only property record). |
+| **Reed** | Prospecting conversations. Blank slate until you add a skill. Practice stays in chat. |
 | **Roma** | Sales. Live: `lead-management-kpi-qa` every morning at 8:54 AM ET in `#roma`. |
 | **Quinn** | Operations. Blank slate until you add a skill. |
 
@@ -36,7 +37,7 @@ python scripts\catalog_doctor.py
 python -m app.gateway
 ```
 
-Fill `.env`: `ANTHROPIC_API_KEY`, `CHAT_PLATFORM=discord` plus the four `DISCORD_BOT_TOKEN_*`, and `DATASIFT_API_KEY` (put the same key in `REISIFT_API_KEY` if you will use the catalog). Keep `MEMORY_BUS=1` locally. Keys never go in chat — paste them into `.env` yourself. Fly: [`guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md`](guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md) sends `.env` through stdin without printing them.
+Fill `.env`: `ANTHROPIC_API_KEY`, `CHAT_PLATFORM=discord` plus the five `DISCORD_BOT_TOKEN_*`, and `DATASIFT_API_KEY` (put the same key in `REISIFT_API_KEY` if you will use the catalog). Keep `MEMORY_BUS=1` locally. Keys never go in chat — paste them into `.env` yourself. Fly: [`guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md`](guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md) sends `.env` through stdin without printing them.
 
 ---
 
@@ -97,10 +98,10 @@ python scripts\run_schedule_now.py --list
 
 One Discord application per employee. API: https://docs.discord.com/developers/reference
 
-1. [Discord Developer Portal](https://discord.com/developers/applications) → New Application four times: Atlas, Diggs, Roma, Quinn.
+1. [Discord Developer Portal](https://discord.com/developers/applications) → New Application five times: Atlas, Diggs, Reed, Roma, Quinn.
 2. Each app → **Bot** → Reset Token. Turn on **Message Content Intent**.
-3. OAuth2 → scope `bot`. Permissions integer `70643726273536` (optional threads: `70678086011904`). Invite all four.
-4. Channels `#atlas`, `#diggs`, `#roma`, `#quinn` (that bot only) and `#general` (every bot). Room names: `channels.yaml`.
+3. OAuth2 → scope `bot`. Permissions integer `70643726273536` (optional threads: `70678086011904`). Invite all five.
+4. Channels `#atlas`, `#diggs`, `#reed`, `#roma`, `#quinn` (that bot only) and `#general` (every bot). Room names: `channels.yaml`.
 
 Profile pictures: `avatars/*.png`. Set them on each Discord bot in the Developer Portal if you want.
 

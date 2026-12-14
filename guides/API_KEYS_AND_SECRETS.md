@@ -40,7 +40,7 @@ python scripts/catalog_doctor.py
 | Env var | Used by | Notes |
 |---------|---------|-------|
 | `CHAT_PLATFORM` | Gateway | `discord` (first) or `slack` |
-| `DISCORD_BOT_TOKEN_ATLAS` … `_QUINN` | Discord bots | One Discord app per employee |
+| `DISCORD_BOT_TOKEN_ATLAS` … `_QUINN`, plus `_REED` | Discord bots | One Discord app per employee |
 | `SLACK_BOT_TOKEN` | Slack posting | `xoxb-…` |
 | `SLACK_APP_TOKEN` | Slack Socket Mode | `xapp-…` with `connections:write` |
 

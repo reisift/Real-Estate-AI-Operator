@@ -105,13 +105,13 @@ An **app** is a bolt-on tool with one stated function. The agent calls it to exe
 |---|---|
 | SiftPhone | The phone. Twilio for the call, and later one text and a reply on that same account. Folder is `SiftStack/apps/SiftPhone` |
 | Smarter Contact | Not split out yet. Create a campaign. Reply on a campaign thread |
-| Bots / scrapers | Pull a county list once the script exists. No strategy inside it |
+| SiftFTM | The first-to-market page. Each pull, how many records were pulled, how many were added. Folder is `SiftStack/apps/SiftFTM` |
 
-SiftPhone is its own Fly app. The employee image is Python, so the phone cannot be a process on that app. Follow `SiftStack/apps/SiftPhone/SETUP.md`. A county scraper can be another machine on the employee Fly app. Keys live in `.env`. A person still approves a send. Build an app only after its function is one sentence a user can bolt on.
+SiftPhone is its own Fly app. SiftFTM is its own Fly app. The employee image is Python, so neither one is a process on that app. Follow `SiftStack/apps/SiftPhone/SETUP.md` and `SiftStack/apps/SiftFTM/SETUP.md`. Keys live in `.env`. A person still approves a send. Build an app only after its function is one sentence a user can bolt on.
 
 ### Name collision: “Fly app”
 
-In Fly docs, **app** means your cloud project name (`fly apps create …`). The employees share one of those. SiftPhone is a second one, with its own name. A county scraper can be another machine inside the employee Fly app. Neither of those is a skill.
+In Fly docs, **app** means your cloud project name (`fly apps create …`). The employees share one of those. SiftPhone is a second one, with its own name. SiftFTM is a third. None of those is a skill.
 
 ---
 

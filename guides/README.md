@@ -18,7 +18,7 @@ New? Open [`START_HERE.md`](../START_HERE.md) in the main folder.
 | [`SETUP_VS_CODE.md`](SETUP_VS_CODE.md) | Set up VS Code + Claude Code (recommended) |
 | [`SETUP_CLAUDE_DESKTOP.md`](SETUP_CLAUDE_DESKTOP.md) | Set up the Claude desktop app (Code tab) |
 | [`SETUP_CURSOR.md`](SETUP_CURSOR.md) | Set up Cursor |
-| [`HOW_TO_CREATE_THE_DISCORD_BOTS.md`](HOW_TO_CREATE_THE_DISCORD_BOTS.md) | Discord: create the four bots, invite them, make the channels |
+| [`HOW_TO_CREATE_THE_DISCORD_BOTS.md`](HOW_TO_CREATE_THE_DISCORD_BOTS.md) | Discord: create the five bots, invite them, make the channels |
 | [`HOW_TO_CREATE_THE_SLACK_APP.md`](HOW_TO_CREATE_THE_SLACK_APP.md) | Slack instead: one app from a manifest, two tokens, invite it to the channels |
 | [`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md) | Name the team chat, change an employee's channel, add a shared channel like `#marketing` (Discord or Slack) |
 | [`API_KEYS_AND_SECRETS.md`](API_KEYS_AND_SECRETS.md) | See every key, where it comes from, where it goes (Core / Communication / Skills / Apps) |
@@ -51,6 +51,8 @@ New? Open [`START_HERE.md`](../START_HERE.md) in the main folder.
 | [`reference/models.md`](../reference/models.md) | How each skill's AI model gets picked (A/B test rules) |
 | [`reference/cost-savings.md`](../reference/cost-savings.md) | What each skill saves vs Claude, updated automatically |
 | [`reference/datasift-api.md`](../reference/datasift-api.md) | DataSift API rules |
+| [`COUNTY_EDGE_CASES.md`](COUNTY_EDGE_CASES.md) | Traps to cover while building a county pull (probate, foreclosure). The record shape stays on the entry page |
+| [`DIGGS_FTM_UPLOAD.md`](DIGGS_FTM_UPLOAD.md) | Spreadsheet upload: confirm the list and the county, then where each row lands |
 | [`AGENTS.md`](../AGENTS.md) | The AI's instruction file (`CLAUDE.md` points here) |
 | [`START_HERE.md`](../START_HERE.md) | Human tutorial — open this first |
 | [`TEAM.md`](../TEAM.md) | Who does what. Every employee reads it. |

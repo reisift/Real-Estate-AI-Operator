@@ -2,7 +2,7 @@
 
 Text a pile of records you already have. Older stacked data, not the fresh county notice.
 
-The marketing agent runs this. The schedule is that agent's. The records sit in one filter preset. A person approves the send. Which texting app executes is not settled. Ty and Tyler still have to name that function. Sift Phone for one text, Smarter Contact for a campaign, are the two on the table.
+The marketing agent runs this. The schedule is that agent's. The records sit in one filter preset. A person approves the send. The app is SiftSMS. A campaign goes through Smarter Contact. One text goes through Twilio, with smrtPhone optional.
 
 | Piece | What it does |
 |---|---|

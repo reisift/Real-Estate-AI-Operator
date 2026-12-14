@@ -1,6 +1,6 @@
 # How to create the Slack app
 
-Use this if your team chats in **Slack** instead of Discord. On Discord, each employee is a separate bot. On Slack, **one app** posts as all four employees, each with its own name and icon, so it reads like four teammates. About 10 minutes.
+Use this if your team chats in **Slack** instead of Discord. On Discord, each employee is a separate bot. On Slack, **one app** posts as all five employees, each with its own name and icon, so it reads like five teammates. About 10 minutes.
 
 You need a Slack workspace where you can install apps. On a company workspace, an admin may have to approve it; Slack tells you when you install.
 
@@ -60,19 +60,20 @@ If you change scopes later, Slack asks you to **reinstall** the app. The bot tok
 
 ## 3. Make the channels and invite the app
 
-Same layout as Discord: one team channel where all four work, plus **a separate channel for each employee**. That's five channels:
+Same layout as Discord: one team channel where all five work, plus **a separate channel for each employee**. That's six channels:
 
 | Channel | Who answers | What it's for |
 |---|---|---|
-| `#ai-team` (or `#general`) | **All four** | Team room. Name one employee (`atlas, …`) and only they answer. Otherwise the whole room answers, Atlas first. `hello world` makes all four introduce themselves. |
+| `#ai-team` (or `#general`) | **All five** | Team room. Name one employee (`atlas, …`) and only they answer. Otherwise the whole room answers, Atlas first. `hello world` makes all five introduce themselves. |
 | `#atlas` | Atlas only | One-on-one with Atlas. His Friday Doors to Deal posts here. |
 | `#diggs` | Diggs only | One-on-one with Diggs. Property record lookups. |
+| `#reed` | Reed only | One-on-one with Reed. Prospecting conversations. |
 | `#roma` | Roma only | One-on-one with Roma. Her daily KPI report posts here. |
 | `#quinn` | Quinn only | One-on-one with Quinn. |
 
-Create each one: in the sidebar, **+** next to **Channels** → **Create a channel** → type the name → **Create**. Repeat until all five exist.
+Create each one: in the sidebar, **+** next to **Channels** → **Create a channel** → type the name → **Create**. Repeat until all six exist.
 
-**Invite the app to every one of them.** In each of the five channels, type `/invite @AI Team` and send it. The app only hears channels it's in, so a missed invite means that employee stays silent there. Public or private channels both work.
+**Invite the app to every one of them.** In each of the six channels, type `/invite @AI Team` and send it. The app only hears channels it's in, so a missed invite means that employee stays silent there. Public or private channels both work.
 
 Different names? Put each employee's channel in `channel:` in `agents/<name>/agent.yaml`, and in the schedule's `channel:` too if that employee has one.
 

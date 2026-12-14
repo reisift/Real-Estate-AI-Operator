@@ -86,6 +86,7 @@ $$;
 insert into agents (name, cwd, display_name, slack_channel, description) values
   ('atlas', 'agents/atlas', 'Atlas', '#atlas', 'Analysis'),
   ('diggs', 'agents/diggs', 'Diggs', '#diggs', 'Research'),
+  ('reed',  'agents/reed',  'Reed',  '#reed', 'Prospecting'),
   ('roma',  'agents/roma',  'Roma',  '#roma', 'Sales Assistant'),
   ('quinn', 'agents/quinn', 'Quinn', '#quinn', 'Operations')
 on conflict (name) do update

@@ -121,15 +121,15 @@ Claude writes `output/best-lists-chain/<county>_<st>/buy_box.json` from step 1 a
 Doors per deal is how many houses on a list you market for each one an investor buys. Fewer is better. This keeps the County List Playbook's ladder current from your own key.
 
 ```
-python apps/bots-and-scrapers/src/dpd_live.py --fips 47093 --table
-python apps/bots-and-scrapers/src/dpd_live.py --fips 47093 --phase all
+python apps/SiftFTM/src/dpd_live.py --fips 47093 --table
+python apps/SiftFTM/src/dpd_live.py --fips 47093 --phase all
 ```
 
 Run the second form on the first run of each month: it also saves every list's members, so later sales can be matched to the lists that held them before they sold.
 
 - Doors are live counts. Market speed is the county's live investor purchases a month. Deals per list start on the published ladder, adjusted for today's speed, and move to the list's own measured rate as it earns sales. Every number says which it is.
 - It cannot add a record or spend anything.
-- The published ladder is read from the live County List Playbook first and falls back to the copy that ships in the SiftStack folder (`data/county_playbook/`, every county), so a page change or an outage never leaves this step without a ladder. `python apps/bots-and-scrapers/src/county_playbook.py show --county "<County>, <ST>"` prints the published work order on its own, with no key.
+- The published ladder is read from the live County List Playbook first and falls back to the copy that ships in the SiftStack folder (`data/county_playbook/`, every county), so a page change or an outage never leaves this step without a ladder. `python apps/SiftFTM/src/county_playbook.py show --county "<County>, <ST>"` prints the published work order on its own, with no key.
 - **In:** `fips`. **Out:** `output/dpd_live/<fips>/ladder.json` and `ladder.csv`; Claude copies the best lists, best first, to `best_lists.md` in the chain folder.
 - **Check:** each list's doors against the published number (a list that moved more than 25% is named). "The published ladder has no county" means no ladder for your county: go to step 4 with `--rank ai` if your account holds the county's AI add-on; with neither, build the list by hand in SiftMap (see Built in the app).
 - **Then:** the best lists decide step 4's ranking: the AI score, or the ladder's lists in work order.
@@ -231,7 +231,7 @@ It reads every record once and writes `output/agency_call_lists/<list>_Call_List
 
 - **KPIs:** `python skills/kpi-engine/scripts/pull_kpis.py --days 7 --xlsx` (on the key once the kpi-engine key-only release is in your copy; its `--help` then says so). It reports per caller and for the whole account.
 - **Leads by list:** kpi-engine does not split by list, so filter the list's records by the lead statuses in the app and count them.
-- **Doors per Deal:** `python apps/bots-and-scrapers/src/dpd_live.py --fips <fips> --table`, and `--phase all` on the first run of the month.
+- **Doors per Deal:** `python apps/SiftFTM/src/dpd_live.py --fips <fips> --table`, and `--phase all` on the first run of the month.
 - **The sold check:** in the app, filter the list's records by last sale date on or after the day you pulled it. Those are real sales: tag them `recently sold`, and the Recently Sold to Sold Status sequence sets them Sold. A sale dated before the pull is the owner's own purchase; never mark it sold.
 - **In:** the list and the week. **Out:** `weekly_<date>.md` in the chain folder.
 - **Check:** this week's numbers against last week's.

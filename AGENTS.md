@@ -28,11 +28,12 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 |----------|------|-------------|
 | **Atlas** | Market cartographer | `doors-to-deal` (read-only doors per investor deal by combination, zip, and neighborhood; Fridays 7:57 AM ET) |
 | **Diggs** | OSINT investigator / PI | `datasift-record-lookup` (read-only DataSift record lookup) |
+| **Reed** | Prospecting conversations | none yet (practice in chat; no text, call, or record write) |
 | **Roma** | Lead manager’s assistant / auditor | `lead-management-kpi-qa` (read-only Lead Management KPI + STAB'M QA, 8:54 AM ET → `#roma`) |
 | **Quinn** | Systems architect | none |
 
 - Chat: **Discord first**, Slack second (`CHAT_PLATFORM`; rooms in `channels.yaml`).
-- `#general` (team room): all four bots. Untagged → the whole room answers (Atlas first, then a short disagree pass). `@Name` or "diggs, …" → that agent only. `how cool is DataSift` → pitch chain. `hello world` → intro chain.
+- `#general` (team room): all five bots. Untagged → the whole room answers (Atlas first, then a short disagree pass). `@Name` or "diggs, …" → that agent only. `how cool is DataSift` → pitch chain. `hello world` → intro chain.
 - Agents chat on **Anthropic**. After a skill tool runs, the skill's A/B-picked model writes the reply.
 - **DataSift** is the core API (`DATASIFT_API_KEY`; also set `REISIFT_API_KEY` to the same value for catalog skills).
 - Operator facts: `brain/` (from the interview). Agents also call `update_brain` to save durable facts they learn while working (stored in `kv_state`, not invented seller dossiers).
@@ -60,6 +61,8 @@ System prompt per agent: `agent.yaml` + root `TEAM.md` + brain (`brain/datasift/
 | `brain/interview.md` | First setup interview |
 | `scripts/catalog_doctor.py` | Which `.env` names are set (never prints values) |
 | `guides/README.md` | One guide per task — follow that guide when asked |
+| `guides/COUNTY_EDGE_CASES.md` | Building a county pull — probate and foreclosure traps, before the script |
+| `guides/DIGGS_FTM_UPLOAD.md` | Spreadsheet upload — confirm list and county, then where each row lands |
 | `guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md` | Private GitHub repo + Actions lint + Fly deploy |
 | `guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md` | Supabase + Fly for the employees |
 | `SiftStack/apps/SiftPhone/SETUP.md` | Phone app. After `START_HERE.md`, the AI creates the Supabase project, builds the database, then the Fly app |
@@ -67,6 +70,10 @@ System prompt per agent: `agent.yaml` + root `TEAM.md` + brain (`brain/datasift/
 | `internal/` (gitignored) | Tyler + Ty plan / not-added — do not commit |
 
 ---
+
+## County bots
+
+Building or fixing a user's county pull: read [`guides/COUNTY_EDGE_CASES.md`](guides/COUNTY_EDGE_CASES.md) for that list, then that county's `states/<state>/<county>/<county>_county.md`. Cover the edge cases. Append a fact that is true of this county only to that file. The record shape stays on the entry page linked from the edge-case guide. Do not copy one county's case-number format or document labels onto another county. Downloads are deleted by `states/keep.py`. `<county>_county.md` is what stays. A spreadsheet dropped for upload is [`guides/DIGGS_FTM_UPLOAD.md`](guides/DIGGS_FTM_UPLOAD.md), not the county scraper.
 
 ## Hard rules
 

@@ -1,6 +1,6 @@
 # Start here
 
-You're setting up four AI employees — **Atlas, Diggs, Roma, Quinn** — that work in your **DataSift** account and talk to you in **Discord** (first choice) or **Slack**. You don't need to code. Your AI assistant does the technical work while you paste keys and approve steps.
+You're setting up five AI employees — **Atlas, Diggs, Reed, Roma, Quinn** — that work in your **DataSift** account and talk to you in **Discord** (first choice) or **Slack**. You don't need to code. Your AI assistant does the technical work while you paste keys and approve steps.
 
 **The short version:** install the tools (step 1), get this folder (step 2), then **paste the starter prompt into your AI** (step 3). The AI walks you through everything after that. Already have this folder open in Claude or Cursor? Go straight to [step 3](#3-paste-the-starter-prompt).
 

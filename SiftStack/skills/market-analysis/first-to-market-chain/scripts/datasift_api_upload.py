@@ -131,7 +131,7 @@ def _budget():
     try:
         import sys
         from pathlib import Path
-        sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "apps" / "bots-and-scrapers" / "src"))
+        sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "apps" / "SiftFTM" / "src"))
         import ftm_budget
     except Exception:  # noqa: BLE001
         return None
@@ -541,7 +541,7 @@ def _appeared_ledger(warn: set):
     try:
         import sys
         from pathlib import Path
-        sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "apps" / "bots-and-scrapers" / "src"))
+        sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "apps" / "SiftFTM" / "src"))
         import ftm_intake
         if not ftm_intake.appeared_again_on():
             return None, ""

@@ -4,8 +4,8 @@ Generates full rehab budgets, wholetail comparisons, and project timelines.
 Regional pricing calibrated for Knoxville / East Tennessee market.
 
 Usage:
-  python apps/bots-and-scrapers/src/main.py rehab --address "123 Main St, Knoxville, TN 37918"
-  python apps/bots-and-scrapers/src/main.py rehab --address "123 Main St" --tier 2 --scope full --region knoxville
+  python apps/SiftFTM/src/main.py rehab --address "123 Main St, Knoxville, TN 37918"
+  python apps/SiftFTM/src/main.py rehab --address "123 Main St" --tier 2 --scope full --region knoxville
 """
 
 import logging

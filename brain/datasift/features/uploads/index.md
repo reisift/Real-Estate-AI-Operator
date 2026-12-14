@@ -31,6 +31,7 @@ Upload File > Add or Update > choose a list > add tags > upload > map the column
 - Only new addresses use property usage. Updating your own records is free.
 - If rows say **Not Uploaded**, open the breakdown. Usually it's a missing field or the usage limit.
 - Create a custom status **before** you upload records with it, or they come in with no status.
+- The address is already in the account? Do not assume the owner name in the file should replace Owner 1. Answer from [[datasift/features/owners-and-phonebook/owner-already-on-the-property]].
 
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles

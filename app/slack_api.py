@@ -1,5 +1,5 @@
 """Slack Web API as one agent. The whole team is one Slack app; every message goes out under the
-agent's own name and icon (scope chat:write.customize), so it reads like four teammates.
+agent's own name and icon (scope chat:write.customize), so it reads like five teammates.
 
 Implements the chat interface in app/chat.py (the Discord side is app/discord_api.py).
 """

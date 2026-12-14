@@ -38,7 +38,7 @@ same records.
 
 ## Tags and lists, by record type
 
-The formatter (`apps/bots-and-scrapers/src/datasift_formatter.py`) writes these. Foreclosures and probates carry the tag FTM, which is what
+The formatter (`apps/SiftFTM/src/datasift_formatter.py`) writes these. Foreclosures and probates carry the tag FTM, which is what
 the foreclosure and estate lane presets read. The other county record types carry Courthouse Data without FTM.
 
 | Record type | List | Tags |
@@ -57,7 +57,7 @@ Photo imports also carry `photo_import`. A record with a tax balance carries `ta
 
 ## Intake columns for csv-import
 
-`python apps/bots-and-scrapers/src/main.py csv-import --csv-path <file> --csv-county <County>` reads a CSV whose headers are these names.
+`python apps/SiftFTM/src/main.py csv-import --csv-path <file> --csv-county <County>` reads a CSV whose headers are these names.
 Rename an export's headers to match before you run it. Unknown headers are ignored.
 
 | Column | What goes in it |

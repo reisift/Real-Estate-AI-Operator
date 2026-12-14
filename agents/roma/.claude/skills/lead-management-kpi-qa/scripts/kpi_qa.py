@@ -39,9 +39,9 @@ CONFIG_PATH = SKILL_DIR / "config.json"
 
 def _find_repo_root() -> Path:
     for parent in Path(__file__).resolve().parents:
-        if (parent / "clients" / "datasift_crm.py").is_file():
+        if (parent / "clients" / "datasift_account.py").is_file():
             return parent
-    raise SystemExit("Could not find the repo's clients/ folder (datasift_crm.py).")
+    raise SystemExit("Could not find the repo's clients/ folder (datasift_account.py).")
 
 
 def _load_env(repo_root: Path) -> None:
@@ -61,8 +61,8 @@ _load_env(_REPO_ROOT)
 if str(_REPO_ROOT / "clients") not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT / "clients"))
 
+from datasift_account import Account, CRMError  # noqa: E402
 from datasift_auth import DataSiftAuthError  # noqa: E402
-from datasift_crm import CRMClient, CRMError  # noqa: E402
 from throttle import Throttle  # noqa: E402
 
 LOOKBACK_DAYS = 30
@@ -177,7 +177,7 @@ class Resolver:
 
 class Puller:
     def __init__(self) -> None:
-        self.crm = CRMClient(Throttle(min_ms=300, max_ms=380))
+        self.account = Account(throttle=Throttle(min_ms=300, max_ms=380))
         self.calls = Counter()
         self.errors: list[str] = []
 
@@ -185,10 +185,10 @@ class Puller:
         for attempt in range(MAX_RETRIES):
             try:
                 if body is not None:
-                    return self.crm._request(
+                    return self.account.request(
                         "/api/internal/" + path, method="POST", body=body, method_override="GET"
                     )
-                return self.crm._request("/api/internal/" + path, params=params)
+                return self.account.request("/api/internal/" + path, params=params)
             except CRMError as e:
                 if "HTTP 429" in str(e) and attempt < MAX_RETRIES - 1:
                     time.sleep(1.5 * (attempt + 1))

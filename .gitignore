@@ -24,6 +24,9 @@ SiftStack/output/
 ab-testing/
 .DS_Store
 .cursor/
+
+# Session wrap command. Writes to Tyler's brain. Not for student clones.
+.claude/commands/wrap.md
 .ruff_cache/
 
 # Database: GitHub gets supabase/schema.sql only (empty tables). Never a live dump,

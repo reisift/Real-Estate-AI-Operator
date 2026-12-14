@@ -34,7 +34,7 @@ person to release.
 
 - **The SiftStack folder** (the starter folder or a clone of the repo). Run each command from that
   folder. Upload and layout scripts are `scripts/` in this skill. The county pull is
-  `apps/bots-and-scrapers/src/`. Phone tiers are `skills/research/phone-validator/scripts/`.
+  `apps/SiftFTM/src/`. Phone tiers are `skills/research/phone-validator/scripts/`.
   Every key goes in `.env` at the SiftStack root. Install the packages once:
   `pip install -r requirements.txt`.
 - **Your DataSift Open API key** as `REISIFT_API_KEY` in `.env`. An account admin makes it in DataSift
@@ -64,7 +64,7 @@ person to release.
 | `ANTHROPIC_API_KEY` | the photo and PDF parse, when the student is reading their own files | billed by Anthropic per use; an OpenRouter key alone does not parse photos |
 | Tesseract OCR (a free program) | reading photos and scanned PDFs the student already has | free |
 
-The repeating county download is `apps/bots-and-scrapers`. Every operator's notice site is different. They find their own office and page (`first-market-county-data`), then that pull is their app. Do not hand them a Tennessee notice login, a Knox deed login, Smarty, or Dropbox as the way this chain runs.
+The repeating county download is `apps/SiftFTM`. Every operator's notice site is different. They find their own office and page (`first-market-county-data`), then that pull is their app. Do not hand them a Tennessee notice login, a Knox deed login, Smarty, or Dropbox as the way this chain runs.
 
 ## Parameters
 
@@ -94,8 +94,8 @@ confirmed on a live page and the rest are marked verify locally. A copy for ever
 folder. The account setup chain's step 2 saves it; if that has not run for this county:
 
 ```bash
-python apps/bots-and-scrapers/src/county_playbook.py save --county "<County>, <ST>"     # four files, no key, works offline
-python apps/bots-and-scrapers/src/county_playbook.py check --county "<County>, <ST>"    # opens each source link once
+python apps/SiftFTM/src/county_playbook.py save --county "<County>, <ST>"     # four files, no key, works offline
+python apps/SiftFTM/src/county_playbook.py check --county "<County>, <ST>"    # opens each source link once
 ```
 
 Then work `ftm_research.md` from that folder top to bottom with the `first-market-county-data` skill: confirm each
@@ -129,10 +129,10 @@ PowerShell run `$env:SIFTSTACK_OUTPUT_DIR = "output/first-to-market-chain/intake
 **a. The county's own list.** This is the scraper app, not a step you run from a shared Tennessee
 subscription. `first-market-county-data` names the office and the page for this county. The student
 gets access themselves (open page, account, records request, or a subscription they buy). The first
-working pull can be written with them. After that, `apps/bots-and-scrapers` runs that same pull on a
+working pull can be written with them. After that, `apps/SiftFTM` runs that same pull on a
 schedule. No agent in the loop. The file it writes uses the columns in `references/upload-layout.md`.
 
-`apps/bots-and-scrapers/src/` is one operator's finished Tennessee notice pull and Knox deed pull.
+`apps/SiftFTM/src/` is one operator's finished Tennessee notice pull and Knox deed pull.
 Use it as the shape of a finished script. Do not point a student at those logins, and do not add
 their keys to `.env`.
 
@@ -140,13 +140,13 @@ When the student already has a CSV from their source, rename the headers to the 
 `references/upload-layout.md`, then:
 
 ```bash
-python apps/bots-and-scrapers/src/main.py csv-import --csv-path <file.csv> --csv-county <County> --skip-obituary --include-entities
+python apps/SiftFTM/src/main.py csv-import --csv-path <file.csv> --csv-county <County> --skip-obituary --include-entities
 ```
 
 **b. Courthouse terminal photos.** One folder per county and record type, JPG or PNG only.
 
 ```bash
-python apps/bots-and-scrapers/src/main.py photo-import --folder <photos> --photo-county <County> --photo-type eviction --photo-date 2026-11-20 --skip-obituary --include-entities
+python apps/SiftFTM/src/main.py photo-import --folder <photos> --photo-county <County> --photo-type eviction --photo-date 2026-11-20 --skip-obituary --include-entities
 ```
 
 - `--photo-type` is one of foreclosure, tax_sale, tax_delinquent, probate, eviction, code_violation, divorce.
@@ -159,13 +159,13 @@ python apps/bots-and-scrapers/src/main.py photo-import --folder <photos> --photo
   respondent and a code violation's deadline: add the ones you need in step 3.
 - Probate photos: the import drops a probate whose house it cannot find, and its house lookup is Knox only. Read
   probate photos in the session into step 3's probate list instead.
-- Optional Dropbox folder: `python apps/bots-and-scrapers/src/main.py dropbox-watch --max-polls 1 --no-delete`, with the folders laid out
+- Optional Dropbox folder: `python apps/SiftFTM/src/main.py dropbox-watch --max-polls 1 --no-delete`, with the folders laid out
   as `<root>/<County>/<type>/photo.jpg`. You MUST NOT start the watcher before the same county and type went
   through `photo-import` cleanly, because it uploads every batch straight to DataSift with no dry run, buys a
   Tracerfy trace for every record when `TRACERFY_API_KEY` is set, runs the import's obituary step whenever an
   Anthropic key is set, and deletes the photos unless `--no-delete` is passed.
 
-**c. Scanned PDFs.** `python apps/bots-and-scrapers/src/main.py pdf-import --pdf-path <file.pdf> --pdf-county <County> --pdf-date <date>`
+**c. Scanned PDFs.** `python apps/SiftFTM/src/main.py pdf-import --pdf-path <file.pdf> --pdf-county <County> --pdf-date <date>`
 (without an Anthropic key it reads the rows by pattern only). It reads Knox and Blount tax sale lists only: every
 row needs a dashed parcel id, every row comes out as a Tennessee tax sale, and the city defaults to Knoxville or
 Maryville. Any other PDF: read the pages in the session into the upload layout.
@@ -354,7 +354,7 @@ preset counting them; probates waiting for the estates chain; nothing texted or 
 
 **On a schedule.** Once two runs come out clean:
 
-- The Tennessee notice pull: `python apps/bots-and-scrapers/src/ftm_runner.py --stages notices --commit` once a day, early, from your
+- The Tennessee notice pull: `python apps/SiftFTM/src/ftm_runner.py --stages notices --commit` once a day, early, from your
   computer's scheduler (Task Scheduler on Windows, cron on Mac or Linux) or a Claude Code routine (`/schedule`).
 - Photos, PDFs and exports: as they come in, by hand in a session.
 - Knox reference pulls: daily, so no condemnation agenda is missed.

@@ -11,7 +11,7 @@ Your county's notices: foreclosure, probate, tax, eviction, code, divorce.
 | Piece | What it does |
 |---|---|
 | Skill `first-market-county-data` | Which office and which page |
-| App `bots-and-scrapers` | The bot for that page. You build it once. Then it runs |
+| App `SiftFTM` | The bot for that page. You build it once. Then it runs |
 | `add-one` or `add-bulk` | Puts the file on the records page. Check `in-account` first so an address you already have is not a second record |
 
 ## SiftMap

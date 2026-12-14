@@ -34,9 +34,9 @@ PORTAL_URL = "https://developers.datasift.ai/"
 
 def _find_repo_root() -> Path:
     for parent in Path(__file__).resolve().parents:
-        if (parent / "clients" / "datasift_crm.py").is_file():
+        if (parent / "clients" / "datasift_account.py").is_file():
             return parent
-    raise SystemExit("Could not find the repo's clients/ folder (datasift_crm.py).")
+    raise SystemExit("Could not find the repo's clients/ folder (datasift_account.py).")
 
 
 def _load_env(repo_root: Path) -> None:
@@ -59,8 +59,8 @@ _load_env(_REPO_ROOT)
 if str(_REPO_ROOT / "clients") not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT / "clients"))
 
-from datasift_auth import DataSiftAuthError  # noqa: E402
-from datasift_crm import CRMClient, CRMError, extract_insights_from_messages  # noqa: E402
+from datasift_account import Account, CRMError, DataSiftAuthError  # noqa: E402
+from insights import extract_insights_from_messages  # noqa: E402
 
 
 # ── small helpers ─────────────────────────────────────────────────────────────
@@ -170,22 +170,13 @@ def _address_attempts(address: str) -> list[str]:
     return attempts
 
 
-def _search(crm: CRMClient, address: str) -> list[dict]:
-    """Records-page autocomplete (what's actually in the account); falls back to the
-    property search if autocomplete is unavailable. The caller then pulls the record by uuid."""
-    attempts = _address_attempts(address)
-    try:
-        for attempt in attempts:
-            results = crm.autocomplete(attempt)
-            if results:
-                return results
-        return []
-    except CRMError:
-        for attempt in attempts:
-            results = crm.search_by_address(attempt, limit=10)
-            if results:
-                return results
-        return []
+def _search(account: Account, address: str) -> list[dict]:
+    """Records already in the account. Tries the typed address, then shorter forms of it."""
+    for attempt in _address_attempts(address):
+        results = account.find_record(attempt)
+        if results:
+            return results
+    return []
 
 
 def _match_summary(row: dict) -> dict:
@@ -269,13 +260,13 @@ def _messages(raw: list[dict], limit: int) -> list[dict]:
     ]
 
 
-def _custom_fields(crm: CRMClient, raw: list[dict], errors: dict) -> list[dict]:
+def _custom_fields(account: Account, raw: list[dict], errors: dict) -> list[dict]:
     out = []
     for item in raw:
         field = item.get("custom_field") or {}
         value = _safe(
             errors, "custom_field_labels",
-            lambda item=item: crm.resolve_custom_field_value(item),
+            lambda item=item: account.label_field(item),
             item.get("value"),
         )
         if value in (None, ""):
@@ -337,14 +328,14 @@ def build_dossier(
     activity_limit: int,
     include_raw: bool,
 ) -> tuple[dict, int]:
-    crm = CRMClient()
+    account = Account()
     errors: dict[str, str] = {}
     other_matches: list[dict] = []
 
     if uuid:
         chosen_uuid = uuid
     else:
-        results = _search(crm, address or "")
+        results = _search(account, address or "")
         if not results:
             return {
                 "found": False,
@@ -352,19 +343,20 @@ def build_dossier(
                 "note": "No CRM record matched. Ask the operator for the exact street address "
                         "as it appears in DataSift, or the record UUID.",
             }, 3
-        chosen = CRMClient.pick_best(results)
+        with_status = [r for r in results if r.get("status")]
+        chosen = with_status[0] if with_status else results[0]
         chosen_uuid = chosen["uuid"]
         other_matches = [_match_summary(r) for r in results if r.get("uuid") != chosen_uuid]
 
-    detail = crm.get_record(chosen_uuid)
+    detail = account.record(chosen_uuid)
 
-    raw_messages = _safe(errors, "messages", lambda: crm.get_messages(chosen_uuid), [])
-    raw_fields = _safe(errors, "custom_fields", lambda: crm.get_custom_fields(chosen_uuid), [])
-    raw_cards = _safe(errors, "pipeline_cards", lambda: crm.get_cards(chosen_uuid), [])
-    raw_tasks = _safe(errors, "open_tasks", lambda: crm.get_tasks(chosen_uuid, completed=False), [])
+    raw_messages = _safe(errors, "messages", lambda: account.record_notes(chosen_uuid, limit=999), [])
+    raw_fields = _safe(errors, "custom_fields", lambda: account.record_fields(chosen_uuid), [])
+    raw_cards = _safe(errors, "pipeline_cards", lambda: account.record_cards(chosen_uuid), [])
+    raw_tasks = _safe(errors, "open_tasks", lambda: account.record_tasks(chosen_uuid, completed=False), [])
     raw_activity = _safe(
         errors, "activity",
-        lambda: crm.get_activity_log(chosen_uuid, limit=max(activity_limit, 20), max_pages=1),
+        lambda: account.record_log(chosen_uuid, limit=max(activity_limit, 20)),
         [],
     )
 
@@ -392,7 +384,7 @@ def build_dossier(
         "insights": extract_insights_from_messages(raw_messages),
         "message_count": len(raw_messages),
         "messages": _messages(raw_messages, message_limit),
-        "custom_fields": _custom_fields(crm, raw_fields, errors),
+        "custom_fields": _custom_fields(account, raw_fields, errors),
         "recent_activity": activity,
         "other_matches": other_matches,
         "errors": errors,

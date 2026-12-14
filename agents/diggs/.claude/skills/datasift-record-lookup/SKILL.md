@@ -30,7 +30,7 @@ missing, check the CRM spec:
 - Docs: https://developers.datasift.ai/apis/datasift (Properties section)
 - Raw spec: https://developers.datasift.ai/_bundle/apis/datasift.json?download
 
-If the portal disagrees with `clients/datasift_crm.py` or this file, the portal
+If the portal disagrees with `clients/datasift_account.py` or this file, the portal
 wins. Report the mismatch in your reply so the operator can get the client fixed.
 Shared rules: `reference/datasift-api.md`.
 

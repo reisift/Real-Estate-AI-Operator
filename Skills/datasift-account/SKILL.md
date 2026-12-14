@@ -59,6 +59,20 @@ Titles work wherever an id does. If two things share a title, the tool lists bot
 - Say the number the tool returned. If there is a `warning`, say that too: DataSift ignores a filter it does not know, which makes a count too high.
 - To build a new filter, read a preset that is close with `filter-preset` and copy its shape. Test it with `check-filter`.
 
+## Owner already on a record
+
+Any upload, not only probate. Before you change the owner on a property that is already in the account, call `owner-current` with the property and the name on the row. It reads Owner 1 and the other names on the deed (`secondary_owners`, up to four). It does not write.
+
+| It returns | You do |
+|---|---|
+| `current` | Leave the owner. Lists, tags, notes, and fields can still go on the property. A name that misses Owner 1 but matches Owner 2, 3, 4, or 5, with the same mailing, is `current`. |
+| `lookup` | Stop. The mailing has to be checked, and the catalog has no owner-by-mailing route. Do not call `update-owner`. |
+| `modal` | Stop. That mailing is already on another owner. The screen asks swap or merge. Tell the operator. |
+| `update` | The name is Owner 1 and `mailing_taken` was `free`. Then `update-owner` is the write. |
+| `swap` | The name is not on the deed and the mailing is free. There is no swap route. Tell the operator. Do not patch the owner. |
+
+Pass `mailing_taken` only after a real check: `free`, or the uuid of the owner who already has that mailing. Omitting it is what makes a mailing change come back as `lookup`.
+
 ## Do not
 
 - Invent a field, list, tag, column, or filter the tool did not return.

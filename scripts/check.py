@@ -407,14 +407,21 @@ def check_account_library() -> None:
                    "filters": {"must": {"skiptraced": 0}}, "filter_data": {"filters": {"beds_min": 3}}, "columns": [{"uuid": uid, "title": "New"}]}
             return {"count": 10 if as_get else 99 if path.endswith("/property/") else 1, "results": [row], **row}
 
+        def request(self, path, *, method="GET", body=None, params=None, method_override=None, timeout=20.0):
+            return self._call(
+                "GET" if method_override == "GET" else method,
+                path,
+                body=body,
+                params=params,
+                as_get=bool(method_override),
+            )
+
     values = {"preset": "Hot", "folder": "Hot", "list": "Hot", "tag": uid, "record": uid, "records": uid, "address": "1 Main",
               "filters": {"must": {"any_lists": ["Hot"]}}, "must": {"any_tags": ["Hot"]}, "fields": {"title": "x"},
               "values": {"Notice": "x"}, "property_id": "5", "day": "2026-12-09", "body": {"address": {"street": "1 Main St"}}, "query": {"filters": {"x": 1}},
               "filter_data": {"x": 1}, "phones": "8655550100", "hotness": 3, "words": "task",
               "method": "GET", "path": "/api/internal/list/"}
     fake = Fake()
-    fake.crm.autocomplete = lambda address: []
-    fake.crm._request = lambda path, **kw: fake._call("GET", path)
     reads = {"/api/internal/property/skip-trace/", "/api/internal/property/visual-distress/"}  # dry_run only
     for name, spec in lib.ACTIONS.items():
         sent.clear()

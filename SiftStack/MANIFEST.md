@@ -35,8 +35,10 @@ Skip trace is DataSift's own skip trace on the records in the preset. It is a jo
 
 | App | What it is |
 |---|---|
-| `apps/bots-and-scrapers` | The county bot. Example pull and notes are in that folder (`src/`, `county-data.md`, `scraping-infra.md`). Used by county first-to-market |
-| `apps/sms` | Texting, still one folder. Function is not split yet. Ty and Tyler name the functions before this is bolted on. A person approves every send |
+| `apps/SiftFTM` | SiftFTM. The first-to-market app: the page of runs, its own Supabase project, its own Fly app. County scripts stay in `src/`. Follow `SETUP.md` |
+| `apps/SiftDeep` | SiftDeep. One address at a time, already in DataSift. County file, obituary, person, relatives. The breakdown goes on the record's message board. Own Supabase project for the queue, own Fly app for the page. Follow `SETUP.md` |
+| `apps/SiftSMS` | SiftSMS. Bulk campaigns through Smarter Contact, and one text through Twilio with smrtPhone optional. A person approves every send. Own Fly app and own Supabase project. The folder still runs on a local SQLite file. Follow `START_HERE.md` |
+| `apps/SiftEmail` | SiftEmail. Cold email campaigns through Instantly. One-off email stays Gmail. Not cleaned up yet. Follow `START_HERE.md` |
 | `apps/SiftPhone` | SiftPhone. After `START_HERE.md`, the AI creates the Supabase project, builds the database, then the Fly app. Follow `SETUP.md`. Click-to-call is Settings, Chrome |
 
 ## Where the files sit
@@ -45,6 +47,7 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 
 | Skill | Path | Fits | Kind | What it does |
 |---|---|---|---|---|
+| `dream-100` | `skills/market-analysis` | Atlas | skill | Rank records already in the account and attach the top rows to a Dream 100 list. Catalog only until it is ported |
 | `first-market-county-data` | `skills/market-analysis` | Atlas | skill | Where a county keeps probate, foreclosure, tax, eviction, and code lists, and how to normalize them. Stops at the raw list |
 | `comp-package` | `skills/sales` | Roma | skill | Boundary-filtered comps workbook |
 | `real-estate-comping` | `skills/sales` | Roma | skill | ARV and comps. Catalog only until it is ported and A/B tested |
@@ -58,7 +61,7 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 | `closer-coach` | `skills/sales` | Roma | skill | Grades closing calls. SiftPhone does not record calls yet |
 | `contractor-call-sheet` | `skills/sales` | Roma | skill | One-page call sheet from a vendor directory |
 | `buyer-prospector` | `skills/research` | Diggs | skill | Buyer list for a county. The nationwide CSV was left out |
-| `deep-prospecting` | `skills/research` | Diggs | skill | Heir research. SmartSkip, obituary pass, Tracerfy, Trestle. Not the county scraper |
+| `deep-prospecting` | `skills/research` | Diggs | skill | Heir research. SmartSkip, obituary pass, Tracerfy, Trestle. The queue and the writeback are `apps/SiftDeep` |
 | `probate-property-finder` | `skills/research` | Diggs | skill | Parcel for a named decedent. A browser step waits on the scraper app |
 | `estates-heirs-chain` | `skills/research` | Diggs | chain | Deceased owner through property, heirs, and contacts |
 | `phone-validator` | `skills/research` | Diggs | skill | Trestle phone scores, then DataSift phone tags |
@@ -73,9 +76,11 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 
 | App | Status | What a student does |
 |---|---|---|
-| `apps/sms` | Not wired | One folder until the functions are named. On the table: Sift Phone sends and replies to one text through Twilio. Smarter Contact is its own app, and its jobs are create a campaign and reply on that thread. The marketing agent owns the schedule and the preset |
+| `apps/SiftSMS` | Own Fly app, not set up | SiftSMS. Finish `START_HERE.md`. Bulk is Smarter Contact. One text is Twilio, smrtPhone optional. The breakdown posts on the record's message board. Supabase is not built yet |
+| `apps/SiftEmail` | Not cleaned up | SiftEmail. Cold email through Instantly. Finish is later. One-off email stays Gmail |
 | `apps/SiftPhone` | Own repo | Finish `START_HERE.md`, then ask the AI to set it up. Supabase project, then the database, then the Fly app. DataSift key and Twilio key in Connections. Call-coaching skills still wait on recordings |
-| `apps/bots-and-scrapers` | Not wired | Another machine on the same Fly app. The example pull and the how-to notes are in that folder. An AI session may write the Python once for a county site. After that the script just runs. No agent in the loop |
+| `apps/SiftFTM` | Own Fly app | SiftFTM. Finish `START_HERE.md`, then ask the AI to set it up. Supabase project, then the database, then the page, then the Fly app. The county pull posts each run to that page |
+| `apps/SiftDeep` | Own Fly app | SiftDeep. Follow `SETUP.md`. Supabase holds the queue (`supabase/siftdeep.sql`). Fly holds the page. The worker runs on the machine that can open the county site |
 
 ## Keys
 

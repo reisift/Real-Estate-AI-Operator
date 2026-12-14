@@ -7,7 +7,7 @@ from . import bus, chat
 from .channels import MENTION_TOKEN
 from .registry import load_agents
 
-CHAIN = ["atlas", "diggs", "roma", "quinn"]
+CHAIN = ["atlas", "diggs", "reed", "roma", "quinn"]
 
 _HELLO_TRIGGERS = (
     "hello world",

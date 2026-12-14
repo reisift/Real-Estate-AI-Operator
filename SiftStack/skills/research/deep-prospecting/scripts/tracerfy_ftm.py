@@ -12,10 +12,7 @@ the owner's name).
   python skills/research/deep-prospecting/scripts/tracerfy_ftm.py --list Probate --all --commit
   python skills/research/deep-prospecting/scripts/tracerfy_ftm.py --csv foreclosures.csv --commit
 
-THE MERGE GOES OVER THE API (build plan 5.5). api_intake.merge_phones finds each record by address, adds only the
-numbers the owner does not already have, counts the trace on the owner, and reads the first record back before the
-rest are written. It never creates a record. The browser wizard is still there behind --browser (or
-FTM_UPLOAD_BROWSER=1), for the team's own workstation only. --finish is the old name for --commit.
+Phone merge is the DataSift client (clients/datasift_account.py). This script no longer writes numbers back.
 
 Records still without a number after this are the deep prospecting queue (no phone, skip traced).
 """
@@ -37,20 +34,8 @@ COST_PER_RECORD = 0.02
 
 def merge(csv_path, tags: list, *, browser: bool = False, headed: bool = False, merger=None,
           list_name: str = "Foreclosure") -> dict:
-    """Merge a trace's phones into the existing records. API unless the wizard is asked for."""
-    import api_intake
-
-    if browser or api_intake.browser_wanted():
-        from sift_upload_wizard import run_upload   # staff-only: the old Playwright wizard, imported only when used
-        Path("output/_tracerfy_merge").mkdir(parents=True, exist_ok=True)
-        return {"route": "browser", "result": asyncio.run(run_upload(
-            csv_path, list_name, tags, existing_list=True, do_finish=True, headless=not headed,
-            shot_base="output/_tracerfy_merge/run"))}
-    with open(csv_path, encoding="utf-8") as fh:
-        rows = list(csv.DictReader(fh))
-    res = (merger or api_intake.merge_phones)(rows, commit=True, source_tag="Tracerfy",
-                                             list_name=list_name, tags=tags)
-    return {"route": "api", "result": res}
+    """Phone merge goes through the DataSift client."""
+    raise SystemExit("Phone merge goes through the DataSift client (clients/datasift_account.py).")
 
 
 def targets(a, api=None) -> list[dict]:
@@ -58,9 +43,7 @@ def targets(a, api=None) -> list[dict]:
     if a.csv:
         with open(a.csv, encoding="utf-8") as fh:
             return list(csv.DictReader(fh))
-    import api_intake
-    import datasift_api_upload as up
-    return api_intake.account_targets(api or up.Api(), a.list_name, no_phone_only=not a.all)
+    raise SystemExit("Reading a list off the account goes through the DataSift client (clients/datasift_account.py).")
 
 
 def to_notices(rows: list[dict], notice_type: str) -> tuple[list, list]:

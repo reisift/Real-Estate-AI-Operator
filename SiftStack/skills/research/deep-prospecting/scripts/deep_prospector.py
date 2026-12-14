@@ -11,7 +11,7 @@ Levels:
   4. Curative Title Work — PACER, title clouds, attorney referral
 
 Usage:
-  python apps/bots-and-scrapers/src/main.py deep-prospect --csv-path output/records.csv --depth 3
+  python apps/SiftFTM/src/main.py deep-prospect --csv-path output/records.csv --depth 3
 """
 
 import csv

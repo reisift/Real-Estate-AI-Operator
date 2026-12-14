@@ -11,7 +11,7 @@ This is the foundation other skills build on. API key only: no email, no passwor
     account.create_list("Hot Lists", commit=True)        # sent, then read back
 
 Reads run. Every write takes `commit=` and returns a preview until it is True.
-Anything without its own function: `account.api_search("phone tag")`, then `account.api_call(...)`.
+Anything without its own function: `account.request(path)` for a raw call, or `account.api_search` then `account.api_call` when it has to stay inside the published catalog.
 
 To add a function: write a method on Account and put @action above it. Quinn's tool and the command
 line pick it up by themselves. A write returns `self._write(...)`.
@@ -45,8 +45,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from datasift_auth import BASE_URLS, DataSiftAuthError, get_headers
-from datasift_crm import CRMClient, CRMError
-from throttle import DEFAULT_THROTTLE
+from throttle import DEFAULT_THROTTLE, Throttle
 
 PORTAL_URL = "https://developers.datasift.ai/"
 SIFTMAP_FILTERS = Path(__file__).resolve().parents[1] / "reference" / "siftmap-filters.md"
@@ -302,10 +301,53 @@ def map_filter_body(*, name: str, filter_data: dict, description: str = "", auto
 
 # ── the account ──────────────────────────────────────────────────────────────
 
+class CRMError(RuntimeError):
+    pass
+
+
 class Account:
-    def __init__(self) -> None:
-        self.crm = CRMClient()
+    """One DataSift account. Other scripts construct this and call its methods."""
+
+    def __init__(self, throttle: Throttle | None = None) -> None:
+        self._base = BASE_URLS["api"]
+        self._throttle = throttle if throttle is not None else DEFAULT_THROTTLE
         self._cache: dict[str, list] = {}
+        self._cf_schema_cache: list[dict] | None = None
+        self._cf_option_lookup: dict | None = None
+
+    def request(
+        self,
+        path: str,
+        *,
+        method: str = "GET",
+        body: dict | None = None,
+        params: dict | None = None,
+        method_override: str | None = None,
+        timeout: float = 20.0,
+    ) -> Any:
+        """One HTTP call on the CRM base. Named methods and _call sit on this."""
+        self._throttle.wait()
+
+        url = self._base + path
+        if params:
+            url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
+
+        content_type = "application/json" if body is not None else None
+        headers = get_headers(content_type=content_type, method_override=method_override)
+        data = json.dumps(body).encode() if body is not None else None
+
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read()
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as e:
+            body_txt = e.read().decode("utf-8", "replace")[:400]
+            if e.code == 401:
+                raise DataSiftAuthError(f"DataSift rejected the API key on {method} {path}. {body_txt}") from e
+            raise CRMError(f"HTTP {e.code} on {method} {path}: {body_txt}") from e
+        except urllib.error.URLError as e:
+            raise CRMError(f"Network error on {method} {path}: {e}") from e
 
     # plumbing
 
@@ -317,8 +359,8 @@ class Account:
             try:
                 if base == "map":
                     return self._map(path, method=method, body=body, params=params)
-                return self.crm._request(path, method=method, body=body, params=params,
-                                         method_override="GET" if as_get else None, timeout=60)
+                return self.request(path, method=method, body=body, params=params,
+                                    method_override="GET" if as_get else None, timeout=60)
             except CRMError as e:
                 text = str(e)
                 if "HTTP 402" in text:
@@ -341,7 +383,7 @@ class Account:
         return self._call("GET", path, params=params)
 
     def _map(self, path: str, *, method: str = "GET", body: dict | None = None, params: dict | None = None) -> Any:
-        DEFAULT_THROTTLE.wait()
+        self._throttle.wait()
         url = BASE_URLS["map"] + path
         if params:
             url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
@@ -434,7 +476,7 @@ class Account:
         record = str(record or "").strip()
         if UUID.match(record):
             return record
-        hits = [r for r in self.crm.autocomplete(record) if isinstance(r, dict)]
+        hits = [r for r in self._autocomplete(record) if isinstance(r, dict)]
         if len(hits) == 1 and hits[0].get("uuid"):
             return hits[0]["uuid"]
         if hits:
@@ -540,9 +582,28 @@ class Account:
         count, rows = self._search(ready, limit=min(int(limit), 100), offset=int(offset), ordering=ordering)
         return {"count": count, "shown": len(rows), "records": [_record(r) for r in rows], **warning}
 
+    def _autocomplete(self, address: str) -> list[dict]:
+        """Records already in the account whose stored address starts with this fragment."""
+        resp = self.request(f"{API}/property/autocomplete/", params={"address": address})
+        return resp.get("results") or resp.get("data") or []
+
+    def _search_address(self, address: str, *, limit: int = 10) -> list[dict]:
+        body = {
+            "limit": limit,
+            "offset": 0,
+            "ordering": "-list_count",
+            "query": {"must": {"property_type": "clean", "search": f"address_prefix:{address}"}},
+        }
+        resp = self.request(f"{API}/property/", method="POST", body=body, method_override="GET")
+        return resp.get("results") or resp.get("data") or []
+
     @action("find-record", "Records", "Find records in the account by address")
     def find_record(self, address: str) -> list[dict]:
-        return [_record(r) for r in self.crm.autocomplete(address)[:10]]
+        try:
+            rows = self._autocomplete(address)
+        except CRMError:
+            rows = self._search_address(address, limit=10)
+        return [_record(r) for r in (rows or [])[:10]]
 
     @action("record", "Records", "One record in full. record is an address or uuid, here and below")
     def record(self, record: str) -> dict:
@@ -550,32 +611,80 @@ class Account:
 
     @action("record-notes", "Records", "The message board on a record")
     def record_notes(self, record: str, limit: int = 25) -> list[dict]:
-        return self.crm.get_messages(self.resolve_record(record), limit=int(limit))
+        resp = self.request(
+            f"{API}/property/{self.resolve_record(record)}/message/",
+            params={"limit": int(limit), "offset": 0, "ordering": "-created"},
+        )
+        return resp.get("results", [])
 
     @action("record-log", "Records", "What changed on a record")
     def record_log(self, record: str, limit: int = 50) -> list[dict]:
-        return self.crm.get_activity_log(self.resolve_record(record), limit=min(int(limit), 100), max_pages=1)
+        resp = self.request(
+            f"{API}/property/{self.resolve_record(record)}/logs/",
+            params={"limit": min(int(limit), 100), "offset": 0},
+        )
+        return resp.get("results") or resp.get("data") or []
 
     @action("record-fields", "Records", "Custom field values on a record")
     def record_fields(self, record: str) -> list[dict]:
-        return self.crm.get_custom_fields(self.resolve_record(record))
+        resp = self.request(
+            f"{API}/property/{self.resolve_record(record)}/custom-field/",
+            params={"limit": 1000, "offset": 0},
+        )
+        return resp.get("results", [])
+
+    def label_field(self, item: dict) -> str:
+        """The value a person sees. A select field stores an option uuid."""
+        field = item.get("custom_field") or {}
+        value = item.get("value")
+        if value is None or value == "":
+            return ""
+        if field.get("field_type") == "select":
+            return self._option_labels().get(str(value), str(value))
+        return str(value)
+
+    def _option_labels(self) -> dict:
+        if self._cf_option_lookup is None:
+            if self._cf_schema_cache is None:
+                resp = self.request(f"{API}/custom-fields/", params={"limit": 500})
+                self._cf_schema_cache = resp.get("results", [])
+            lookup: dict = {}
+            for field in self._cf_schema_cache:
+                for opt in field.get("options") or []:
+                    if opt.get("uuid") and opt.get("label"):
+                        lookup[opt["uuid"]] = opt["label"]
+            self._cf_option_lookup = lookup
+        return self._cf_option_lookup
 
     @action("record-cards", "Records", "Which SiftLine boards a record is on")
     def record_cards(self, record: str) -> list[dict]:
-        return self.crm.get_cards(self.resolve_record(record))
+        resp = self.request(
+            f"{API}/siftline/property/{self.resolve_record(record)}/card/",
+            params={"limit": 100, "offset": 0},
+        )
+        return resp.get("results", [])
 
     @action("record-tasks", "Records", "Tasks on a record")
-    def record_tasks(self, record: str) -> list[dict]:
-        return self.crm.get_tasks(self.resolve_record(record))
+    def record_tasks(self, record: str, completed: bool | None = None) -> list[dict]:
+        params: dict[str, Any] = {
+            "property": self.resolve_record(record),
+            "limit": 100,
+            "offset": 0,
+            "ordering": "-created",
+        }
+        if completed is not None:
+            params["completed"] = 1 if completed else 0
+        resp = self.request(f"{API}/task/", params=params)
+        return resp.get("results", [])
 
     @action("statuses", "Records", "Property statuses in the account")
     def statuses(self) -> list[dict]:
         return _rows(self._get(f"{API}/global-status/"))
 
-    @action("add-property", "Records", "Add one property by hand. An LLC or trust goes in company. Checks for a duplicate first. A new address may use 1 property usage")
+    @action("add-property", "Records", "Add one property by hand. An LLC or trust goes in company. Checks for a duplicate first. A new address may use 1 property usage. mailing replaces the owner's mailing address when it is not the property")
     def add_property(self, street: str, city: str, state: str, zip: str, first_name: str = "", last_name: str = "",
                      company: str = "", phones: Any = None, emails: Any = None, lists: str = "", tags: str = "",
-                     notes: str = "", *, commit: bool = False) -> dict:
+                     notes: str = "", mailing: dict | None = None, *, commit: bool = False) -> dict:
         body = property_body(street=street, city=city, state=state, postal_code=zip, first_name=first_name,
                              last_name=last_name, company=company, lists=lists, tags=tags)
         if phones:
@@ -584,6 +693,13 @@ class Account:
             body["owner"]["emails"] = _many(emails)
         if notes:
             body["notes"] = notes
+        if mailing and str(mailing.get("street") or "").strip():
+            body["owner"]["address"] = {
+                "street": mailing["street"],
+                "city": mailing.get("city", ""),
+                "state": mailing.get("state", ""),
+                "postal_code": str(mailing.get("postal_code") or mailing.get("zip") or ""),
+            }
         found = self.find_record(street)
         extra = {"already_in_account": found, "floor": "confirm"} if found else {}
         return self._write("POST", f"{API}/property/", body, commit=commit, **extra)
@@ -1004,7 +1120,15 @@ class Account:
     def owner(self, owner_uuid: str) -> dict:
         return self._get(f"{API}/owner/{_seg(owner_uuid)}/")
 
-    @action("update-owner", "Owners", "Change an owner's name, company, or mailing address")
+    @action("owner-current", "Owners", "On a property already in the account, is this owner still current? Compares the name to Owner 1 and the other deed names, and the mailing to Owner 1. Does not write. Pass mailing_taken=free, or that owner's uuid, only after the mailing was checked. Omit it and a mailing change comes back as lookup")
+    def owner_current(self, record: str, name: str, street: str = "", city: str = "", state: str = "", zip: str = "", mailing_taken: str = "") -> dict:
+        from owner_current import decide
+
+        mailing = {"street": street, "city": city, "state": state, "postal_code": zip} if str(street or "").strip() else None
+        taken = None if not str(mailing_taken or "").strip() else str(mailing_taken).strip()
+        return decide(self.record(record), name, mailing, taken)
+
+    @action("update-owner", "Owners", "Change an owner's name, company, or mailing address. On a property already in the account, call owner-current first. Send a mailing only when that action is update")
     def update_owner(self, owner_uuid: str, fields: Any, *, commit: bool = False) -> dict:
         return self._write("PATCH", f"{API}/owner/{_seg(owner_uuid)}/update/", _obj(fields, "fields"), commit=commit)
 

@@ -15,7 +15,7 @@ One page for each part of DataSift, with the help articles that go with it. The 
 - [[datasift/features/records/index|Records]]: Adding, finding, updating, assigning, exporting and cleaning up properties
 - [[datasift/features/filters-and-views/index|Filters, presets and views]]: Finding the right records and saving that search
 - [[datasift/features/property-page/index|Property page]]: What is on a record: offers, deals, phone statuses, messages, custom fields, files
-- [[datasift/features/owners-and-phonebook/index|Owners and Phonebook]]: Owner records, updating an owner, several owners on one deed, and your contacts
+- [[datasift/features/owners-and-phonebook/index|Owners and Phonebook]]: Owner records, updating an owner, several owners on one deed, and your contacts. A property already in the account: [[datasift/features/owners-and-phonebook/owner-already-on-the-property|what to do with the owner]] before you say update, swap, or merge
 - [[datasift/features/lists-and-tags/index|Lists and tags]]: System lists, your own lists, property tags and phone tags
 - [[datasift/features/statuses/index|Statuses]]: Property statuses, your own statuses, and global statuses for the dashboard
 - [[datasift/features/uploads/index|Uploads]]: Bringing in a CSV, mapping columns, and fixing an upload that went wrong

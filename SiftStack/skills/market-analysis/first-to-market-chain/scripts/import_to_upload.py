@@ -25,7 +25,7 @@ from pathlib import Path
 
 
 def _bot_src() -> None:
-    bot = Path(__file__).resolve().parents[4] / "apps" / "bots-and-scrapers" / "src"
+    bot = Path(__file__).resolve().parents[4] / "apps" / "SiftFTM" / "src"
     if str(bot) not in sys.path:
         sys.path.insert(0, str(bot))
 

@@ -46,7 +46,7 @@ One agent per skill. Check `TEAM.md` for who does what. If the job doesn't fit a
 - Expose one function that returns a JSON-serializable dict (`build_dossier(address)`, `run_safely()`).
 - Keep a CLI (`argparse`) so you can run it without chat.
 - Read keys from the environment (`DATASIFT_API_KEY`, ...). Never hardcode or print them.
-- DataSift: use `clients/datasift_crm.py`, read [`reference/datasift-api.md`](../reference/datasift-api.md), and check https://developers.datasift.ai/ before adding a call. Don't invent endpoints.
+- DataSift: use `clients/datasift_account.py`, read [`reference/datasift-api.md`](../reference/datasift-api.md), and check https://developers.datasift.ai/ before adding a call. Don't invent endpoints.
 - **If the job is counting and rules** (reports, audits, KPIs): do all of it in the script, including rendering the final dashboard. The model should never retype a number.
 - On API/auth failure, return a clear failure result instead of raising, so the agent can say "it didn't run" honestly.
 
