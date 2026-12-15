@@ -49,6 +49,8 @@ One agent per skill. Check `TEAM.md` for who does what. If the job doesn't fit a
 - DataSift: use `clients/datasift_account.py`, read [`reference/datasift-api.md`](../reference/datasift-api.md), and check https://developers.datasift.ai/ before adding a call. Don't invent endpoints.
 - **If the job is counting and rules** (reports, audits, KPIs): do all of it in the script, including rendering the final dashboard. The model should never retype a number.
 - On API/auth failure, return a clear failure result instead of raising, so the agent can say "it didn't run" honestly.
+- A second file in `scripts/` is imported by name (`from insights import ...`). The gateway loader puts that folder on the path while the script loads, same as `python script.py`. Don't add the folder to `sys.path` yourself.
+- Don't name a script after a Python standard library module, or after a file in `clients/`. `import json` and `import throttle` would hit your file instead.
 
 Test it: `python Skills/<skill>/scripts/<name>.py ...`
 

@@ -43,6 +43,9 @@ python scripts/catalog_doctor.py
 | `DISCORD_BOT_TOKEN_ATLAS` … `_QUINN`, plus `_REED` | Discord bots | One Discord app per employee |
 | `SLACK_BOT_TOKEN` | Slack posting | `xoxb-…` |
 | `SLACK_APP_TOKEN` | Slack Socket Mode | `xapp-…` with `connections:write` |
+| `ELEVENLABS_API_KEY` | The voice on an agent that already lives in this repo | [elevenlabs.io](https://elevenlabs.io) → API keys. Restrict it: Text to Speech Access, Speech to Text Access, Voices Read. ElevenAgents stays No Access. Steps: [`HOW_TO_GIVE_AN_AGENT_A_VOICE.md`](HOW_TO_GIVE_AN_AGENT_A_VOICE.md). Optional. Text chat works without it |
+| `ELEVENLABS_VOICE_ID` | Default voice for every employee | Voices → the voice → ID |
+| `ELEVENLABS_VOICE_ID_REED` | Reed's own voice | Optional. Empty means he uses the default. Set it for a different premade or a voice you trained. Same pattern later: `_ATLAS`, `_DIGGS`, `_ROMA`, `_QUINN` |
 
 ## Skills (optional)
 

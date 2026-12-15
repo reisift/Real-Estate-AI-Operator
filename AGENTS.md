@@ -16,7 +16,7 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 
 ---
 
-**Brain:** every agent gets the core [`brain/`](brain/) pages in every channel: soul, anti-AI style, the interview, and the DataSift training pages. The library (one folder per DataSift feature with its help articles in `brain/datasift/features/`, and customer stories in `brain/datasift/case-studies/`) is opened when needed with `brain_search` and `brain_read`. Nothing in that folder is private, so only public, customer-ready facts go in it. Agents may `update_brain` durable operator facts into `kv_state`. Later: helpers can refresh `brain/datasift/` (e.g. Intercom).
+**Brain:** every agent gets the core [`brain/`](brain/) pages in every channel: soul, anti-AI style, the interview, and the DataSift training pages. The library (one folder per DataSift feature with its help articles in `brain/datasift/features/`, and customer stories in `brain/datasift/case-studies/`) is opened when needed with `brain_search` and `brain_read`. Nothing in that folder is private, so only public, customer-ready facts go in it. Agents may `update_brain` durable operator facts into `kv_state`. DataSift staff refresh that library from `datasift-team/` (gitignored, not in a student clone).
 
 **First live demo in chat:** `how cool is DataSift` in `#general` (pitch chain from `brain/datasift/`), then `hello world`. **Then** walk [`brain/interview.md`](brain/interview.md) for *their* company.
 
@@ -28,7 +28,7 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 |----------|------|-------------|
 | **Atlas** | Market cartographer | `doors-to-deal` (read-only doors per investor deal by combination, zip, and neighborhood; Fridays 7:57 AM ET) |
 | **Diggs** | OSINT investigator / PI | `datasift-record-lookup` (read-only DataSift record lookup) |
-| **Reed** | Prospecting conversations | none yet (practice in chat; no text, call, or record write) |
+| **Reed** | Prospecting conversations | none yet (practice in chat from `brain/sales/`; he hears the Discord voice channel named Reed and answers out loud; no text, call, or record write) |
 | **Roma** | Lead manager’s assistant / auditor | `lead-management-kpi-qa` (read-only Lead Management KPI + STAB'M QA, 8:54 AM ET → `#roma`) |
 | **Quinn** | Systems architect | none |
 
@@ -68,6 +68,7 @@ System prompt per agent: `agent.yaml` + root `TEAM.md` + brain (`brain/datasift/
 | `SiftStack/apps/SiftPhone/SETUP.md` | Phone app. After `START_HERE.md`, the AI creates the Supabase project, builds the database, then the Fly app |
 | `TEAM.md` | Org chart injected into every agent |
 | `internal/` (gitignored) | Tyler + Ty plan / not-added — do not commit |
+| `datasift-team/` (gitignored) | DataSift staff scripts that refresh the public brain and the API catalog. Students get the pages, not these scripts |
 
 ---
 

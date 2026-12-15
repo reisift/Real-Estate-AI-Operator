@@ -79,7 +79,7 @@ Writes the key is documented for (same spec, 2026-12-09). `datasift_account.py` 
 | `datasift_auth.py` | Reads `DATASIFT_API_KEY`, builds headers, holds the base URLs |
 | `datasift_account.py` | The one DataSift client. Counts, filter presets, lists, tags, records, message board, activity, SiftLine, tasks, custom fields, owners, deals, SiftMap, and any published route. `Account.request` is the HTTP call. Build new skills on this. Writes preview until `commit`; deletes and spending also need a confirm code in chat |
 | `owner_current.py` | Whether the owner already on a property is still the person in the row. Owner 1 plus the other deed names. Does not write. SiftFTM keeps a copy in its own `clients/` folder |
-| `datasift_catalog.json` | Every route DataSift publishes. Refresh: `python scripts/update_datasift_catalog.py` |
+| `datasift_catalog.json` | Every route DataSift publishes. The file in the repo is the current copy. |
 | `throttle.py` | Human-paced gap between calls, shared across every client in a process |
 
 On a property already in the account, call `owner-current` before changing the owner. It compares the row's name to Owner 1 and to the other names on the deed (the property's `secondary_owners`, up to four, from SiftMap). A match on one of those, with the same mailing, means the owner is current: do not update, swap, or merge. A new mailing comes back as `lookup` until it has been checked against other owners. The catalog has no owner-by-mailing route, and no swap or merge route. Those choices are the screen's modal. Do not patch the owner in their place. The agent action is `owner-current` on `datasift_account`. Apps call `decide` in `owner_current.py`.

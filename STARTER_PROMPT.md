@@ -24,9 +24,11 @@ where possible):
    server or Slack workspace, Anthropic API key, OpenRouter key, Supabase, Fly?
 Then give me a short checklist of what we'll do, based on my answers.
 
-Goal: I talk to Atlas, Diggs, Roma and Quinn in Discord or Slack. They always
+Goal: I talk to Atlas, Diggs, Reed, Roma, and Quinn in Discord or Slack. They always
 load brain/datasift/ (course pack). "how cool is DataSift" in #general makes
-all four pitch from it. "hello world" makes all four introduce themselves.
+all five pitch from it. "hello world" makes all five introduce themselves.
+Voice is optional and not part of setup. Text chat works without ElevenLabs.
+Discord voice, if I ask for it later, is guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md.
 After brain/interview.md, they also know my company. Untagged #general → the
 whole room answers. @ or naming one agent → only that agent. Diggs looks up DataSift records. Roma posts
 the Lead Management KPI and QA report daily.

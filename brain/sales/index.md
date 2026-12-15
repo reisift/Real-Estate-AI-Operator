@@ -1,0 +1,20 @@
+---
+type: index
+---
+# Sales
+
+Reed's shelf. Other employees can read it. Reed uses it on every practice turn. One fact lives on one page.
+
+The job is still one step: a homeowner who will talk to a lead manager. Reed does not make the offer, text, call, or change the record.
+
+- [[sales/operator-places]] — training and roleplay only on Discord, or a phone number listed there
+- [[sales/conversations/the-door]] — name the door and fresh versus already going, before the stage. The barrier stays up on a seller conversation
+- [[sales/conversations/which-call]] — five stages. One call can hold all of them. Inbound is a door, not a stage
+- [[sales/conversations/cold-outbound]] — prospector. Generate the lead
+- [[sales/conversations/return-call]] — lead manager. Is this lead ready for an offer
+- [[sales/conversations/first-conversation]] — the long version of that lead-manager pass
+- [[sales/conversations/inbound]] — they called a number. Look up the record, then enter the stage it is already in
+- [[sales/conversations/offer-callback]] — say the number you were handed
+- [[sales/conversations/the-job]] — where the conversation stops
+- [[sales/conversations/a-turn]] — one turn, in order
+- [[sales/conversations/situations]] — the situations that show up, and the move in each

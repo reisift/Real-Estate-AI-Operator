@@ -82,17 +82,68 @@ def active_skills(agent: Agent, *, require_routing: bool = True) -> list[str]:
 _modules: dict[Path, ModuleType] = {}
 
 
+def _module_name(path: Path) -> str:
+    """One name per file. Two skills can both have helper.py without sharing a module object."""
+    skill = path.parent.parent.name.replace("-", "_")
+    return f"skill_{skill}_{path.stem}"
+
+
+def _park_script_dir(folder: str) -> None:
+    """Keep the folder importable, behind the standard library.
+
+    While a script loads, its folder is at the front of sys.path, same as
+    `python script.py`. After that it sits at the end, so a file named json.py
+    cannot replace the real json for the rest of the process.
+    """
+    while folder in sys.path:
+        sys.path.remove(folder)
+    sys.path.append(folder)
+
+
 def _load_module(path: Path) -> ModuleType:
+    """Load a skill script the way `python script.py` would.
+
+    importlib does not put the script's folder on sys.path, so `import helper`
+    fails when helper.py sits next to the file. Every skill the gateway runs
+    comes through here, including ones installed later.
+    """
     path = path.resolve()
-    if path not in _modules:
-        spec = importlib.util.spec_from_file_location(f"skill_{path.parent.parent.name}", path)
-        if spec is None or spec.loader is None:
-            raise RuntimeError(f"cannot load {path}")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
+    cached = _modules.get(path)
+    if cached is not None:
+        return cached
+    folder = str(path.parent)
+    name = _module_name(path)
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    while folder in sys.path:
+        sys.path.remove(folder)
+    sys.path.insert(0, folder)
+    try:
         spec.loader.exec_module(module)
-        _modules[path] = module
-    return _modules[path]
+    except Exception:
+        sys.modules.pop(name, None)
+        raise
+    finally:
+        _park_script_dir(folder)
+    _modules[path] = module
+    return module
+
+
+def import_scripts(scripts_dir: Path) -> list[str]:
+    """Import every script in a skill. Returns human-readable failures, does not raise."""
+    if not scripts_dir.is_dir():
+        return []
+    failures = []
+    for script in sorted(scripts_dir.rglob("*.py")):
+        try:
+            _load_module(script)
+        except Exception as e:  # noqa: BLE001 — the caller prints this; a bad script must not abort the rest
+            rel = script.relative_to(scripts_dir).as_posix()
+            failures.append(f"{rel} does not import ({type(e).__name__}: {e})")
+    return failures
 
 
 def _record_lookup(agent: Agent) -> Tool:

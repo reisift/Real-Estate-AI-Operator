@@ -8,7 +8,6 @@ Needs no API keys. Exits 1 and lists every problem it finds.
 from __future__ import annotations
 
 import importlib
-import importlib.util
 import json
 import re
 import subprocess
@@ -72,6 +71,37 @@ def check_skills(agents: dict) -> None:
                 problem(f"{where} has no model.primary, so it's switched off. Run: python scripts/ab_test_skill.py {skill} --apply")
             if skill not in skills._ADAPTERS:
                 problem(f"{where} has no tool adapter in app/skills.py _ADAPTERS (guides/HOW_TO_ADD_A_SKILL.md step 4)")
+
+
+def check_skill_scripts() -> None:
+    """Every skill script must import the way the gateway loads it, not only via `python script.py`."""
+    from app import skills
+
+    stems: dict[str, str] = {}
+    clients = {p.stem for p in (REPO / "clients").glob("*.py")}
+    for script in sorted((REPO / "Skills").glob("*/scripts/**/*.py")):
+        rel = script.relative_to(REPO).as_posix()
+        if script.stem in sys.stdlib_module_names or script.stem in clients:
+            problem(f"{rel} is named {script.stem}.py, which hides a library the skill would import")
+        prior = stems.get(script.stem)
+        if prior:
+            problem(f"{rel} uses the module name {script.stem}, already used by {prior}")
+        else:
+            stems[script.stem] = rel
+    for skill_dir in sorted(p for p in (REPO / "Skills").iterdir() if p.is_dir()):
+        for failure in skills.import_scripts(skill_dir / "scripts"):
+            problem(f"Skills/{skill_dir.name}: {failure}")
+    lookup = (REPO / "Skills" / "datasift-record-lookup" / "scripts" / "lookup.py").resolve()
+    loaded = skills._modules.get(lookup)
+    if loaded is not None and not hasattr(loaded, "build_dossier"):
+        problem("Skills/datasift-record-lookup/scripts/lookup.py loaded but has no build_dossier")
+    if loaded is not None:
+        import insights
+
+        got = Path(getattr(insights, "__file__", "")).resolve()
+        expect = lookup.parent / "insights.py"
+        if got != expect:
+            problem(f"datasift-record-lookup imported insights from {got}, expected {expect}")
 
 
 def check_schedules(agents: dict) -> None:
@@ -495,21 +525,20 @@ def check_account_library() -> None:
     except lib.CRMError:
         pass
 
+    from app import skills as chat_skills
+
     script = REPO / "Skills" / "datasift-account" / "scripts" / "account_ops.py"
-    spec = importlib.util.spec_from_file_location("account_ops", script)
-    if spec is None or spec.loader is None:
-        problem("Skills/datasift-account/scripts/account_ops.py does not load")
+    try:
+        module = chat_skills._load_module(script)
+    except Exception as e:  # noqa: BLE001 — same loader the gateway uses
+        problem(f"Skills/datasift-account/scripts/account_ops.py does not import ({type(e).__name__}: {e})")
         return
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
     preview = module.run("create-filter-folder", title="Hot Lists")
     result = preview.get("result") or {}
     if preview.get("exit_code") != 0 or result.get("commit") is not False:
         problem(f"datasift-account create ran or failed closed: {preview}")
 
     # The model cannot preview and confirm in the same turn.
-    from app import skills as chat_skills
-
     class Stub:
         skills_dir = REPO / "Skills"
 
@@ -546,6 +575,174 @@ def check_discord_split() -> None:
         problem("app/discord_api.py: a post was cut mid-word when a space was available")
 
 
+def check_voice() -> None:
+    """join me on voice picks one employee and does not go through chat."""
+    import os
+
+    from app.channels import Room
+    from app.voice import is_join, is_leave, speak, voice_id, voice_ready, who_joins, who_leaves
+
+    room = Room("team", "general", ("atlas", "diggs", "reed", "roma", "quinn"))
+    if not is_join("join me on voice") or not is_join("Reed, join me on voice"):
+        problem("app/voice.py: 'join me on voice' should be the phrase")
+    if is_join("join me later") or is_join("hello world"):
+        problem("app/voice.py: a normal message should not join voice")
+    if who_joins(room, "reed, join me on voice", "atlas") != "reed":
+        problem("app/voice.py: naming Reed should send Reed into voice")
+    if who_joins(room, "join me on voice", "atlas") != "atlas":
+        problem("app/voice.py: an unnamed join should be the bot that heard it")
+    if who_joins(room, "what did reed say", "atlas") is not None:
+        problem("app/voice.py: mentioning Reed in a sentence should not join voice")
+    if not is_leave("leave voice") or not is_leave("Reed, leave voice"):
+        problem("app/voice.py: 'leave voice' should be the phrase")
+    if is_leave("leave the voice") or is_leave("join me on voice"):
+        problem("app/voice.py: only the last two words leave voice should disconnect")
+    if who_leaves(room, "reed, leave voice", "atlas") != "reed":
+        problem("app/voice.py: naming Reed should pull Reed out of voice")
+    if who_leaves(room, "leave voice", "atlas") != "atlas":
+        problem("app/voice.py: an unnamed leave should be the bot that heard it")
+    names = (
+        "ELEVENLABS_API_KEY",
+        "ELEVENLABS_VOICE_ID",
+        "ELEVENLABS_VOICE_ID_ATLAS",
+        "ELEVENLABS_VOICE_ID_REED",
+    )
+    saved = {key: os.environ.get(key) for key in names}
+    try:
+        os.environ["ELEVENLABS_VOICE_ID"] = "shared-voice"
+        os.environ["ELEVENLABS_VOICE_ID_REED"] = "reed-voice"
+        os.environ.pop("ELEVENLABS_VOICE_ID_ATLAS", None)
+        os.environ.pop("ELEVENLABS_API_KEY", None)
+        if voice_id("reed") != "reed-voice" or voice_id("atlas") != "shared-voice":
+            problem("app/voice.py: Reed's voice id should win, and Atlas should use the shared one")
+        if speak("hi", "reed") is not None:
+            problem("app/voice.py: speak should stay quiet when the key is not set")
+        if voice_ready("atlas"):
+            problem("app/voice.py: voice is not ready without the ElevenLabs key")
+        os.environ["ELEVENLABS_API_KEY"] = "present"
+        if not voice_ready("atlas"):
+            problem("app/voice.py: voice is ready when the key and a voice id are set")
+        os.environ.pop("ELEVENLABS_VOICE_ID", None)
+        os.environ.pop("ELEVENLABS_VOICE_ID_ATLAS", None)
+        if voice_ready("atlas"):
+            problem("app/voice.py: voice is not ready without a voice id")
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    from array import array
+
+    from app.ear import Ear
+
+    def tone(seconds: float, amp: int) -> bytes:
+        count = int(48_000 * 2 * seconds)
+        return array("h", [amp] * count).tobytes()
+
+    ear = Ear(silence_s=0.5, min_s=0.3)
+    if ear.push(tone(0.4, 4000)) is not None:
+        problem("app/ear.py: speech without a pause is not a finished sentence")
+    heard = ear.push(tone(0.6, 0))
+    if heard is None or heard.kind != "turn" or not heard.wav.startswith(b"RIFF"):
+        problem("app/ear.py: a pause after speech should be one wav")
+    if ear.push(tone(0.2, 0)) is not None:
+        problem("app/ear.py: silence alone should not be a sentence")
+    breath = Ear(silence_s=1.0, breath_s=0.2, breath_after=0.3, min_s=0.3)
+    if breath.push(tone(0.4, 4000)) is not None:
+        problem("app/ear.py: the start of a sentence is not a breath")
+    paused = breath.push(tone(0.25, 0))
+    if paused is None or paused.kind != "breath":
+        problem("app/ear.py: a short pause in a sentence is a breath, not the end")
+    if breath.push(tone(0.2, 4000)) is not None:
+        problem("app/ear.py: talking again after a breath is not a new turn")
+    held = Ear()
+    if held.push(tone(0.5, 4000)) is not None:
+        problem("app/ear.py: speech without a pause is not a finished sentence")
+    if held.push(tone(0.5, 0)) is not None or not held.mid_sentence():
+        problem("app/ear.py: half a second of quiet is still their sentence")
+    done = held.push(tone(0.7, 0))
+    if done is None or done.kind != "turn":
+        problem("app/ear.py: a real stop, past a second, is the end of the turn")
+    room = Ear()
+    quiet = tone(0.02, 200)
+    if room.opened(quiet) != b"\x00" * len(quiet):
+        problem("app/ear.py: room noise under the floor should be silence")
+    if not any(room.opened(tone(0.02, 4000))):
+        problem("app/ear.py: speech above the floor should pass")
+    from app.talk import conversation_mode
+
+    still, declared = conversation_mode("we're gonna enter into training mode", False, operator_place=True)
+    if not still or declared != "operator":
+        problem("app/talk.py: declaring training mode is still the operator talking")
+    on, playing = conversation_mode("I got your text", still, operator_place=True)
+    if not on or playing != "training":
+        problem("app/talk.py: the next sentence after training mode is the practice")
+    off, back = conversation_mode("done training", on, operator_place=True)
+    if off or back != "operator":
+        problem("app/talk.py: done training leaves the practice")
+    locked, seller = conversation_mode("enter training mode", False, operator_place=False)
+    if locked or seller != "seller":
+        problem("app/talk.py: a seller place cannot enter training mode")
+    from app.discord_gateway import _line_open
+    from app.runner import _OPERATOR_VOICE, _SPOKEN_FLOW, operator_schemas, voice_messages
+    from app.registry import load_agents as _load
+
+    if not _line_open("Is 110 Hawkins Road inside of our"):
+        problem("app/discord_gateway.py: a line that stops on 'our' is still open")
+    if _line_open("Is 110 Hawkins Road inside of our account"):
+        problem("app/discord_gateway.py: a finished question is a turn")
+    if "finish the thought" not in _SPOKEN_FLOW:
+        problem("app/runner.py: spoken turns should not tell him to finish the thought")
+    _agents = _load()
+    for _name, _mode in (
+        ("roma", "operator"),
+        ("atlas", "operator"),
+        ("diggs", "operator"),
+        ("quinn", "operator"),
+        ("reed", "operator"),
+        ("reed", "training"),
+        ("reed", "seller"),
+    ):
+        _system, _ = voice_messages(_agents[_name], "what do you think about that", "1", mode=_mode)
+        if _SPOKEN_FLOW not in _system:
+            problem(f"app/runner.py: {_name} {_mode} voice is missing the shared turn-taking")
+
+    schemas = operator_schemas([])
+    if not any(s.get("name") == "web_search" and s.get("type") == "web_search_20250305" for s in schemas):
+        problem("app/runner.py: an operator turn should be able to look a market up")
+    if "web_search" not in _OPERATOR_VOICE or "Do not call tools" in _OPERATOR_VOICE:
+        problem("app/runner.py: operator voice should reason, look up, and run a skill when asked")
+    from app.runner import skill_was_requested
+
+    if skill_was_requested("I was curious what you think about the Citrus County market"):
+        problem("app/runner.py: a market opinion should not run a skill")
+    if skill_was_requested("is it a better flipper market"):
+        problem("app/runner.py: a market opinion should not run a skill")
+    if not skill_was_requested("check the doors to deal in Citrus"):
+        problem("app/runner.py: asking to check doors to deal should run the skill")
+    if not skill_was_requested("pull the record on 12 Main"):
+        problem("app/runner.py: asking to pull the record should run the skill")
+    if not skill_was_requested(
+        "can you see if one ten Hawkins Road is inside of our count", "datasift-record-lookup"
+    ):
+        problem("app/runner.py: asking if an address is in the account should run the lookup")
+    if skill_was_requested("can you see if one ten Hawkins Road is inside of our count", "doors-to-deal"):
+        problem("app/runner.py: an address check should not run doors to deal")
+    if not skill_was_requested(
+        "Hey, Diggs. Is 110 Hawkins Road inside of our account?", "datasift-record-lookup"
+    ):
+        problem("app/runner.py: 'inside of our account' with a street number should run the lookup")
+    if skill_was_requested("what do you think about the Citrus County market", "datasift-record-lookup"):
+        problem("app/runner.py: a market opinion should not run the record lookup")
+    from app.runner import heard_for_voice
+
+    if heard_for_voice("Is 110 Hawkins Road in our county?") != "Is 110 Hawkins Road in our account?":
+        problem("app/runner.py: 'in our county' from the ear should be read as account")
+    if heard_for_voice("what do you think about the Citrus County market") != "what do you think about the Citrus County market":
+        problem("app/runner.py: a named county should stay a county")
+
+
 def check_image() -> None:
     """Fly only has what the Dockerfile copies. The brain has to be in the image."""
     text = (REPO / "Dockerfile").read_text(encoding="utf-8")
@@ -553,6 +750,8 @@ def check_image() -> None:
         problem("Dockerfile does not copy brain/ into the image, so deployed agents have an empty brain")
     if "channels.yaml" not in text:
         problem("Dockerfile does not copy channels.yaml")
+    if "ffmpeg" not in text:
+        problem("Dockerfile does not install ffmpeg, so a voice channel cannot play audio")
 
 
 def main() -> int:
@@ -563,6 +762,7 @@ def main() -> int:
     if not agents:
         problem("no agents found in agents/*/agent.yaml")
     check_skills(agents)
+    check_skill_scripts()
     check_schedules(agents)
     check_team(agents)
     check_channels(agents)
@@ -573,6 +773,7 @@ def main() -> int:
     check_account_helpers()
     check_spend()
     check_discord_split()
+    check_voice()
 
     if problems:
         print(f"{len(problems)} problem(s):")

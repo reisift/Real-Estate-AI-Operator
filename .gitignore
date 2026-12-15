@@ -7,6 +7,10 @@
 # Local only — Tyler + Ty (Slack). Not for student clones.
 internal/
 
+# DataSift staff. Refreshes the public brain library and the API catalog.
+# Students get the pages. They do not get the scripts that rebuild them.
+datasift-team/
+
 # Runtime brain notes (kv_state is the durable store on Fly)
 brain/learned.md
 

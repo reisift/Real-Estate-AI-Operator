@@ -21,7 +21,10 @@ FLY_APP = "re-ai-operator-bootcamp"  # the original builder's app; Fly names are
 PLACEHOLDER = "your-app-name"
 SWAP_SUFFIXES = {".md", ".mdc", ".toml", ".sh"}
 
-EXCLUDE_DIRS = {".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "ab-testing"}
+EXCLUDE_DIRS = {
+    ".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+    "ab-testing", "internal", "datasift-team",
+}
 EXCLUDE_FILES = [".env", ".env.*", "*.env", "*.pyc", "*.log", ".DS_Store"]
 KEEP_FILES = {".env.example"}
 

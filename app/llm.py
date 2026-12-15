@@ -9,6 +9,7 @@ to and from its OpenAI-compatible format. Every response carries token counts an
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import sys
@@ -119,7 +120,7 @@ def _cost(spec: str, input_tokens: int, output_tokens: int) -> float:
 
 # ── Anthropic ─────────────────────────────────────────────────────────────────
 
-def _anthropic(spec, model, system, messages, tools, tool_choice, max_tokens) -> LLMResponse:
+def _anthropic(spec, model, system, messages, tools, tool_choice, max_tokens, timeout: float = 120) -> LLMResponse:
     if not config.ANTHROPIC_API_KEY:
         raise LLMError("ANTHROPIC_API_KEY is not set")
     body: dict = {"model": model, "max_tokens": max_tokens, "system": system, "messages": messages}
@@ -136,7 +137,7 @@ def _anthropic(spec, model, system, messages, tools, tool_choice, max_tokens) ->
             "content-type": "application/json",
         },
         json=body,
-        timeout=120,
+        timeout=timeout,
     )
     seconds = time.monotonic() - started
     if response.status_code >= 300:
@@ -147,9 +148,12 @@ def _anthropic(spec, model, system, messages, tools, tool_choice, max_tokens) ->
         usage.get("cache_creation_input_tokens") or 0
     )
     tokens_out = int(usage.get("output_tokens") or 0)
+    reason = data.get("stop_reason") or "end_turn"
+    if reason not in ("tool_use", "pause_turn"):
+        reason = "end_turn"
     return LLMResponse(
         content=data.get("content") or [],
-        stop_reason="tool_use" if data.get("stop_reason") == "tool_use" else "end_turn",
+        stop_reason=reason,
         model=spec,
         input_tokens=tokens_in,
         output_tokens=tokens_out,
@@ -199,6 +203,7 @@ def _to_openai_messages(system: str, messages: list[dict]) -> list[dict]:
 
 
 def _to_openai_tools(tools: list[dict]) -> list[dict]:
+    # Server tools (web_search) run on Anthropic. OpenRouter only gets client tools.
     return [
         {
             "type": "function",
@@ -209,6 +214,7 @@ def _to_openai_tools(tools: list[dict]) -> list[dict]:
             },
         }
         for t in tools
+        if "input_schema" in t
     ]
 
 
@@ -289,10 +295,56 @@ def complete(
     tools: list[dict] | None = None,
     tool_choice: dict | None = None,
     max_tokens: int = 1200,
+    timeout: float = 120,
 ) -> LLMResponse:
     provider, model = parse_spec(spec)
-    call = _anthropic if provider == "anthropic" else _openrouter
-    return call(spec, model, system, messages, tools, tool_choice, max_tokens)
+    if provider == "anthropic":
+        return _anthropic(spec, model, system, messages, tools, tool_choice, max_tokens, timeout)
+    return _openrouter(spec, model, system, messages, tools, tool_choice, max_tokens)
+
+
+async def aiter_text(spec: str, *, system: str, messages: list[dict], max_tokens: int = 180):
+    """Spoken replies. Yields text as the model writes it, so the mouth can start on the first sentence."""
+    provider, model = parse_spec(spec)
+    if provider != "anthropic":
+        response = await asyncio.to_thread(
+            complete, spec, system=system, messages=messages, max_tokens=max_tokens
+        )
+        text = "\n".join(b.get("text") or "" for b in response.content if b.get("type") == "text").strip()
+        if text:
+            yield text
+        return
+    if not config.ANTHROPIC_API_KEY:
+        raise LLMError("ANTHROPIC_API_KEY is not set")
+    body = {"model": model, "max_tokens": max_tokens, "system": system, "messages": messages, "stream": True}
+    async with httpx.AsyncClient(timeout=60) as client:
+        async with client.stream(
+            "POST",
+            _ANTHROPIC_URL,
+            headers={
+                "x-api-key": config.ANTHROPIC_API_KEY,
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            },
+            json=body,
+        ) as response:
+            if response.status_code >= 300:
+                detail = (await response.aread())[:200]
+                raise LLMError(f"Anthropic {response.status_code}: {detail.decode(errors='replace')}")
+            async for line in response.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                try:
+                    event = json.loads(line[5:].strip())
+                except json.JSONDecodeError:
+                    continue
+                if event.get("type") == "content_block_delta":
+                    delta = event.get("delta") or {}
+                    if delta.get("type") == "text_delta" and delta.get("text"):
+                        yield delta["text"]
+                elif event.get("type") == "error":
+                    err = event.get("error") or {}
+                    raise LLMError(str(err.get("message") or "stream error")[:200])
 
 
 def complete_with_fallback(specs: list[str], **kwargs) -> LLMResponse:

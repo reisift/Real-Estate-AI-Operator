@@ -73,8 +73,8 @@ Your **Claude plan** pays for the coding assistant. The **Anthropic API key** pa
 
 | Milestone | You can… |
 |---|---|
-| **DataSift pitch** | `how cool is DataSift` in `#general` → all four weigh in from `brain/datasift/` |
-| **Hello World** | `hello world` in `#general` → all four introduce themselves |
+| **DataSift pitch** | `how cool is DataSift` in `#general` → all five weigh in from `brain/datasift/` |
+| **Hello World** | `hello world` in `#general` → all five introduce themselves |
 | **Your brain** | Interview fills root `brain/` pages (your company) |
 | **Chat** | Talk in an agent channel, or `@` someone in `#general` |
 | **Live skills** | Diggs looks up an address; Roma's report runs (or `run_schedule_now`) |
@@ -94,12 +94,14 @@ Those two skills are already mapped. You do not install them. Nothing they do ch
 
 ## Discord `#general`
 
-Invite **all four** bots to `#general`.
+Invite **all five** bots to `#general`.
 
 - Untagged message → **everyone** answers, Atlas first. If someone disagrees, they get one more line.
 - `@Diggs` or "diggs, …" → only Diggs answers.
-- `how cool is DataSift` → all four pitch from `brain/datasift/`.
-- `hello world` / `meet the team` → all four introduce themselves in order.
+- `how cool is DataSift` → all five pitch from `brain/datasift/`.
+- `hello world` / `meet the team` → all five introduce themselves in order.
+
+Voice is optional and not part of this setup. Text chat is the whole team. If you want them to talk out loud, that is a Discord voice channel later: [`guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md`](guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md). Slack does not have that room.
 
 A few messages inside 4 seconds count as one. Another message in that window resets the 4 seconds.
 

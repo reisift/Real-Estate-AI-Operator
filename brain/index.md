@@ -37,3 +37,4 @@ This is the map. Start here, then follow the links. One fact lives on one page. 
 - [[datasift/case-studies/index]] — customer stories and testimonials (opened when needed)
 - [[datasift/glossary]] — words
 - [[datasift/in-person-event]] — the room
+- [[sales/index]] — Reed's sales shelf (the job, one turn, the situations)

@@ -13,8 +13,6 @@ Core agent behavior (not this folder): [[soul]] and [[anti-ai-style]]. Identity 
 ## Adding to it
 Everything here can be read by customers, so write it for them. Public facts only. No employee details, unreleased features, internal numbers, or customer information that isn't already public. Link the source. Results people report belong to them, so say they aren't typical or promised.
 
-To refresh the help articles: `python scripts/update_help_center.py`. It rewrites the articles and leaves the feature pages alone. Do not edit an article by hand.
-
-To refresh the customer stories: `python scripts/update_case_studies.py`. Read what changed before you commit it. Anything we leave out or reword is listed at the top of that script, so change it there and not in the page.
+The help articles and customer stories are already in this folder. Do not edit an article by hand, and do not rebuild them.
 
 Do not invent metrics or endpoints that are not written here.

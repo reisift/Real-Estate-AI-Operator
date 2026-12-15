@@ -21,7 +21,7 @@ Command line:
     python clients/datasift_account.py preset-count preset="01 Ready to Call"
     python clients/datasift_account.py create-list title="Hot Lists" --commit
 
-Routes: clients/datasift_catalog.json, from the published spec. Refresh: scripts/update_datasift_catalog.py
+Routes: clients/datasift_catalog.json, from the published spec. The file in the repo is the copy students use.
 Rules DataSift sets for a key: https://developers.datasift.ai/guides/acceptable-use
 """
 from __future__ import annotations

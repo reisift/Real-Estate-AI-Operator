@@ -19,6 +19,7 @@ New? Open [`START_HERE.md`](../START_HERE.md) in the main folder.
 | [`SETUP_CLAUDE_DESKTOP.md`](SETUP_CLAUDE_DESKTOP.md) | Set up the Claude desktop app (Code tab) |
 | [`SETUP_CURSOR.md`](SETUP_CURSOR.md) | Set up Cursor |
 | [`HOW_TO_CREATE_THE_DISCORD_BOTS.md`](HOW_TO_CREATE_THE_DISCORD_BOTS.md) | Discord: create the five bots, invite them, make the channels |
+| [`HOW_TO_GIVE_AN_AGENT_A_VOICE.md`](HOW_TO_GIVE_AN_AGENT_A_VOICE.md) | Optional. Discord voice for any employee. Text chat does not need it |
 | [`HOW_TO_CREATE_THE_SLACK_APP.md`](HOW_TO_CREATE_THE_SLACK_APP.md) | Slack instead: one app from a manifest, two tokens, invite it to the channels |
 | [`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md) | Name the team chat, change an employee's channel, add a shared channel like `#marketing` (Discord or Slack) |
 | [`API_KEYS_AND_SECRETS.md`](API_KEYS_AND_SECRETS.md) | See every key, where it comes from, where it goes (Core / Communication / Skills / Apps) |

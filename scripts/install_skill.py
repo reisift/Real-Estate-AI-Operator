@@ -74,6 +74,15 @@ def main() -> int:
         for p in problems:
             print(f"  - {p}")
         return 3
+    sys.path.insert(0, str(REPO))
+    from app.skills import import_scripts
+
+    broken = import_scripts(REPO / "Skills" / skill / "scripts")
+    if broken:
+        print(f"Not installing {skill} on {agent}. A script failed to import the way the gateway loads it:")
+        for item in broken:
+            print(f"  - Skills/{skill}/scripts/{item}")
+        return 1
     dest = agent_dir / ".claude" / "skills" / skill
     if dest.exists():
         remove_tree(dest)

@@ -150,5 +150,5 @@ A playbook tells the agent which of those to run together. The marketing agent's
 | Add a skill to an employee | [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) |
 | Remove a skill from an employee | [`HOW_TO_REMOVE_A_SKILL.md`](HOW_TO_REMOVE_A_SKILL.md) |
 | Run a skill on a clock | [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md) |
-| Hire a fifth employee | [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md) |
+| Hire another employee | [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md) |
 | Keys by layer (Core / Chat / Skills / Apps) | [`API_KEYS_AND_SECRETS.md`](API_KEYS_AND_SECRETS.md) |

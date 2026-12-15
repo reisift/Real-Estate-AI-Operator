@@ -20,6 +20,14 @@ DISCORD = [
     "DISCORD_BOT_TOKEN_QUINN",
 ]
 SLACK = ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"]
+VOICE = ["ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID"]
+VOICE_OWN = [
+    "ELEVENLABS_VOICE_ID_ATLAS",
+    "ELEVENLABS_VOICE_ID_DIGGS",
+    "ELEVENLABS_VOICE_ID_REED",
+    "ELEVENLABS_VOICE_ID_ROMA",
+    "ELEVENLABS_VOICE_ID_QUINN",
+]
 SKILL_OPTIONAL = [
     "OPENROUTER_API_KEY",
     "REISIFT_API_KEY",
@@ -87,6 +95,10 @@ def main() -> int:
             "  note    REISIFT_API_KEY is set and DATASIFT_API_KEY is not. "
             "Class skills read DATASIFT_API_KEY. Put the same key in both."
         )
+    report("Voice (optional, text chat works without it)", env, VOICE)
+    for key in VOICE_OWN:
+        state = "set    " if filled(env, key) else "default"
+        print(f"  {state} {key}")
     report("Skills (optional, not required to boot)", env, SKILL_OPTIONAL)
     report("Apps (optional, not wired)", env, APP_OPTIONAL)
     if missing:

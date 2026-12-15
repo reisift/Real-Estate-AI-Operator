@@ -15,7 +15,7 @@ You need a Discord server you own. To make one: Discord → the **+** at the bot
    - **Reset Token** → **Copy**. Paste it into `.env` after `DISCORD_BOT_TOKEN_ATLAS=`. The token is only shown once; if you lose it, reset it again.
    - Scroll to **Privileged Gateway Intents** and turn on **Message Content Intent** → **Save Changes**. Without this, the bot comes online but never replies.
 3. Left menu → **Installation**: under Installation Contexts, tick **Guild Install** (and User Install), and set **Install Link** to **None** → **Save**.
-4. **General Information** → upload that employee's picture from [`avatars/`](../avatars/): `atlas.png`, `diggs.png`, `roma.png`, or `quinn.png`. Reed has no portrait yet.
+4. **General Information** → upload that employee's picture from [`avatars/`](../avatars/): `atlas.png`, `diggs.png`, `reed.png`, `roma.png`, or `quinn.png`.
 
 ## 2. Invite it to your server
 
@@ -57,3 +57,15 @@ In `.env`, keep `CHAT_PLATFORM=discord` (the default).
 Employees wait for 4 seconds of quiet before answering, so you can send a few messages in a row and they're read as one.
 
 Not working? [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) → Discord.
+
+## 5. Voice
+
+Follow [`HOW_TO_GIVE_AN_AGENT_A_VOICE.md`](HOW_TO_GIVE_AN_AGENT_A_VOICE.md). Short version:
+
+1. In `.env`, set `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` (the voice's ID on ElevenLabs). One key covers every employee. A per-agent line is only when that employee should sound different.
+2. A voice channel named after the employee is the room that employee sits in and listens. One gateway runs all of them.
+3. You join that channel and talk. They answer out loud. The text channel gets what was heard and what was said only while training mode is on.
+
+`join me on voice` in a text channel moves him to the voice channel you are already in. `leave voice` in that text channel disconnects him. In `#general`, name him: `reed, leave voice`.
+
+They do not call you, and they do not text you. A phone number is a later pipe into the same ear and mouth.

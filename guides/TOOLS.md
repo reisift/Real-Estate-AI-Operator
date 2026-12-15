@@ -33,7 +33,7 @@ How you build and change it:  an AI coding assistant (Claude Code or Cursor) tha
 **What:** a free chat app, like Slack.
 **Here:** it's the office. Each employee is a separate Discord **bot** with its own channel (`#atlas`, `#diggs`, `#reed`, `#roma`, `#quinn`), and they all share `#general`.
 **Account:** free. You create a server, then make five bot "applications" in the [Developer Portal](https://discord.com/developers/applications). Each bot gives you a token (`DISCORD_BOT_TOKEN_ATLAS`, and so on).
-**Cost:** free.
+**Cost:** free. Hearing an employee in a voice channel is [`HOW_TO_GIVE_AN_AGENT_A_VOICE.md`](HOW_TO_GIVE_AN_AGENT_A_VOICE.md) (ElevenLabs speaks; the bot joins). That is optional.
 
 ### Slack (instead of Discord)
 **What:** the chat app many businesses already use for work.

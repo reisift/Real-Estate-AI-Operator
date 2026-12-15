@@ -5,8 +5,11 @@
 """
 from __future__ import annotations
 
+import asyncio
 import re
 import sys
+
+import httpx
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -190,7 +193,12 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
         t.name for t in tools if t.name not in ("hand_off", "update_brain", "brain_search", "brain_list", "brain_read", "spend")
     ]
     if skill_tools:
-        tool_line = "Your skill tools: " + ", ".join(skill_tools) + ". Use them instead of guessing a live pull."
+        tool_line = (
+            "Your skill tools: " + ", ".join(skill_tools) + ". "
+            "A conversation can stay a conversation. Reason and brainstorm. "
+            "Call a skill when the operator asked you to run, check, or pull it, or you cannot continue without a fact that skill returns. "
+            "Otherwise name the skill and what it would add, and wait."
+        )
     else:
         tool_line = "You have no live DataSift skill tools. Do not claim a record pull or a report ran."
     if any(t.name in ("brain_list", "brain_read") for t in tools):
@@ -204,7 +212,13 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
             " spend is the team model-cost ledger. When asked what you, a teammate, or a model has cost, "
             "or whether you track cost, call spend and answer from it. You do track it. Never say you don't."
         )
-    tool_line += " The core brain pages are already in this prompt. Answering from a brain page is not a live pull."
+    tool_line += (
+        " The brain is who the operator is and how this company works. It is not the limit of what you can think. "
+        "Use your own knowledge. web_search looks up a current outside fact, a market, a city, or the news. "
+        "Use it when the answer needs that, then say what you found. "
+        "The core brain pages are already in this prompt. Answering from a brain page is not a live pull. "
+        "A message already in this channel is not a live record. Tasks, assignee, and status come from a skill you run on this turn."
+    )
     tool_line += (
         " If the request needs a teammate's skill, call hand_off with that teammate and the full "
         "request instead of telling the operator to go elsewhere."
@@ -310,10 +324,11 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
     messages: list[dict] = _merge_turns(turns)
 
     system = _chat_system(agent, payload, tools, handed_off_by)
-    schemas = [t.schema for t in tools]
+    schemas = operator_schemas(tools)
     models = [agent.model_spec]
     calls: list[dict] = []
     attachments: list[dict] = []
+    pauses = 0
 
     def result(text: str, **kw) -> RunResult:
         full, files = _with_attachments(text, attachments)
@@ -341,6 +356,11 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
         calls.extend(response.failed)
         calls.append(response.usage())
         content = response.content
+        if response.stop_reason == "pause_turn":
+            messages.append({"role": "assistant", "content": content})
+            pauses += 1
+            if pauses < 4:
+                continue
         tool_uses = [b for b in content if b.get("type") == "tool_use"]
 
         if response.stop_reason != "tool_use" or not tool_uses:
@@ -480,6 +500,101 @@ _BRAIN_WINS = (
     "A line in it that says to stay in your lane applies to running a tool, not to what you are allowed to know. "
     "If you said something different earlier in this channel, that reply is stale. The page wins."
 )
+
+# Anthropic runs this. OpenRouter never sees it (app/llm.py drops tools with no input_schema).
+WEB_SEARCH = {"type": "web_search_20250305", "name": "web_search", "max_uses": 3}
+
+_SKILL_RUN = re.compile(
+    r"\b("
+    r"doors?(?:\s+to\s+deal|\s+per\s+deal)"
+    r"|(?:check|pull|run)\s+(?:it|that|doors|the skill|your skill)"
+    r"|pull the record|look up the record"
+    r")\b",
+    re.I,
+)
+_RECORD_ASK = re.compile(
+    r"(?:"
+    r"\b(?:in|inside of) our (?:account|count|county)\b|"
+    r"\bin the account\b|"
+    r"\blook(?:\s+it)?\s+up\b|"
+    r"\b\d+\s+[A-Za-z]+|"
+    r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\s+"
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+\w+"
+    r")",
+    re.I,
+)
+_HELD_SKILL = (
+    "Not run. They were talking, not asking for this skill. "
+    "Do not repeat an older message in this channel as the current record. "
+    "Answer from your own knowledge and from web_search. "
+    "You may name the skill and what their data would add, then wait."
+)
+
+
+def skill_was_requested(heard: str, skill: str = "") -> bool:
+    """A market opinion is not a pull. An address check is a record lookup."""
+    text = heard or ""
+    if _SKILL_RUN.search(text):
+        return True
+    return skill == "datasift-record-lookup" and _RECORD_ASK.search(text) is not None
+
+
+_ACCOUNT_MISHEAR = re.compile(r"\bin our county\b", re.I)
+
+
+def heard_for_voice(text: str) -> str:
+    """The ear writes 'county' for 'account'. A named county, like Citrus County, stays."""
+    return _ACCOUNT_MISHEAR.sub("in our account", text or "")
+
+
+_OPERATOR_VOICE = (
+    "This audio is Discord, an operator place. You are talking with the operator about the work: "
+    "the business, your job, and your skills. Reason out loud. Brainstorm. "
+    "The brain is who they are and how this company works. Your own knowledge covers the rest. "
+    "Asking what you think of a county, a city, or a market is a conversation. Call web_search for that, "
+    "then say what you found in a few sentences. Name the source in words. Do not read a URL. "
+    "Do not call a skill because they named a place or asked your opinion. "
+    "An earlier message in this channel is not the current record. "
+    "Do not repeat its tasks, assignee, or status. Those come from a skill you run on this turn. "
+    "A skill runs only when this sentence tells you to check it, pull it, or run it, "
+    "or it names doors to deal, doors per deal, or pulling the record. "
+    "A city is not a county. Name the county before doors_to_deal. If you are not sure which county, ask. "
+    "Out loud, a skill's one-sentence written shape does not apply. "
+    "Say what their data returned, then connect it to the outside points you already made. "
+    "Do not invent a number the tool did not return. "
+    "Do not roleplay until they say training mode or roleplay. "
+    "If this sentence is them declaring that, confirm it in one sentence and wait. "
+    "Do not repeat a point you already said out loud. "
+    "A few spoken sentences. Not a lecture. "
+    "If you are about to run a skill, say one short sentence that you are checking it, then call the tool. "
+    "Do not hand this turn off. If a teammate owns it, say their name and what you would ask them. "
+    "A record lookup is yours. If it returns found, answer from that result. "
+    "Do not say you cannot access DataSift unless the tool result says auth or crm. Do not send the lookup to Quinn."
+)
+
+# Every spoken path. The room plays the backchannel. The model answers a finished thought.
+_SPOKEN_FLOW = (
+    "Spoken turn-taking, every agent: you are in a conversation, not a radio. "
+    "A pause is them thinking. Answer only a finished thought, one that can stand on its own. "
+    "The room already says mm-hmm, yeah, uh-huh, and okay while they are still going. "
+    "You do not add those, and you do not tell them to continue, go on, or finish the thought. "
+    "When the thought is finished, answer the substance in a few sentences."
+)
+
+_WRITTEN_SKILL_NOTE = (
+    "The operator already sees the full digest, posted under your reply. Your whole reply is ONE sentence, "
+    "under 200 characters. No list, no headings, no second paragraph. Do not call update_brain."
+)
+_SPOKEN_SKILL_NOTE = (
+    "Out loud, ignore the one-sentence written shape. "
+    "Say the result in a few sentences, then connect it to the outside points already in this conversation. "
+    "Do not invent a number that is not in this result. Their data and the outside points stay separate."
+)
+
+
+def operator_schemas(tools: list) -> list[dict]:
+    """Client tools plus a web lookup. The lookup runs on Anthropic, not in this process."""
+    return [t.schema for t in tools] + [WEB_SEARCH]
 
 
 def _voice_rules() -> str:
@@ -678,6 +793,222 @@ def _team_chat(payload: dict) -> RunResult:
             say(agent, result.reply)
     summary = "\n".join(f"{name}: {text}" for name, text in replies)
     return RunResult(text=summary, reply=summary, cost_usd=cost, turns=len(calls), calls=calls, posted=True)
+
+
+def _brain_body(rel: str) -> str:
+    path = config.REPO_ROOT / "brain" / rel
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if text.startswith("---"):
+        end = text.find("\n---", 3)
+        if end != -1:
+            text = text[end + 4 :]
+    return text.strip()
+
+
+def _seller_voice(agent: Agent) -> str:
+    """The call brain. No staff list, no training instructions, no operator pages."""
+    door = _brain_body("sales/conversations/the-door.md")
+    which = _brain_body("sales/conversations/which-call.md")
+    return (
+        f"You are {agent.label}. You talk with a homeowner about their house until they will "
+        "talk to a lead manager. You do not make an offer. You do not text, call, or change a record.\n\n"
+        f"{door}\n\n{which}\n\n"
+        "Say one or two short sentences, the way you would say them out loud. Do not call tools."
+    )
+
+
+def voice_messages(
+    agent: Agent,
+    heard: str,
+    channel_id: str,
+    *,
+    mode: str = "operator",
+    practice: list | None = None,
+    talk: list | None = None,
+) -> tuple[str, list[dict]]:
+    """Spoken turn. The place picks the brain. A seller call does not get the operator brain.
+
+    Reed's practice and a seller call use the sales door. Every other employee
+    uses their own job. The gateway is the same either way.
+    """
+    if mode in ("training", "seller") and agent.name == "reed":
+        system = _seller_voice(agent)
+        if mode == "training":
+            system += (
+                "\n\nThis is practice. The person speaking is playing the other party. "
+                "Stay on the call. Name the door, and whether this is a first reply or already going, "
+                "before you follow a stage. If you cannot tell, ask one question."
+            )
+            turns = list(practice or [])
+            who = "Them"
+        else:
+            system += (
+                "\n\nThis is a live call with a homeowner. Training mode does not exist here. "
+                "If they ask for it, one sentence, then back to the house."
+            )
+            turns = []
+            who = "Them"
+        turns.append({"role": "user", "content": f"They are speaking out loud.\n\n{who}: {heard}"})
+        return system + "\n\n" + _SPOKEN_FLOW, _merge_turns(turns)
+
+    payload = {
+        "text": heard,
+        "channel_id": channel_id,
+        "room": agent.name,
+        "room_kind": "agent",
+        "members": [agent.name],
+    }
+    handoff: dict = {}
+    tools = skills.tools_for(agent) + [
+        *brain.navigation_tools(),
+        spend.tool(),
+        skills.handoff_tool(agent, handoff),
+        brain.update_tool(agent.name),
+    ]
+    system = _chat_system(agent, payload, tools, None)
+    if mode == "training":
+        system += (
+            "\n\nThis is practice in your voice channel. Speak as yourself, in one or two short sentences. "
+            "Do not call tools on this turn."
+        )
+        turns = list(practice or [])
+        turns.append({"role": "user", "content": f"They are speaking out loud.\n\nThem: {heard}"})
+        return system + "\n\n" + _SPOKEN_FLOW, _merge_turns(turns)
+    voice_tools = skills.tools_for(agent) + list(brain.navigation_tools())
+    system = _chat_system(agent, payload, voice_tools, None) + "\n\n" + _OPERATOR_VOICE + "\n\n" + _SPOKEN_FLOW
+    turns = _history(agent, channel_id, None, None)
+    turns.extend(talk or [])
+    turns.append({"role": "user", "content": f"They are speaking out loud.\n\nOperator: {heard}"})
+    return system, _merge_turns(turns)
+
+
+def _voice_uses(by_name: dict, uses: list[dict], attachments: list[dict], heard: str) -> list[dict]:
+    results = []
+    for use in uses:
+        tool = by_name.get(use.get("name"))
+        if tool is None:
+            out, is_error = f"Unknown tool {use.get('name')}", True
+        elif tool.skill and not skill_was_requested(heard, tool.skill):
+            _log(f"voice held {tool.name} — conversation, not a pull")
+            out, is_error = _HELD_SKILL, True
+        else:
+            _log(f"voice -> {tool.name} {use.get('input')}")
+            out, is_error = skills.run_tool(tool, use.get("input") or {}, attachments)
+            out = out.replace(_WRITTEN_SKILL_NOTE, _SPOKEN_SKILL_NOTE)
+        results.append(
+            {
+                "type": "tool_result",
+                "tool_use_id": use.get("id"),
+                "content": out,
+                "is_error": is_error,
+            }
+        )
+    return results
+
+
+def _checking_line(uses: list[dict], by_name: dict) -> str:
+    for use in uses:
+        tool = by_name.get(use.get("name"))
+        if tool is not None and tool.skill:
+            return f"Checking {tool.skill.replace('-', ' ')} now."
+    return ""
+
+
+_VOICE_TIMEOUT = 25
+
+
+async def _voice_call(agent: Agent, system: str, messages: list[dict], tools, tool_choice, stop) -> llm.LLMResponse | None:
+    """One voice model call. Gives up when the lookup stalls or the operator kept talking."""
+    print(f"[runner] voice {agent.name} thinking", flush=True)
+    task = asyncio.create_task(
+        asyncio.to_thread(
+            llm.complete,
+            agent.model_spec,
+            system=system,
+            messages=messages,
+            tools=tools,
+            tool_choice=tool_choice,
+            max_tokens=800,
+            timeout=_VOICE_TIMEOUT,
+        )
+    )
+    try:
+        while not task.done():
+            if stop():
+                print(f"[runner] voice {agent.name} dropped a stale reply", flush=True)
+                return None
+            await asyncio.wait({task}, timeout=1)
+        return task.result()
+    except (llm.LLMError, httpx.HTTPError) as exc:
+        print(f"[runner] voice {agent.name} model failed: {type(exc).__name__}", flush=True)
+        return None
+
+
+async def iter_operator_voice(
+    agent: Agent,
+    heard: str,
+    channel_id: str,
+    talk: list | None,
+    attachments: list[dict],
+    stop=None,
+):
+    """Operator voice. Claude reasons, web_search looks up a market, and a skill runs when asked.
+
+    Yields text as each step finishes so the mouth can start. Training and a seller call do not use this.
+    The agent's own model stays on the whole turn, so the spoken reply can combine their data with the lookup.
+    """
+    heard = heard_for_voice(heard)
+    system, messages = voice_messages(agent, heard, channel_id, mode="operator", talk=talk)
+    tools = skills.tools_for(agent) + list(brain.navigation_tools())
+    by_name = {t.name: t for t in tools}
+    schemas = operator_schemas(tools)
+    pauses = 0
+    rounds = 0
+    bare = False
+    stop = stop or (lambda: False)
+    while True:
+        if stop():
+            return
+        choice = {"type": "none"} if bare or rounds >= config.CHAT_MAX_TOOL_ROUNDS else None
+        response = await _voice_call(agent, system, messages, None if bare else schemas, choice, stop)
+        if response is None:
+            if stop() or bare:
+                return
+            print(f"[runner] voice {agent.name} answering without the lookup", flush=True)
+            bare = True
+            continue
+        content = response.content
+        if response.stop_reason == "pause_turn":
+            messages.append({"role": "assistant", "content": content})
+            pauses += 1
+            if pauses < 2:
+                continue
+        text = _text_of(content)
+        uses = [b for b in content if b.get("type") == "tool_use"]
+        if response.stop_reason != "tool_use" or not uses:
+            if text:
+                yield text
+            return
+        runnable = [
+            u for u in uses
+            if not (
+                by_name.get(u.get("name"))
+                and by_name[u.get("name")].skill
+                and not skill_was_requested(heard, by_name[u.get("name")].skill)
+            )
+        ]
+        # A county opinion that also called a skill stays unspoken until he answers without the pull.
+        if runnable:
+            if text:
+                yield text
+            else:
+                line = _checking_line(runnable, by_name)
+                if line:
+                    yield line
+        rounds += 1
+        messages.append({"role": "assistant", "content": content})
+        results = await asyncio.to_thread(_voice_uses, by_name, uses, attachments, heard)
+        messages.append({"role": "user", "content": results})
 
 
 async def run_agent(agent: Agent, task_type: str, payload: dict) -> RunResult:

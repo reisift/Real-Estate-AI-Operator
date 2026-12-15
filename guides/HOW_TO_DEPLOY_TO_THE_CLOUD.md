@@ -74,7 +74,7 @@ curl https://<your-app>.fly.dev/health
 
 Or open that address in your browser. It lists the employees, their skills, Roma's schedule, which keys are loaded (`true`/`false`, never the values) and which bots are connected. Then:
 
-- `hello world` in the team chat gets all four intros.
+- `hello world` in the team chat gets all five intros.
 - Run Roma's report now instead of waiting for tomorrow:
   `fly ssh console -a <your-app> --process-group worker -C "python scripts/run_schedule_now.py roma lead-management-kpi-qa"`
 
