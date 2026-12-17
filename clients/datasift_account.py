@@ -32,7 +32,9 @@ import json
 import os
 import re
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -173,6 +175,29 @@ def _fold(text: Any) -> str:
 
 def _titles(rows: list) -> list[dict]:
     return [{"uuid": r.get("uuid"), "title": r.get("title")} for r in rows]
+
+
+# Board → columns. The board list does not include columns, and walking every
+# board behind the human throttle is ~8s. One unpaced pass, reused for a minute.
+_CATALOG_TTL = 60.0
+_catalog_lock = threading.Lock()
+_catalog: dict[str, Any] = {"ts": 0.0, "boards": None}
+
+
+def _clear_column_catalog() -> None:
+    with _catalog_lock:
+        _catalog["boards"] = None
+        _catalog["ts"] = 0.0
+
+
+def _card_brief(row: dict) -> dict:
+    """What a voice answer needs. The raw card drags the whole property blob."""
+    prop = row.get("prop") if isinstance(row.get("prop"), dict) else {}
+    brief = _record(prop)
+    brief["card"] = row.get("uuid")
+    brief["entered"] = row.get("created")
+    brief["updated"] = row.get("updated")
+    return brief
 
 
 def _record(row: dict) -> dict:
@@ -533,9 +558,11 @@ class Account:
         params: dict | None = None,
         method_override: str | None = None,
         timeout: float = 20.0,
+        pace: bool = True,
     ) -> Any:
         """One HTTP call on the CRM base. Named methods and _call sit on this."""
-        self._throttle.wait()
+        if pace:
+            self._throttle.wait()
 
         url = self._base + path
         if params:
@@ -561,7 +588,7 @@ class Account:
     # plumbing
 
     def _call(self, method: str, path: str, *, body: Any = None, params: dict | None = None,
-              base: str = "api", as_get: bool = False) -> Any:
+              base: str = "api", as_get: bool = False, pace: bool = True) -> Any:
         """One request. Waits out a rate limit. Retries a server error only on a read."""
         read = method == "GET" or as_get or path in READ_POSTS
         for attempt in range(4):
@@ -569,7 +596,7 @@ class Account:
                 if base == "map":
                     return self._map(path, method=method, body=body, params=params)
                 return self.request(path, method=method, body=body, params=params,
-                                    method_override="GET" if as_get else None, timeout=60)
+                                    method_override="GET" if as_get else None, timeout=60, pace=pace)
             except CRMError as e:
                 text = str(e)
                 if "HTTP 402" in text:
@@ -588,8 +615,8 @@ class Account:
                 raise CRMError(f"Network error on {method} {path}: {e}.{tail}") from e
         raise CRMError(f"Gave up on {method} {path}")
 
-    def _get(self, path: str, params: dict | None = None) -> Any:
-        return self._call("GET", path, params=params)
+    def _get(self, path: str, params: dict | None = None, *, pace: bool = True) -> Any:
+        return self._call("GET", path, params=params, pace=pace)
 
     def _map(self, path: str, *, method: str = "GET", body: dict | None = None, params: dict | None = None) -> Any:
         self._throttle.wait()
@@ -631,6 +658,7 @@ class Account:
             return plan
         result = self._call(method, path, body=body, base=base)
         self._cache.clear()
+        _clear_column_catalog()
         return {"commit": True, "method": method, "path": shown, **context, "result": result,
                 **self._read_back(method, path, result, base)}
 
@@ -738,7 +766,7 @@ class Account:
         needle = _fold(name)
         exact: list[dict] = []
         near: list[dict] = []
-        for board in self.siftline():
+        for board in self.column_catalog():
             board_title = board.get("title") or ""
             for col in board.get("columns") or []:
                 # API field is title (human name); accept label/name if ever present.
@@ -751,9 +779,12 @@ class Account:
                 }
                 if not row.get("uuid") or not folded:
                     continue
+                stem = needle[:-1] if needle.endswith("s") and not needle.endswith("ss") else ""
                 if folded == needle:
                     exact.append(row)
                 elif needle and (needle in folded or folded in needle):
+                    near.append(row)
+                elif stem and len(stem) >= 4 and (stem in folded or folded in stem):
                     near.append(row)
         hits = list({r["uuid"]: r for r in exact}.values())
         if len(hits) == 1:
@@ -771,7 +802,7 @@ class Account:
                 f"{len(near)} columns match '{name}'. Use the uuid: "
                 f"{[{'uuid': h['uuid'], 'title': h['title'], 'board': h['board']} for h in near[:10]]}"
             )
-        raise CRMError(f"No SiftLine column titled '{name}'. Call siftline first.")
+        raise CRMError(f"No SiftLine column titled '{name}'.")
 
     def _records_arg(self, records: Any) -> list[str]:
         """One address, or uuids separated by commas."""
@@ -1335,26 +1366,68 @@ class Account:
 
     # ── SiftLine ─────────────────────────────────────────────────────────────
 
-    @action("siftline", "SiftLine", "Boards and their columns")
-    def siftline(self) -> list[dict]:
-        out = []
-        for board in self._index("board"):
-            uuid = board.get("uuid")
-            columns = board.get("columns") or (self._get(f"{API}/siftline/board/{_seg(uuid)}/") or {}).get("columns")
-            if not columns:
-                try:  # not in the published spec, but older accounts answer here
-                    columns = _rows(self._get(f"{API}/siftline/board/{_seg(uuid)}/column/", {"limit": 100}))
-                except CRMError:
-                    columns = []
-            out.append({"uuid": uuid, "title": board.get("title"), "columns": _titles(columns)})
+    def _board_columns(self, board: dict) -> list:
+        uuid = board.get("uuid")
+        columns = board.get("columns")
+        if columns:
+            return columns
+        try:
+            detail = self._get(f"{API}/siftline/board/{_seg(uuid)}/", pace=False)
+            columns = (detail or {}).get("columns") if isinstance(detail, dict) else None
+        except CRMError:
+            columns = None
+        if columns:
+            return columns
+        try:  # not in the published spec, but older accounts answer here
+            return _rows(self._get(
+                f"{API}/siftline/board/{_seg(uuid)}/column/", {"limit": 100}, pace=False,
+            ))
+        except CRMError:
+            return []
+
+    def column_catalog(self) -> list[dict]:
+        """Boards and column titles. Cached for a minute so a second look is free."""
+        now = time.time()
+        with _catalog_lock:
+            cached = _catalog.get("boards")
+            if cached is not None and now - float(_catalog.get("ts") or 0) < _CATALOG_TTL:
+                return cached
+        boards = list(self._index("board"))
+        if not boards:
+            return []
+        workers = min(8, len(boards))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            columns = list(pool.map(self._board_columns, boards))
+        out = [
+            {"uuid": board.get("uuid"), "title": board.get("title"), "columns": _titles(cols)}
+            for board, cols in zip(boards, columns, strict=False)
+        ]
+        with _catalog_lock:
+            _catalog["boards"] = out
+            _catalog["ts"] = time.time()
         return out
 
-    @action("column-cards", "SiftLine", "Cards in a column, with the total")
+    @action("siftline", "SiftLine", "Boards and their columns. Only when they ask what boards exist.")
+    def siftline(self) -> list[dict]:
+        return self.column_catalog()
+
+    @action(
+        "column-cards",
+        "SiftLine",
+        "Cards in one column or phase. Pass their words (cold, new leads, hot). One call. Do not call siftline first.",
+    )
     def column_cards(self, column_uuid: str, limit: int = 50, offset: int = 0) -> dict:
         column_uuid = self.resolve_column(column_uuid)
-        got = self._get(f"{API}/siftline/board/column/{_seg(column_uuid)}/card/", {"limit": min(int(limit), 100), "offset": int(offset)})
-        rows = _rows(got)
-        return {"count": got.get("count") if isinstance(got, dict) else len(rows), "shown": len(rows), "cards": rows}
+        got = self._get(
+            f"{API}/siftline/board/column/{_seg(column_uuid)}/card/",
+            {"limit": min(int(limit), 100), "offset": int(offset)},
+        )
+        rows = [_card_brief(r) for r in _rows(got)]
+        return {
+            "count": got.get("count") if isinstance(got, dict) else len(rows),
+            "shown": len(rows),
+            "cards": rows,
+        }
 
     @action("card-history", "SiftLine", "Where a card has been")
     def card_history(self, column_uuid: str, card_uuid: str) -> Any:

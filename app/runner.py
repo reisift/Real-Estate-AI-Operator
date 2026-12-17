@@ -573,7 +573,8 @@ _ACCOUNT_ASK = re.compile(
     r"\b(?:"
     r"datasift|sift\s+account|in\s+(?:our\s+|the\s+)?account|"
     r"(?:message\s+)?board|siftline|lead\s+management|"
-    r"activity\s+log|siftmap|hot\s+(?:column|leads?)|warm\s+leads?|cold\s+leads?|"
+    r"activity\s+log|siftmap|column|phase|"
+    r"(?:hot|warm|cold|new|nurture)\s+(?:leads?|phase|column)|"
     r"how\s+many\s+(?:records?|properties|homes|sfrs?|single[\s-]?family)|"
     r"add\s+(?:the\s+)?(?:property|record)|"
     r"record\s+notes?|custom\s+fields?|lists?|presets?|documents?\s+tab|"
@@ -633,9 +634,13 @@ def _prior_operator_text(talk: list | None) -> str:
     return " ".join(chunks)
 
 
-def skill_was_requested(heard: str, skill: str = "", *, prior: str = "") -> bool:
-    """A market opinion is not a pull. Comps/rehab/board/KPI asks are pulls."""
-    text = f"{prior} {heard}".strip() if prior else (heard or "")
+_GO_AHEAD = re.compile(
+    r"^\s*(?:yes|yeah|yep|yup|go ahead|do it|run it|post it|send it|that one)\b",
+    re.I,
+)
+
+
+def _ask_matches(text: str, skill: str) -> bool:
     if _SKILL_RUN.search(text):
         return True
     if skill == "datasift-record-lookup" and _RECORD_ASK.search(text) is not None:
@@ -649,6 +654,20 @@ def skill_was_requested(heard: str, skill: str = "", *, prior: str = "") -> bool
     if skill == "datasift-account" and (
         _ACCOUNT_ASK.search(text) is not None or _RECORD_ASK.search(text) is not None
     ):
+        return True
+    return False
+
+
+def skill_was_requested(heard: str, skill: str = "", *, prior: str = "") -> bool:
+    """A market opinion is not a pull. Comps/rehab/board/KPI asks are pulls.
+
+    An earlier 'run comps' does not arm every later sentence. Only this sentence,
+    or a short 'go ahead' after one, starts the skill.
+    """
+    heard = heard or ""
+    if _ask_matches(heard, skill):
+        return True
+    if prior and _GO_AHEAD.search(heard) and _ask_matches(prior, skill):
         return True
     return False
 
@@ -679,7 +698,7 @@ _OPERATOR_VOICE = (
     "A skill runs when this sentence tells you to check/pull/run it, names doors to deal, "
     "asks for comps/ARV, rehab, KPI, a record lookup, DataSift/account access, "
     "open/check a property file, or to post on the message board. "
-    "Message board → commit_note=true (comps or rehab) for that address. "
+    "A comps or rehab run posts its block on the message board. Do not retype that block. "
     "A city is not a county. Name the county before doors_to_deal. If you are not sure which county, ask. "
     "Out loud, a skill's one-sentence written shape does not apply. "
     "Say what their data returned, then connect it to the outside points you already made. "
@@ -695,6 +714,10 @@ _OPERATOR_VOICE = (
     "Never dump JSON. Dates, counts, and the direct answer first. "
     "Activity log on a property → datasift_account action record-log. Message board → record-notes. "
     "SiftMap how-many / county counts → map-filter-keys then map-search (see datasift/account-actions). "
+    "They name something in the account — a column, a phase, a list, a tag, a preset. "
+    "That is one datasift_account call. Pass the words they used as the title. "
+    "Cold, new leads, warm, and hot are the same call. Do not list the boards first. "
+    "If several titles match, say those names and ask which. Then speak the count and the addresses. "
     "If they say your name and stop, or stop talking, go quiet immediately — cut yourself off. "
     "After you finish an answer, ask if they need anything else; if not, wait. "
     "Do not hand this turn off. If a teammate owns it, say their name and what you would ask them. "
@@ -1232,6 +1255,14 @@ async def iter_operator_voice(
                 yield beats[beat_i % len(beats)]
                 beat_i += 1
         results = tool_task.result()
+        if hasattr(stop, "hold") and any(
+            not r.get("is_error")
+            and '"background": true' not in str(r.get("content") or "").lower()
+            and '"background":true' not in str(r.get("content") or "").lower()
+            for r in results
+        ):
+            # The column (or any fast read) is already in hand. Finish saying it.
+            stop.hold = True
         held = any(
             r.get("is_error") and "Not run —" in str(r.get("content") or "")
             for r in results

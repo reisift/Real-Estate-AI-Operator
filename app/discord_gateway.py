@@ -36,6 +36,17 @@ from .channels import Room, room_for
 from .ear import Ear, level
 from .scribe import Scribe
 from .talk import conversation_mode, lines
+
+
+class _TurnStop:
+    """True when this voice turn should die. hold keeps a fast read's answer alive."""
+
+    def __init__(self, event: asyncio.Event):
+        self.event = event
+        self.hold = False
+
+    def __call__(self) -> bool:
+        return self.event.is_set() and not self.hold
 from .voice import aside, stream_frames, transcribe, voice_ready, warm_aside, who_joins, who_leaves
 
 _ASIDES = ("mm-hmm", "yeah", "uh-huh", "okay")
@@ -95,6 +106,13 @@ def _stop_targets(heard: str, *, busy: bool = False) -> set[str] | None:
             spoken = (match.group("who") or match.group("who2") or "").lower()
             folder = roster.get(spoken)
             return {folder} if folder else set()
+    # "Stop." / "Stop. Stop." is a stop even when she is only posting in the background.
+    if re.fullmatch(
+        r"(?:stop|quiet|enough|cancel)(?:[\s,.!]*(?:stop|quiet|enough|cancel))*[\s,.!]*",
+        text.strip(),
+        re.I,
+    ):
+        return set()
     # Explicit stop phrases always; bare \"stop\" only while an agent is busy.
     if re.search(
         r"\b(?:stop\s+talking|be\s+quiet|that'?s\s+enough|never\s*mind|cancel\s+that)\b",
@@ -361,6 +379,13 @@ class AgentBot(discord.Client):
                 return
             if not _worth_saying(heard):
                 continue
+            # Her own mouth feeds the mic. Those words are not the operator.
+            if time.monotonic() < getattr(self, "_drop_heard_until", 0.0):
+                if _stop_targets(heard, busy=True) is not None:
+                    self._halt()
+                else:
+                    print(f"[discord] voice {self.agent_name} ignored echo: {heard[:80]}", flush=True)
+                continue
             # Scribe can close on a breath. The ear is still inside the sentence.
             if self._ear.mid_sentence():
                 self._hold(heard)
@@ -380,6 +405,7 @@ class AgentBot(discord.Client):
         # Speakers keep sounding after Discord says he stopped. That tail is his voice, not yours.
         if voice is not None and voice.is_playing():
             self._deaf_until = now + 0.6
+            self._drop_heard_until = now + 2.5
         pcm_raw = pcm
         loud_raw = level(pcm_raw) >= max(self._ear.threshold, 900)
         # Echo guard used to DROP the mic entirely — so "Roma stop" while she talked never landed.
@@ -445,7 +471,16 @@ class AgentBot(discord.Client):
     def _halt(self) -> None:
         """Hard stop: cut speech, drop queued follow-ups, abort the in-flight reply."""
         print(f"[discord] voice {self.agent_name} halted", flush=True)
+        try:
+            from . import jobs
+
+            jobs.mute_posts(self.agent_name)
+        except Exception:
+            pass
         self._cut.set()
+        held = getattr(self, "_stop", None)
+        if held is not None:
+            held.hold = False
         self._stop_mouth()
         self._next = None
         self._pending = ""
@@ -537,7 +572,14 @@ class AgentBot(discord.Client):
         if self._replying:
             # A finished sentence that arrives while he is only thinking replaces that turn.
             # Talking over playback still cuts him off.
+            # A fast read already in hand (the Hot column) gets said, then this line runs.
             if heard and self._same_line(heard):
+                return
+            held = getattr(self, "_stop", None)
+            if held is not None and held.hold and not self._playing() and not self._greeting:
+                self._next = (heard, wav)
+                self._pending = ""
+                self._pending_at = 0.0
                 return
             if self._greeting or self._cut.is_set() or (not self._playing() and _worth_saying(heard)):
                 self._next = (heard, wav)
@@ -590,6 +632,8 @@ class AgentBot(discord.Client):
                     pass
             spoken: list[str] = []
             found: list[dict] = []
+            stop = _TurnStop(self._cut)
+            self._stop = stop
             async for sentence in lines(
                 self.agent_name,
                 heard,
@@ -598,15 +642,15 @@ class AgentBot(discord.Client):
                 practice=list(self._practice),
                 talk=list(self._talk),
                 attachments=found,
-                stop=self._cut.is_set,
+                stop=stop,
             ):
-                if self._cut.is_set():
+                if self._cut.is_set() and not stop.hold:
                     break
                 while found:
                     await self._post_found(text, found.pop(0))
                 spoken.append(sentence)
                 await self._play(sentence)
-                if self._cut.is_set():
+                if self._cut.is_set() and not stop.hold:
                     break
             while found:
                 await self._post_found(text, found.pop(0))
@@ -623,6 +667,7 @@ class AgentBot(discord.Client):
                     pass
         finally:
             self._replying = False
+            self._stop = None
             self._ear.reset()
             self._flush_next(channel)
 

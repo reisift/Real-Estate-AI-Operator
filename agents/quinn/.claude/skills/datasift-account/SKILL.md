@@ -36,7 +36,7 @@ Core map (also in the prompt as `datasift/account-actions.md`):
 | Activity log / what changed / when did it hit Hot | `record-log` with `{"record": "110 Hawkins Rd"}` |
 | Message board / notes on the record | `record-notes` |
 | Open the record / what's on file | `record` or `find-record` |
-| What's on the Hot column | `siftline`, then `column-cards` with `{"column_uuid": "HOT Leads (Qualified)"}` (titles work) |
+| What's in a column, phase, list, tag, or preset | One call. Pass their words as the title. A column or phase is `column-cards` (`cold`, `new leads`, `warm`, `hot` — same call). A list count is `record-count` or `system-lists`. A preset is `preset-count`. Do not call `siftline` first. If several titles match, the tool names them; ask which. |
 | How many records are in the Ready to Call preset? | `preset-count` with `{"preset": "Ready to Call"}` |
 | Count every preset in a folder | `preset-counts` with `{"folder": "00 Niche Sequential Marketing"}` |
 | How many records are on Probate and not tagged Dead? | `record-count` with `{"filters": {"any_lists": ["Probate"], "must_not": {"any_tags": ["Dead"]}}}` |

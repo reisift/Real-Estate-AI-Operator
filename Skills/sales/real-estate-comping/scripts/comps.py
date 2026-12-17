@@ -33,12 +33,19 @@ YEAR_TOLERANCE_RELAXED = 15
 # Prefer closer sales; walk out only when the tighter ring is thin. Cap at 3 mi.
 RADIUS_LADDER_MILES = (1.0, 1.5, 2.0, 3.0)
 RADIUS_MAX_MILES = RADIUS_LADDER_MILES[-1]
-# Always price sold comps out to at least 2 mi so a 1.3 mi homeowner/flip
-# (e.g. Briarcliff) isn't dropped just because 1.0 mi already had 3 sales.
-INCLUDE_RADIUS_MILES = 2.0
+# Price the closest ring that already has enough sales. Do not force a wider
+# ring into the number just because more comps exist past it.
+INCLUDE_RADIUS_MILES = 1.0
 # Area inventory (sales + asks) matches "what's next to this property" on SiftMap.
 AREA_RADIUS_MILES = 1.0
 MIN_SALE_PRICE = 10_000
+# A comp whose estimated value is this far from the subject is a different pocket
+# (other side of the tracks, or a much nicer subdivision inside the same name).
+AVM_BAND = 0.35
+# The number and the top of the list come from the closest, most recent sales.
+PRICE_POOL = 5
+# A deed above this multiple of that house's own estimated value is not a comp.
+SALE_VS_OWN_AVM = 2.0
 MAX_SALE_PRICE_SFR = 1_500_000  # drop portfolio / bulk deed dollars on one parcel
 MIN_REASONABLE_PPSF = 25
 MAX_REASONABLE_PPSF = 400
@@ -54,7 +61,7 @@ MAX_NEIGHBOR_NBHD = 3
 MAX_ADJACENT_ZIPS = 3
 MAX_LISTING_OPENS = 25  # map pins; list price comes from search (no detail required)
 MAX_MLS_SOLD_OPENS = 15
-MAX_AREA_TXN_OPENS = 40  # sale-price sample inside AREA_RADIUS (count uses full API total)
+MAX_AREA_TXN_OPENS = 120  # every arms-length sale inside the pricing radius gets a full record
 MAP_PAGE_SIZE = 25  # SiftMap search page cap
 # Inventory sizing (same asset class, no sale-date filter) drives early expand.
 SMALL_NBHD_INVENTORY = 200   # ~100-home pockets rarely have 90d/6mo sold comps
@@ -228,6 +235,7 @@ def _bucket_anchors(
 
     # --- Same-size comps: rule does not apply ---
     if len(in_range) >= MIN_SAME_SIZE_COMPS:
+        in_range = _by_priority(in_range)[:PRICE_POOL]
         ppsfs = [p for r in in_range if (p := _row_ppsf(r)) is not None]
         med = _median(ppsfs)
         out["median_ppsf"] = med
@@ -397,6 +405,66 @@ def _ppsf_sane(ppsf: Any, price: Any = None) -> bool:
         except (TypeError, ValueError):
             return False
     return True
+
+
+def _same_neighborhood(comp_nbhd: Any, subject_nbhd: Any) -> bool:
+    """True when both names match. Search rows sometimes append ', ST'."""
+    if isinstance(comp_nbhd, dict):
+        comp_nbhd = comp_nbhd.get("name")
+    if isinstance(subject_nbhd, dict):
+        subject_nbhd = subject_nbhd.get("name")
+    comp = str(comp_nbhd or "").strip().casefold()
+    subj = str(subject_nbhd or "").strip().casefold()
+    if not comp or not subj:
+        return False
+    return comp == subj or comp.startswith(subj + ",")
+
+
+def _same_value_pocket(comp_avm: Any, subject_avm: Any) -> bool:
+    """False when the comp's estimated value is a different market than the subject."""
+    try:
+        comp = float(comp_avm)
+        subj = float(subject_avm)
+    except (TypeError, ValueError):
+        return True
+    if comp <= 0 or subj <= 0:
+        return True
+    ratio = comp / subj
+    return (1 - AVM_BAND) <= ratio <= (1 + AVM_BAND)
+
+
+def _sale_age_days(raw: Any) -> int:
+    dt = _parse_sale_date(raw)
+    if not dt:
+        return 9999
+    return max(0, (_now() - dt).days)
+
+
+def _priority(row: dict) -> tuple:
+    """Closer wins. Inside the same quarter-mile, the newer sale wins."""
+    dist = row.get("distance_miles")
+    try:
+        dist_f = float(dist) if dist is not None else 99.0
+    except (TypeError, ValueError):
+        dist_f = 99.0
+    band = round(dist_f * 4) / 4
+    return (band, _sale_age_days(row.get("sale_date")), dist_f)
+
+
+def _price_fits_house(price: Any, comp_avm: Any) -> bool:
+    """False when the deed is far above what that house itself is estimated at."""
+    try:
+        p = float(price)
+        avm = float(comp_avm)
+    except (TypeError, ValueError):
+        return True
+    if p <= 0 or avm <= 0:
+        return True
+    return p <= avm * SALE_VS_OWN_AVM
+
+
+def _by_priority(rows: list[dict]) -> list[dict]:
+    return sorted(rows, key=_priority)
 
 
 def _leg_ok(leg: dict) -> bool:
@@ -694,13 +762,16 @@ def _note_text(address: str, summary: dict) -> str:
     lines += [
         "",
         "Numbers above are from the comps below. "
-        f"* = within ±{GLA_TOLERANCE} sqft of subject. "
         "Not adjusted for condition. Wholesale = flipper buy; ARV = their resale. "
         "List prices are asks — they can cut.",
+        f"+ = same neighborhood. * = within ±{GLA_TOLERANCE} sqft of this house.",
         f"Based on {summary.get('usable_count') or 0} sold comps within {radius} mi "
         f"({_human_stopped_at(search.get('stopped_at'))})"
         + (" — thin set, verify manually." if thin else "."),
     ]
+    for caveat in summary.get("caveats") or []:
+        if str(caveat).startswith("Left out"):
+            lines.append(caveat)
 
     def _list(
         rows: list,
@@ -720,7 +791,12 @@ def _note_text(address: str, summary: dict) -> str:
         head += f" ({min(len(rows), n)} shown)"
         lines.append(head)
         for r in rows[:n]:
-            star = "* " if r.get("gla_in_range") else "  "
+            marks = ""
+            if r.get("in_neighborhood"):
+                marks += "+"
+            if r.get("gla_in_range"):
+                marks += "*"
+            star = f"{marks:<2}"
             addr = r.get("address") or "?"
             dist = r.get("distance_miles")
             dist_s = f", {dist:.1f} mi" if isinstance(dist, (int, float)) else ""
@@ -737,9 +813,10 @@ def _note_text(address: str, summary: dict) -> str:
                 extra += f", {r['days_listed']} days listed"
             if r.get("status") and price_key == "list_price":
                 extra = f", {r['status']}" + extra
-            when = r.get("sale_date") or r.get("status") or "?"
+            when = r.get("sale_date") or ""
+            bits = [b for b in (when, dist_s[2:] if dist_s else "", extra[2:] if extra else "") if b]
             lines.append(
-                f"  {star}· {addr} — {_money(r.get(price_key))} ({when}{dist_s}{extra})"
+                f"  {star}· {addr} — {_money(r.get(price_key))} ({', '.join(bits)})"
             )
 
     _list(
@@ -1014,14 +1091,15 @@ def run_comps(
         except CRMError as e:
             caveats.append(f"CRM full record skipped: {e}")
 
-    find = None
-    if not prop_id:
-        find = account.map_find(address)
-        prop_id = _pick_map_id(find)
-        if find and find.get("properties"):
-            row = find["properties"][0]
-            zip_code = zip_code or _parse_zip(row.get("address"))
-            county = county or row.get("county")
+    find = account.map_find(address)
+    subject_avm = None
+    if find and find.get("properties"):
+        hit = find["properties"][0]
+        subject_avm = hit.get("estimatedValue") or hit.get("estimated_value")
+        if not prop_id:
+            prop_id = _pick_map_id(find)
+            zip_code = zip_code or _parse_zip(hit.get("address"))
+            county = county or hit.get("county")
 
     if not prop_id:
         return {
@@ -1180,6 +1258,7 @@ def run_comps(
         "baths": detail.get("bathrooms"),
         "year_built": year_built,
         "neighborhood": neighborhood,
+        "estimated_value": subject_avm,
         "subdivision": detail.get("subdivision"),
         "zip": zip_code,
         "county": county,
@@ -1209,9 +1288,13 @@ def run_comps(
     stopped_at = None
     year_tol_used = YEAR_TOLERANCE
 
-    def _open_and_classify(pid: str, *, rung: str, in_nbhd: bool) -> dict | None:
+    def _open_and_classify(
+        pid: str, *, rung: str, in_nbhd: bool, ignore_cap: bool = False
+    ) -> dict | None:
         nonlocal details_opened
-        if details_opened >= MAX_DETAIL_OPENS:
+        # The similar-comp search stops at MAX_DETAIL_OPENS. A sale inside the
+        # pricing radius still gets a record so sale history and neighborhood exist.
+        if not ignore_cap and details_opened >= MAX_DETAIL_OPENS:
             return None
         wrap = account.map_detail(pid, commit=True)
         details_opened += 1
@@ -1290,16 +1373,32 @@ def run_comps(
                 usable_radius += 1
         return flips_nbhd, usable_nbhd, usable_radius
 
+    def _closest_first(rows: list[dict]) -> list[dict]:
+        if subj_lat is None or subj_lon is None:
+            return rows
+
+        def _dist(row: dict) -> float:
+            try:
+                return _haversine_miles(
+                    float(subj_lat), float(subj_lon),
+                    float(row["latitude"]), float(row["longitude"]),
+                )
+            except (TypeError, ValueError, KeyError):
+                return 999.0
+
+        return sorted(rows, key=_dist)
+
     def _ingest_rows(
         rows: list[dict],
         *,
         rung: str,
         in_nbhd: bool,
         cap: int | None = None,
+        mode: str = "",
     ) -> int:
         nonlocal details_opened
         opened_here = 0
-        for row in rows:
+        for row in _closest_first(rows):
             if details_opened >= MAX_DETAIL_OPENS:
                 break
             if cap is not None and opened_here >= cap:
@@ -1307,11 +1406,23 @@ def run_comps(
             pid = str(row.get("id"))
             if pid in seen_ids:
                 continue
+            # Stop once this rung's geography already has its set. Don't open
+            # the rest of the page just because the search returned them.
+            if mode and opened_here:
+                flips_nbhd, usable_nbhd, usable_radius = _counts(INCLUDE_RADIUS_MILES)
+                if _enough(
+                    mode=mode,
+                    flips_in_nbhd=flips_nbhd,
+                    usable_in_nbhd=usable_nbhd,
+                    usable_in_radius=usable_radius,
+                ):
+                    break
             seen_ids.add(pid)
             doc = _open_and_classify(pid, rung=rung, in_nbhd=in_nbhd)
             if not doc:
                 continue
             doc["address"] = row.get("address")
+            doc["estimated_value"] = row.get("estimatedValue") or row.get("estimated_value")
             dist = doc.get("distance_miles")
             # Keep everything ≤ 3 mi for the radius ladder; farther is excluded.
             if dist is not None and dist > RADIUS_MAX_MILES:
@@ -1370,6 +1481,7 @@ def run_comps(
             rung=f"{mode}_{days}d",
             in_nbhd=(mode == "neighborhood"),
             cap=cap,
+            mode=mode,
         )
 
         # Discover adjacent zips / neighbor nbhds from anything already inside 3 mi.
@@ -1411,9 +1523,17 @@ def run_comps(
     else:
         stopped_at = rung_log[-1]["mode"] + f"_{rung_log[-1]['days']}d" if rung_log else "empty"
 
-    # Neighboring neighborhoods — when subject nbhd is small or still thin.
-    flips_nbhd, usable_nbhd, usable_radius = _counts(RADIUS_MAX_MILES)
-    need_neighbors = (small_nbhd or usable_radius < MIN_USABLE_COMPS) and details_opened < MAX_DETAIL_OPENS
+    # A full neighborhood set stays in the neighborhood. Zip, county, and
+    # neighbor sweeps only run when that set is still thin.
+    nbhd_full = str(stopped_at or "").startswith("neighborhood")
+
+    # Neighboring neighborhoods — only when the subject pocket is still thin.
+    flips_nbhd, usable_nbhd, usable_radius = _counts(INCLUDE_RADIUS_MILES)
+    need_neighbors = (
+        not nbhd_full
+        and usable_radius < MIN_USABLE_COMPS
+        and details_opened < MAX_DETAIL_OPENS
+    )
     if need_neighbors:
         nbhd_hits: dict[str, int] = {}
         for doc in dossiers.values():
@@ -1467,8 +1587,13 @@ def run_comps(
             )
 
     # Adjacent zips — small zip or still thin after primary walk.
-    flips_nbhd, usable_nbhd, usable_radius = _counts(RADIUS_MAX_MILES)
-    if (small_zip or usable_radius < TARGET_ZIP_COMPS) and adjacent_zips and zip_code:
+    flips_nbhd, usable_nbhd, usable_radius = _counts(INCLUDE_RADIUS_MILES)
+    if (
+        not nbhd_full
+        and usable_radius < MIN_USABLE_COMPS
+        and adjacent_zips
+        and zip_code
+    ):
         extras = [z for z in adjacent_zips if z != zip_code][:MAX_ADJACENT_ZIPS]
         if extras and details_opened < MAX_DETAIL_OPENS:
             sold_after = _cut_date(183)
@@ -1514,6 +1639,9 @@ def run_comps(
     # Use the same ~9mo window as comps so "since spring" map views (~65 near Quail) match.
     AREA_TXN_DAYS = COMP_LOOKBACK_DAYS
     area_txn_rows: list[dict] = []
+    value_skipped = 0
+    similar_capped = False
+    radius_unopened = 0
     area_glas_all: list[float] = []
     area_search_total: int | None = None
     area_sold_after = _cut_date(AREA_TXN_DAYS)
@@ -1531,8 +1659,9 @@ def run_comps(
             "with_boundaries": False,
         }
         area_search_total, area_map_rows = _map_search_pages(
-            account, area_query, max_rows=max(120, MAX_AREA_TXN_OPENS * 2)
+            account, area_query, max_rows=max(200, MAX_AREA_TXN_OPENS)
         )
+        similar_capped = details_opened >= MAX_DETAIL_OPENS
         for row in area_map_rows:
             try:
                 sf = float(row.get("squareFeet") or 0)
@@ -1541,33 +1670,44 @@ def run_comps(
             if sf > 200:
                 area_glas_all.append(sf)
 
-        # Prefer already-opened dossiers, then free (saved/fetched), then paid opens.
-        def _area_row_priority(row: dict) -> tuple[int, str]:
-            pid = str(row.get("id"))
-            if pid in dossiers:
-                return (0, pid)
-            if row.get("fetched_this_period") or row.get("saved"):
-                return (1, pid)
-            return (2, pid)
+        def _pin_miles(row: dict) -> float:
+            if row.get("latitude") is None or row.get("longitude") is None:
+                return 999.0
+            try:
+                return _haversine_miles(
+                    float(subj_lat), float(subj_lon),
+                    float(row["latitude"]), float(row["longitude"]),
+                )
+            except (TypeError, ValueError):
+                return 999.0
 
-        for row in sorted(area_map_rows, key=_area_row_priority):
-            if len(area_txn_rows) >= MAX_AREA_TXN_OPENS:
-                break
+        radius_new_opens = 0
+        radius_unopened = 0
+        for row in sorted(area_map_rows, key=_pin_miles):
             pid = str(row.get("id"))
             if pid == str(prop_id):
+                continue
+            pin_dist = _pin_miles(row)
+            if pin_dist <= 900 and pin_dist > AREA_RADIUS_MILES + 0.15:
                 continue
             if pid in dossiers:
                 doc = dossiers[pid]
             else:
-                if details_opened >= MAX_DETAIL_OPENS:
+                if radius_new_opens >= MAX_AREA_TXN_OPENS:
+                    radius_unopened += 1
                     continue
                 seen_ids.add(pid)
                 doc = _open_and_classify(
-                    pid, rung=f"area_txn_r{AREA_RADIUS_MILES}mi_183d", in_nbhd=False
+                    pid,
+                    rung=f"area_txn_r{AREA_RADIUS_MILES}mi_183d",
+                    in_nbhd=False,
+                    ignore_cap=True,
                 )
+                radius_new_opens += 1
                 if not doc:
                     continue
                 doc["address"] = row.get("address")
+                doc["estimated_value"] = row.get("estimatedValue") or row.get("estimated_value")
                 dossiers[pid] = doc
             dist = doc.get("distance_miles")
             if dist is None and row.get("latitude") is not None and row.get("longitude") is not None:
@@ -1583,6 +1723,10 @@ def run_comps(
                 except (TypeError, ValueError):
                     dist = None
             if dist is not None and dist > AREA_RADIUS_MILES + 0.15:
+                continue
+            if doc.get("estimated_value") in (None, ""):
+                doc["estimated_value"] = row.get("estimatedValue") or row.get("estimated_value")
+            if not _same_value_pocket(doc.get("estimated_value"), subject_avm):
                 continue
             tagged = (doc.get("classified") or {}).get("tagged_history") or []
             if not tagged:
@@ -1601,6 +1745,9 @@ def run_comps(
                 continue
             if price < MIN_SALE_PRICE or price > MAX_SALE_PRICE_SFR:
                 continue
+            if not _price_fits_house(price, doc.get("estimated_value")):
+                value_skipped += 1
+                continue
             gla_row = doc.get("gla") or row.get("squareFeet")
             try:
                 gla_row_f = float(gla_row) if gla_row else None
@@ -1618,6 +1765,7 @@ def run_comps(
                 "gla": gla_row_f,
                 "buyer_name": leg.get("buyer_name"),
                 "distance_miles": dist,
+                "in_neighborhood": bool(doc.get("in_neighborhood")),
                 "tags": sorted(tags),
             })
         rung_log.append({
@@ -1666,14 +1814,17 @@ def run_comps(
                 f"Arms-length SFR sales within {AREA_RADIUS_MILES} mi "
                 "(no interfamily); avgs from opened sample"
             ),
-            "candidates": area_txn_rows[:25],
+            "candidates": _by_priority(area_txn_rows)[:25],
         },
     }
 
 
     # --- MLS sold pass (nbhd + zip) — recent closed sales, then validate ---
+    # A full neighborhood set already has its numbers. Don't open another page.
     mls_sold_opened = 0
     for mode in ("neighborhood", "zip"):
+        if nbhd_full:
+            break
         if details_opened >= MAX_DETAIL_OPENS or mls_sold_opened >= MAX_MLS_SOLD_OPENS:
             break
         if mode == "neighborhood" and not neighborhood:
@@ -1707,6 +1858,7 @@ def run_comps(
             rung=f"mls_sold_{mode}_183d",
             in_nbhd=(mode == "neighborhood"),
             cap=MAX_MLS_SOLD_OPENS - mls_sold_opened,
+            mode=mode,
         )
         mls_sold_opened += opened_here
         rung_log.append({
@@ -1776,15 +1928,22 @@ def run_comps(
                     ask = float(dossiers[pid]["listing"]["list_price"]) or ask
             if ask < MIN_SALE_PRICE:
                 continue
+            if not _same_value_pocket(row.get("estimatedValue") or row.get("estimated_value"), subject_avm):
+                continue
             listing_rows.append({
                 "comp_id": pid,
                 "address": row.get("address"),
+                "estimated_value": row.get("estimatedValue") or row.get("estimated_value"),
                 "list_price": ask,
                 "status": status,
                 "days_listed": days_listed,
                 "ppsf": ppsf,
                 "gla": gla_list,
                 "distance_miles": dist,
+                "in_neighborhood": bool(
+                    (dossiers.get(pid) or {}).get("in_neighborhood")
+                    or _same_neighborhood(row.get("neighborhood"), neighborhood)
+                ),
             })
         rung_log.append({
             "mode": f"mls_listed_pending_radius_{AREA_RADIUS_MILES}mi",
@@ -1840,10 +1999,9 @@ def run_comps(
             caveats.append(f"Relaxed year pass failed: {e}")
 
     # Radius ladder 1 → 1.5 → 2 → 3 mi — smallest ring with enough recent sales.
-    # Pricing still includes comps out to INCLUDE_RADIUS_MILES (2 mi) so a
-    # homeowner/flip at 1.3 mi isn't dropped when 1.0 mi already looks "full".
+    # Price that ring. Do not widen it just because more sales exist past it.
     tight_radius = _pick_radius(dossiers)
-    active_radius = max(tight_radius, INCLUDE_RADIUS_MILES)
+    active_radius = tight_radius if nbhd_full else max(tight_radius, INCLUDE_RADIUS_MILES)
     for doc in dossiers.values():
         dist = doc.get("distance_miles")
         if dist is not None and dist > active_radius and not doc.get("in_neighborhood"):
@@ -1868,12 +2026,16 @@ def run_comps(
     asis_rows: list[dict] = []
     market_rows: list[dict] = []
     flip_in_progress_any = bool(subject_classified.get("flip_in_progress"))
+    pocket_skipped = 0
 
     for doc in dossiers.values():
         if doc.get("excluded_radius"):
             continue
         dist = doc.get("distance_miles")
         if dist is not None and dist > active_radius and not doc.get("in_neighborhood"):
+            continue
+        if not _same_value_pocket(doc.get("estimated_value"), subject_avm):
+            pocket_skipped += 1
             continue
         cl = doc["classified"]
         if cl.get("flip_in_progress"):
@@ -1887,14 +2049,23 @@ def run_comps(
 
         tagged = cl.get("tagged_history") or []
 
-        # ARV only from true investor flips — not bank/GSE REO cycles tagged FLIP.
+        # ARV is the resale after a real flip buy. A $100 deed, an iBuyer purchase,
+        # or a resale that never cleared the buy is a wholesale, not a rehab exit.
         for i, leg in enumerate(tagged):
             tags = set(leg.get("tags") or [])
             if "FLIP" not in tags or i + 1 >= len(tagged):
                 continue
             if "INSTITUTIONAL_BUYER" in tags or is_institutional(leg.get("buyer_name")):
                 continue
+            try:
+                buy_price = float(leg.get("sale_price") or 0)
+            except (TypeError, ValueError):
+                buy_price = 0
+            if buy_price < MIN_SALE_PRICE:
+                continue
             sale_leg = tagged[i + 1]
+            if is_institutional(sale_leg.get("buyer_name")) or is_institutional(sale_leg.get("seller_name")):
+                continue
             c = {
                 "sale_price": sale_leg.get("sale_price"),
                 "sale_date": sale_leg.get("sale_date"),
@@ -1913,13 +2084,20 @@ def run_comps(
                 sp = float(c.get("sale_price") or 0)
             except (TypeError, ValueError):
                 continue
-            if wh_local_prices and sp < min(wh_local_prices) * 1.15:
+            if sp < buy_price * 1.15:
+                continue
+            if not _price_fits_house(sp, doc.get("estimated_value")):
+                value_skipped += 1
+                continue
+            real_buys = [p for p in wh_local_prices if p >= MIN_SALE_PRICE]
+            if real_buys and sp < min(real_buys) * 1.15:
                 continue
             arv_rows.append({
                 **c,
                 "comp_id": doc["id"],
                 "address": doc.get("address"),
                 "distance_miles": dist,
+                "in_neighborhood": bool(doc.get("in_neighborhood")),
                 "gla": doc.get("gla"),
                 "year_built": doc.get("year_built"),
                 "sub_type": "Post-Flip LLC",
@@ -1942,6 +2120,7 @@ def run_comps(
                 "comp_id": doc["id"],
                 "address": doc.get("address"),
                 "distance_miles": dist,
+                "in_neighborhood": bool(doc.get("in_neighborhood")),
                 "gla": doc.get("gla"),
                 "year_built": doc.get("year_built"),
                 "sub_type": sub,
@@ -1957,6 +2136,9 @@ def run_comps(
             if not _leg_ok(leg):
                 continue
             if not _within_days(leg.get("sale_date"), COMP_LOOKBACK_DAYS):
+                continue
+            if not _price_fits_house(leg.get("sale_price"), doc.get("estimated_value")):
+                value_skipped += 1
                 continue
             ppsf = None
             try:
@@ -1976,6 +2158,7 @@ def run_comps(
                 "comp_id": doc["id"],
                 "address": doc.get("address"),
                 "distance_miles": dist,
+                "in_neighborhood": bool(doc.get("in_neighborhood")),
                 "gla": doc.get("gla"),
                 "year_built": doc.get("year_built"),
                 "rung": doc.get("rung"),
@@ -2014,6 +2197,13 @@ def run_comps(
                 continue
 
             # Individual buyer = market unless portfolio says investor (personal name).
+            # A resale after a $100 deed is a wholesale exit, not a homeowner sale.
+            try:
+                prior_buy = float((prev or {}).get("sale_price") or 0)
+            except (TypeError, ValueError):
+                prior_buy = 0
+            if prev_tags & {"FLIP", "WHOLESALE", "WHOLETAIL"} and prior_buy < MIN_SALE_PRICE:
+                continue
             if tags & {"WHOLESALE", "WHOLETAIL", "FLIP"}:
                 continue
             if doc.get("owner_is_investor"):
@@ -2053,20 +2243,21 @@ def run_comps(
     asis_rows = _dedup(asis_rows)
     market_rows = _dedup(market_rows)
 
-    # Prefer closer comps first in the board lists.
-    def _by_dist(rows: list[dict]) -> list[dict]:
-        return sorted(
-            rows,
-            key=lambda r: (
-                r.get("distance_miles") is None,
-                r.get("distance_miles") if r.get("distance_miles") is not None else 99,
-            ),
+    # Closest first. At a similar distance, the newer sale ranks higher.
+    arv_rows = _by_priority(arv_rows)
+    wh_rows = _by_priority(wh_rows)
+    asis_rows = _by_priority(asis_rows)
+    market_rows = _by_priority(market_rows)
+    if pocket_skipped:
+        caveats.append(
+            f"Left out {pocket_skipped} sales whose estimated value is outside "
+            f"this house's range (±{int(AVM_BAND * 100)}%)."
         )
-
-    arv_rows = _by_dist(arv_rows)
-    wh_rows = _by_dist(wh_rows)
-    asis_rows = _by_dist(asis_rows)
-    market_rows = _by_dist(market_rows)
+    if value_skipped:
+        caveats.append(
+            f"Left out {value_skipped} sales priced at more than double "
+            "that house's own estimated value."
+        )
 
     # Mark same-size comps (* on the board) before bucketing.
     for rows in (arv_rows, wh_rows, asis_rows, market_rows):
@@ -2085,7 +2276,11 @@ def run_comps(
         r["gla_in_range"] = _gla_in_range(r.get("gla"), gla_f)
     local_gla_rate = _derive_marginal_gla_rate(area_txn_candidates)
 
-    listing_rows = _by_dist(listing_rows)
+    listing_rows = [
+        r for r in listing_rows
+        if _same_value_pocket(r.get("estimated_value"), subject_avm)
+    ]
+    listing_rows = _by_priority(listing_rows)
     for r in listing_rows:
         r["gla_in_range"] = _gla_in_range(r.get("gla"), gla_f)
         if r.get("ppsf") is None and r.get("list_price") and r.get("gla"):
@@ -2147,7 +2342,6 @@ def run_comps(
 
     arv_ppsfs = [float(r["ppsf"]) for r in arv_rows if r.get("ppsf")]
     market_ppsfs = [float(r["ppsf"]) for r in market_rows if r.get("ppsf")]
-    asis_ppsfs = [float(r["ppsf"]) for r in asis_rows if r.get("ppsf")]
     arv_med = arv_bucket.get("median_ppsf")
     market_med = market_bucket.get("median_ppsf")
     asis_med = asis_bucket.get("median_ppsf")
@@ -2184,8 +2378,15 @@ def run_comps(
             f"No sold comps within ±{GLA_TOLERANCE} sqft — "
             "GLA-adjusted smaller sales (appraisal/CMA marginal $/sqft)."
         )
-    if details_opened >= MAX_DETAIL_OPENS:
-        caveats.append(f"Hit detail open cap ({MAX_DETAIL_OPENS}); some candidates skipped.")
+    if radius_unopened:
+        caveats.append(
+            f"Left {radius_unopened} sales inside {AREA_RADIUS_MILES:g} mi without a full record."
+        )
+    elif similar_capped:
+        caveats.append(
+            f"Similar-comp search hit {MAX_DETAIL_OPENS} records. "
+            f"Sales inside {AREA_RADIUS_MILES:g} mi were still opened."
+        )
 
     market_premium = None
     if arv_med and market_med and market_med > 0:
@@ -2308,10 +2509,11 @@ def run_comps(
         },
     }
 
-    note_result = None
+    note = _note_text(address, summary)
+    summary["board_note"] = note
+    summary["_attach_text"] = note
     if post_note and crm_uuid:
-        note_result = account.add_note(crm_uuid, _note_text(address, summary), commit=commit_note)
-        summary["note_write"] = note_result
+        summary["note_write"] = account.add_note(crm_uuid, note, commit=commit_note)
     elif post_note and not crm_uuid:
         summary["caveats"].append("No CRM record — skipped message board post.")
         summary["note_write"] = None

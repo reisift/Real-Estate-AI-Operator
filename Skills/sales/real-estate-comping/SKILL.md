@@ -19,7 +19,7 @@ model:
 
 # Real Estate Comping Skill
 
-**Owner:** Roma. **When:** comps / ARV / as-is / wholesale buy price on an address. **Not:** rehab alone (`rehab-estimator`), buyers alone (`siftmap-buyer-finder`), or a full offer package (`playbooks/underwrite.md`). Standalone posts to the Sift record; the underwrite playbook sets `post_note=False`.
+**Owner:** Roma. **When:** comps / ARV / as-is / wholesale buy price on an address. **Not:** rehab alone (`rehab-estimator`), buyers alone (`siftmap-buyer-finder`), or a full offer package (`playbooks/underwrite.md`). A standalone run posts the comps block on the Sift message board and under the Discord reply. Roma's reply is one sentence. The underwrite playbook sets `post_note=False`.
 
 **Brain (why):** `brain/datasift/methodology-comps.md` and `brain/datasift/acquisitions.md` — filters, discipline, who makes the offer. This SKILL.md is the **how** (waterfall, buckets, tool).
 

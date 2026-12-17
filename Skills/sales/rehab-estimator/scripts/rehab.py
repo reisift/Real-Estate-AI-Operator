@@ -322,20 +322,38 @@ def _scan_map_for_extras(blob: dict | None, extras: dict[str, bool], hits: list[
 
 
 def _parse_condition(raw: Any) -> str | None:
+    """Map a Default Build dropdown (or a typed note) onto good / needs / unknown.
+
+    Live options are not the words "good" and "bad":
+    Insurable, Working, No Known Issues, Recently Replaced, No,
+    Needs Replacement, Known Issues, Yes - minor / significant.
+    """
     s = str(raw or "").strip().lower()
     if not s:
         return None
-    if s in ("unknown", "unsure", "n/a", "na", "?"):
+    if s in ("unknown", "unsure", "n/a", "na", "?") or s.startswith("unknown"):
         return "unknown"
-    if s in ("no", "none"):
-        return "good"  # junk / debris "No" = not needed
-    if s in ("yes",):
-        return "needs_replacement"
-    if re.search(r"\b(need|replace|fail|poor|bad|present|major)\b", s):
-        return "needs_replacement"
-    if re.search(r"\b(good|insur|ok|fine|recent|new)\b", s):
+    # Good labels first so "no known issues" and "recently replaced" stay good.
+    if (
+        s in ("no", "none", "working", "insurable", "good")
+        or s.startswith("no ")
+        or "no known" in s
+        or "insur" in s
+        or "recent" in s
+        or s.startswith("excellent")
+        or "minor cosmetics" in s
+        or re.search(r"\b(good|ok|fine|working)\b", s)
+    ):
         return "good"
-    if "unknown" in s or "unsure" in s:
+    if (
+        s.startswith("yes")
+        or "needs" in s
+        or "known issues" in s
+        or "replacement" in s
+        or re.search(r"\b(fail|poor|bad|distressed|major)\b", s)
+    ):
+        return "needs_replacement"
+    if "unknown" in s or "unsure" in s or s == "suspected":
         return "unknown"
     return None
 
@@ -806,69 +824,248 @@ def _capex_from_crm(
     if evidence["fields"]:
         sources.append("custom_fields")
 
-    try:
-        notes = account.record_notes(crm_uuid, limit=25)
-    except (CRMError, DataSiftAuthError) as e:
-        return statuses, evidence, sources + [f"notes skipped: {e}"], extras
-
-    for n in notes or []:
-        text = n.get("message") or n.get("text") or n.get("body") or ""
-        if not str(text).strip():
-            continue
-        _scan_text_for_extras(str(text), extras, evidence["extra_hits"])
-        for pat, ckey, st in _NOTE_HINTS:
-            if re.search(pat, str(text), re.I):
-                statuses[ckey] = _merge_status(statuses[ckey], st)
-                evidence["notes_hits"].append(str(text)[:180])
-                break
-    if evidence["notes_hits"]:
-        sources.append("message_board")
-
-    # Soft floors / flood → water_damage extra + plumbing unknown
-    gen = evidence.get("general") or {}
-    for gkey in ("soft_floors", "flood_mold"):
-        st = _parse_condition(gen.get(gkey))
-        if st in ("needs_replacement", "unknown") and gen.get(gkey):
-            # Yes / Present style answers trip needs_replacement; blank skipped above.
-            if st == "needs_replacement" or str(gen.get(gkey)).strip().lower() in ("yes", "present"):
-                extras["water_damage"] = True
-                statuses["plumbing"] = _merge_status(statuses["plumbing"], "unknown")
-                sources.append(gkey)
-
-    if any(extras.values()):
-        sources.append("site_extras")
-
+    # Dollars come from the Default Build dropdowns. Message-board text does not
+    # flip a system to "needs replacement" or add a pool/fence line.
     return statuses, evidence, sources, extras
 
 
-def _pick_scenario(capex: dict[str, str], prefer: str | None) -> tuple[str, list[str]]:
-    flags: list[str] = []
-    prefer = (prefer or "").strip().lower().replace(" ", "_")
-    if prefer in ("lipstick", "medium", "full_gut"):
-        return prefer, [f"operator preferred {prefer}"]
+_SCOPE_GUT = re.compile(r"\b(full gut|gut rehab|down to the studs|studs|stripped|uninhabitable)\b", re.I)
+_SCOPE_MEDIUM = re.compile(r"\b(kitchen|bath|cabinet|countertop|new floors|flooring)\b", re.I)
+_SCOPE_LIPSTICK = re.compile(
+    r"\b(paint|deep clean|cleaning|fixture|hardware|pressure wash|landscap|cosmetic|decent)\b",
+    re.I,
+)
 
-    systems = ("roof", "hvac", "water_heater", "plumbing", "electrical")
-    needs = sum(1 for k in systems if capex.get(k) == "needs_replacement")
-    unknowns = sum(1 for k in systems if capex.get(k) == "unknown")
-    bad = needs + unknowns
+# Dropdown → add dollars on every row, or leave them off. Unknown and blank add nothing.
+# The three rehab prices are interior only. A working system is in none of them.
+_ADD_VALUES = {
+    "roof": {"needs replacement"},
+    "hvac": {"needs replacement"},
+    "water_heater": {"needs replacement"},
+    "plumbing": {"needs full replacement"},
+    "electrical": {"needs panel upgrade"},
+}
+_LEAVE_VALUES = {
+    "roof": {"insurable", "recently replaced"},
+    "hvac": {"working", "insurable"},
+    "water_heater": {"working", "recently replaced"},
+    "plumbing": {"no known issues", "known issues"},
+    "electrical": {"no known issues", "known issues"},
+}
+_SYSTEM_FIELDS = (
+    ("roof", "Roof", "Roof Condition"),
+    ("hvac", "HVAC", "HVAC Condition"),
+    ("water_heater", "Water heater", "Water Heater Condition"),
+    ("plumbing", "Plumbing", "Plumbing Condition"),
+    ("electrical", "Electrical", "Electrical Condition"),
+)
+_AGE_FIELDS = (
+    ("roof", "Roof Age (Years)", 15),
+    ("hvac", "HVAC Age (Years)", 15),
+    ("water_heater", "Water Heater Age (Years)", 10),
+)
 
-    if needs >= 3 or bad >= 3:
-        choice = "full_gut"
-    elif needs >= 1 or bad >= 1:
-        choice = "medium"
-    else:
-        choice = "lipstick"
 
-    if unknowns:
-        bump = {"lipstick": "medium", "medium": "full_gut", "full_gut": "full_gut"}[choice]
-        if bump != choice:
-            flags.append(f"bumped {choice} → {bump} ({unknowns} CapEx unknown)")
-            choice = bump
+def _scope_from_notes(text: str) -> str | None:
+    """Interior/exterior notes name the interior scope. Blank CapEx does not."""
+    if not (text or "").strip():
+        return None
+    if _SCOPE_GUT.search(text):
+        return "full_gut"
+    if _SCOPE_MEDIUM.search(text):
+        return "medium"
+    if _SCOPE_LIPSTICK.search(text):
+        return "lipstick"
+    return None
+
+
+def _field(fields: dict, name: str) -> str:
+    for key, val in (fields or {}).items():
+        if str(key).strip().lower() == name.lower() and str(val).strip():
+            return str(val).strip()
+    return ""
+
+
+def _blank_value(val: str) -> bool:
+    return not val or val.strip().lower() in {"unknown", "unsure", "n/a", "na", "?"}
+
+
+def _junk_dollars(val: str) -> int | None:
+    s = val.strip().lower()
+    if not s or _blank_value(s):
+        return None
+    if s == "no" or s.startswith("no ") or s.startswith("no-"):
+        return 0
+    if "minor" in s:
+        return 1_500
+    if s.startswith("yes") or "significant" in s:
+        return 4_000
+    return None
+
+
+def _rehab_plan(fields: dict, gla: int | None) -> dict[str, Any]:
+    """What the Default Build dropdowns add, and what they leave off.
+
+    No detail → medium. Unknown CapEx adds $0 and does not pick a gut.
+    System dollars are not inside the three interior prices. They are added
+    to every row only when a dropdown says replace.
+    """
+    added: list[dict[str, Any]] = []
+    left: list[dict[str, Any]] = []
+    blank: list[str] = []
+    added_keys: set[str] = set()
+
+    def add(key: str, label: str, value: str, dollars: int) -> None:
+        if key in added_keys:
+            return
+        added_keys.add(key)
+        if label in blank:
+            blank.remove(label)
+        added.append({"key": key, "label": label, "value": value, "dollars": int(dollars)})
+
+    def leave(key: str, label: str, value: str) -> None:
+        if key in added_keys:
+            return
+        left.append({"key": key, "label": label, "value": value})
+
+    for key, label, fname in _SYSTEM_FIELDS:
+        raw = _field(fields, fname)
+        low = raw.lower()
+        if _blank_value(raw):
+            age_name, limit = next((n, lim) for k, n, lim in _AGE_FIELDS if k == key) if key in {k for k, _, _ in _AGE_FIELDS} else (None, None)
+            age = _num(_field(fields, age_name)) if age_name else None
+            if age is not None and limit is not None and age >= limit:
+                add(key, label, f"{int(age)} years", _capex_dollars(key, gla))
+            else:
+                blank.append(label)
+            continue
+        if low in _ADD_VALUES[key]:
+            add(key, label, raw, _capex_dollars(key, gla))
         else:
-            flags.append(f"{unknowns} CapEx unknown — already at full_gut; inspection contingency")
-    if needs:
-        flags.append(f"{needs} CapEx needs_replacement")
-    return choice, flags
+            leave(key, label, raw)
+
+    plumbing_type = _field(fields, "Plumbing Type")
+    if plumbing_type and not _blank_value(plumbing_type):
+        low = plumbing_type.lower()
+        if any(w in low for w in ("galvanized", "polybutylene", "poly")):
+            add("plumbing", "Plumbing", plumbing_type, _capex_dollars("plumbing", gla))
+        elif "plumbing" not in added_keys and not any(r["key"] == "plumbing" for r in left):
+            leave("plumbing", "Plumbing", plumbing_type)
+    panel = _field(fields, "Panel Type")
+    if panel and not _blank_value(panel):
+        low = panel.lower()
+        if any(w in low for w in ("fuse", "knob")):
+            add("electrical", "Electrical", panel, _capex_dollars("electrical", gla))
+        elif "electrical" not in added_keys and not any(r["key"] == "electrical" for r in left):
+            leave("electrical", "Electrical", panel)
+
+    junk_vals = [
+        _field(fields, "Junk Removal Needed?"),
+        _field(fields, "Junk / Debris Present?"),
+    ]
+    junk_choice: tuple[int, str] | None = None
+    saw_junk = False
+    for raw in junk_vals:
+        if not raw:
+            continue
+        saw_junk = True
+        dollars = _junk_dollars(raw)
+        if dollars is None:
+            continue
+        if junk_choice is None or dollars > junk_choice[0]:
+            junk_choice = (dollars, raw)
+    if junk_choice is None:
+        if not saw_junk:
+            blank.append("Junk")
+    elif junk_choice[0] > 0:
+        add("junk", "Junk", junk_choice[1], junk_choice[0])
+    else:
+        leave("junk", "Junk", junk_choice[1])
+
+    soft = _field(fields, "Soft Floors / Water Damage?")
+    if soft and not _blank_value(soft):
+        if soft.lower().startswith("yes"):
+            add("soft_floors", "Soft floors", soft, 2_500)
+        elif soft.lower().startswith("suspected"):
+            leave("soft_floors", "Soft floors", soft)
+    flood = _field(fields, "Prior Flooding or Mold?")
+    if flood and not _blank_value(flood) and flood.lower().startswith("yes"):
+        add("flood", "Flood / mold", flood, 5_000)
+
+    interior = _field(fields, "Interior Condition Notes")
+    exterior = _field(fields, "Exterior Condition Notes")
+    overall = _field(fields, "Overall Condition")
+    text = f"{interior} {exterior}"
+    if _SCOPE_GUT.search(text):
+        scenario, why = "full_gut", "Condition notes describe a gut. Drywall comes out."
+    elif overall.lower().startswith(("poor", "distressed")):
+        scenario, why = "full_gut", f"Overall condition: {overall}."
+    elif _SCOPE_MEDIUM.search(text):
+        scenario, why = "medium", "Condition notes are a refresh, not a gut."
+    elif overall.lower().startswith("fair"):
+        scenario, why = "medium", f"Overall condition: {overall}."
+    elif overall.lower().startswith(("excellent", "good")):
+        scenario, why = "lipstick", f"Overall condition: {overall}."
+    elif _SCOPE_LIPSTICK.search(text):
+        scenario, why = "lipstick", "Condition notes are cosmetic."
+    else:
+        scenario, why = (
+            "medium",
+            "Property Condition - General is empty, so that information is not in the price. "
+            "The interior is the middle tier.",
+        )
+
+    capex_empty = not any(
+        _field(fields, name) and not _blank_value(_field(fields, name))
+        for name in (
+            "Roof Condition",
+            "Roof Age (Years)",
+            "HVAC Condition",
+            "HVAC Age (Years)",
+            "Water Heater Condition",
+            "Water Heater Age (Years)",
+            "Plumbing Condition",
+            "Plumbing Type",
+            "Electrical Condition",
+            "Panel Type",
+            "Junk Removal Needed?",
+        )
+    )
+    example_keys = (
+        ("Roof", "roof"),
+        ("HVAC", "hvac"),
+        ("Water heater", "water_heater"),
+        ("Plumbing", "plumbing"),
+        ("Electrical", "electrical"),
+        ("Junk", "junk"),
+    )
+    dollars_for = {label: _capex_dollars(key, gla) for label, key in example_keys}
+    capex_example = None
+    possible: list[dict[str, Any]] = []
+    if capex_empty:
+        lines = [{"label": label, "dollars": dollars_for[label]} for label, _key in example_keys]
+        capex_example = {"total": sum(row["dollars"] for row in lines), "lines": lines}
+        blank.clear()
+    else:
+        possible = [
+            {"label": label, "dollars": dollars_for[label]}
+            for label in blank
+            if label in dollars_for
+        ]
+
+    return {
+        "scenario": scenario,
+        "why": why,
+        "added": added,
+        "left_off": [r for r in left if r["key"] not in added_keys],
+        "blank": blank,
+        "possible": possible,
+        "capex_example": capex_example,
+        "interior": interior,
+        "exterior": exterior,
+        "overall": overall,
+        "added_total": sum(int(r["dollars"]) for r in added),
+    }
 
 
 def _capex_dollars(key: str, gla: int | None) -> int:
@@ -889,7 +1086,8 @@ def _capex_block(statuses: dict[str, str], gla: int | None) -> dict[str, Any]:
         dollars = _capex_dollars(key, gla)
         catalog += dollars
         st = statuses.get(key, "unknown")
-        in_add = st in ("needs_replacement", "unknown")
+        # Blank fields are an inspection flag, not a replacement bill.
+        in_add = st == "needs_replacement"
         if in_add:
             add_on += dollars
         lines.append(
@@ -910,8 +1108,8 @@ def _capex_block(statuses: dict[str, str], gla: int | None) -> dict[str, Any]:
         "add_on_total": add_on,
         "excluded_good_total": catalog - add_on,
         "rule": (
-            "Add-on = sum of CapEx marked needs_replacement or unknown. "
-            "good items stay in the catalog for inspection risk but $0 in add-on."
+            "Add-on = CapEx marked needs_replacement. "
+            "Unknown stays off the dollar total until someone marks it needs replacement."
         ),
     }
 
@@ -988,48 +1186,80 @@ def _scenario_block(
 
 
 def _note_text(payload: dict, *, agent: str) -> str:
+    """Short board note. Three rows, then what was added and what was left off."""
     subj = payload.get("subject") or {}
-    pick = next(s for s in payload["scenarios"] if s["scenario"] == payload["recommended"])
-    cap = payload.get("capex_costs") or {}
-    extras = payload.get("site_extras") or {}
+    plan = payload.get("rehab_plan") or {}
     who = (agent or "agent").strip().capitalize()
+    rec = payload.get("recommended")
+    added = int(plan.get("added_total") or 0)
+    gla = subj.get("gla")
+    try:
+        gla_s = f"{int(gla):,} sqft"
+    except (TypeError, ValueError):
+        gla_s = "sqft n/a"
+    beds = subj.get("beds")
+    baths = subj.get("baths")
+    year = subj.get("year_built")
     lines = [
-        f"QUICK REHAB — {subj.get('label') or payload.get('address')}",
-        f"GLA {subj.get('gla'):,} · recommended **{payload['recommended']}** "
-        f"interior buffered ${pick['buffered']:,} (${pick['ppsf']}/sqft × GLA × 1.10)",
-        f"CapEx add-on (needs/unknown): ${cap.get('add_on_total', 0):,} · "
-        f"full CapEx catalog mid ${cap.get('catalog_total', 0):,}",
+        f"REHAB — {subj.get('label') or payload.get('address')}",
+        f"{gla_s} · {beds or '?'}/{baths or '?'} · built {year or '?'}",
+        "",
+        f"Recommended: {str(rec).replace('_', ' ')}",
+        plan.get("why") or "",
+        "",
     ]
-    if extras.get("add_on_total"):
-        lines.append(f"Site extras (pool/fence/rewire/water): ${extras['add_on_total']:,}")
-    custom = payload.get("custom_sow") or {}
-    if custom.get("buffered"):
+    arv = payload.get("arv")
+    for row in payload.get("scenarios") or []:
+        rehab = int(row["buffered"]) + added
+        name = "full gut" if row.get("scenario") == "full_gut" else row["scenario"]
+        bit = f"{name:<10} ${rehab:,}"
+        if arv:
+            mao = round(float(arv) * ARV_PCT - rehab - WHOLESALE_FEE)
+            bit += f"    MAO ${mao:,}"
+        if row.get("scenario") == rec:
+            bit += "    ←"
+        lines.append(bit)
+    lines.append("")
+    lines.append("These three prices are the interior only.")
+    if arv:
+        if payload.get("arv_source") == "estimatedValue":
+            lines.append(f"Value ${int(arv):,} — SiftMap estimate, not a closed sale.")
+        else:
+            lines.append(f"Value ${int(arv):,}")
+    lines.append("")
+    if plan.get("added"):
+        lines.append(f"Extra on all three: ${added:,}")
+        for row in plan["added"]:
+            lines.append(f"  {row['label']} — {row['value']} — ${int(row['dollars']):,}")
+    if plan.get("left_off"):
+        if plan.get("added"):
+            lines.append("")
+        lines.append("CapEx Assessment says these items are good.")
+        for row in plan["left_off"]:
+            lines.append(f"  {row['label']} — {row['value']}")
+    if plan.get("possible") and (plan.get("left_off") or plan.get("added")):
+        lines.append("")
+    for row in plan.get("possible") or []:
         lines.append(
-            f"Custom SOW (photos/dims, cheat sheet): buffered ${int(custom['buffered']):,} "
-            f"(subtotal ${int(custom.get('subtotal') or 0):,} + 10%) — alongside matrix"
+            f"{row['label']} — Unknown — assume a possible ${int(row['dollars']):,} add-on"
         )
-    lines.append(
-        "Matrix interior + CapEx + site extras: "
-        f"${pick['buffered'] + int(cap.get('add_on_total') or 0) + int(extras.get('add_on_total') or 0):,}"
-    )
-    if pick.get("mao") is not None:
-        label = pick.get("mao_label") or "MAO"
-        src = pick.get("arv_source") or "ARV"
+    example = plan.get("capex_example")
+    if example:
         lines.append(
-            f"{label} at recommended (interior-only formula): ${pick['mao']:,} "
-            f"(value source: {src}; ×70% − buffered interior − $15k). "
-            "Holding/CapEx/extras not in formula — walk + SOW before offer."
+            "CapEx Assessment is empty. Add it and refresh, or assume "
+            f"${int(example['total']):,} in extra costs."
         )
-    if payload.get("dropbox_url"):
-        lines.append(f"Dropbox: {payload['dropbox_url']}")
-    docs = payload.get("documents") or {}
-    if docs.get("photo_count"):
-        lines.append(f"DataSift Documents photos: {docs['photo_count']}")
-    lines.append(
-        "Matrix always on. Custom SOW when dims/photos exist (custom-costs.md). "
-        "Photos optional: DataSift Documents, Dropbox link, or Discord."
-    )
-    lines.append(f"— {who} (rehab-estimator)")
+        for row in example.get("lines") or []:
+            lines.append(f"  {row['label']} — ${int(row['dollars']):,}")
+    if plan.get("interior"):
+        lines.append("")
+        lines.append("Interior")
+        lines.append(f"  {plan['interior']}")
+    if plan.get("exterior"):
+        lines.append("Exterior")
+        lines.append(f"  {plan['exterior']}")
+    lines.append("")
+    lines.append(f"— {who}")
     return "\n".join(lines)
 
 
@@ -1184,7 +1414,7 @@ def run_safely(
     subject: dict[str, Any] = {"label": address}
     caveats: list[str] = []
     capex_sources: list[str] = []
-    evidence: dict[str, Any] = {}
+    evidence: dict[str, Any] = {"general": {}}
     extras_flags: dict[str, bool] = {k: False for k in SITE_EXTRAS}
     estimated_value: float | None = None
 
@@ -1348,8 +1578,22 @@ def run_safely(
     if any(extras_flags.values()) and "site_extras" not in capex_sources:
         capex_sources.append("site_extras")
 
-    recommended, flags = _pick_scenario(capex_n, scenario)
+    plan = _rehab_plan((evidence.get("fields") or {}) if isinstance(evidence, dict) else {}, sqft)
+    prefer = (scenario or "").strip().lower().replace(" ", "_")
+    if prefer in ("lipstick", "medium", "full_gut"):
+        recommended = prefer
+        plan["why"] = f"You asked for {prefer.replace('_', ' ')}."
+        flags = [f"operator preferred {prefer}"]
+    else:
+        recommended = plan["scenario"]
+        flags = [plan["why"]]
     flags.extend(caveats)
+    for row in plan["added"]:
+        if row["key"] in capex_n:
+            capex_n[row["key"]] = "needs_replacement"
+    for row in plan["left_off"]:
+        if row["key"] in capex_n and capex_n[row["key"]] != "needs_replacement":
+            capex_n[row["key"]] = "good"
 
     arv_n = _num(arv)
     arv_source: str | None = None
@@ -1428,11 +1672,7 @@ def run_safely(
         )
 
     # Site-extras $ still listed; if custom already priced pool/fence lines, note overlap.
-    interior_plus_capex = (
-        pick["buffered"]
-        + int(capex_costs["add_on_total"])
-        + int(site_extras["add_on_total"])
-    )
+    interior_plus_capex = pick["buffered"] + int(plan["added_total"])
     if custom and site_extras.get("lines"):
         custom_keys = {r["key"] for r in custom.get("lines") or []}
         if extras_flags.get("pool") and "pool_resurface" in custom_keys:
@@ -1466,6 +1706,7 @@ def run_safely(
         "photo_notes": (photo_notes or "").strip() or None,
         "custom_sow": custom,
         "recommended": recommended,
+        "rehab_plan": plan,
         "recommended_buffered": pick["buffered"],
         "recommended_base": pick["base"],
         "interior_plus_capex_add_on": interior_plus_capex,
@@ -1489,21 +1730,20 @@ def run_safely(
         ),
     }
 
-    note_result = None
+    note = _note_text(payload, agent=agent)
+    payload["board_note"] = note
+    payload["_attach_text"] = note
+    payload["note"] = (
+        "The block under the reply is the message-board note. One sentence. Do not retype it."
+    )
     if post_note and crm_uuid:
-        note_result = account.add_note(
-            str(crm_uuid),
-            _note_text(payload, agent=agent),
-            commit=commit_note,
-        )
-        payload["note_write"] = note_result
+        payload["note_write"] = account.add_note(str(crm_uuid), note, commit=commit_note)
     elif post_note and not crm_uuid:
         payload["note_write"] = None
         payload["flags"] = list(payload["flags"]) + [
             "No CRM record — skipped message board. Ask if they want it added first."
         ]
 
-    payload["_attach_text"] = _digest(payload)
     return payload
 
 

@@ -21,10 +21,9 @@ model:
 **Brain (why):** `brain/datasift/methodology-rehab.md` and `brain/datasift/acquisitions.md`.
 This SKILL.md + `references/` are the **how**.
 
-Script owns the numbers. Digest posts under your reply. Your reply is **one short
-paragraph**: matrix recommended $, custom buffered $ if present, CapEx add-on, photo
-source used, Rough MAO (if estimatedValue — say so), in-account?. Ask if they need
-anything else. Walk before offering. Do not retype every line.
+Script owns the numbers. The same block posts under your reply and on the record
+message board. Your reply is **one sentence**. Do not retype the block. Walk before
+offering.
 
 **Photos (optional — any one works)**
 1. Upload interior/exterior shots to the property’s **DataSift Documents** tab (add the
@@ -45,7 +44,7 @@ never a replacement.
    line items from `custom-costs.md` (×1.10), shown beside the matrix.
 4. **Rough MAO:** `arv` or SiftMap `estimatedValue` (label Rough MAO). No holding/financing
    in formula. CapEx/custom not subtracted — say so.
-5. Board note when in-account; `commit_note=true` to write. Signed `— {Agent} (rehab-estimator)`.
+5. In-account, that same block is written to the message board. Signed `— {Agent} (rehab-estimator)`.
 
 **Dimensions** (operator args, board text, or your photo estimate — label `photo_estimate`):
 `kitchen_sf` / `kitchen_size`, `bath_full` / `bath_half`, `lvp_sf` / `carpet_sf` / `tile_sf`,
@@ -234,13 +233,16 @@ Every deal must capture the status of five capital expenditure items before buil
 
 ### CapEx Items to Assess
 
-| System | States |
+| System | States on the record |
 |--------|--------|
-| **Roof** | Needs Replacement / Insurable Condition / Unknown |
-| **HVAC** | Needs Replacement / Insurable Condition / Unknown |
-| **Water Heater** | Needs Replacement / Insurable Condition / Unknown |
-| **Plumbing** | Needs Replacement / Insurable Condition / Unknown |
-| **Electrical** | Needs Replacement / Insurable Condition / Unknown |
+| **Roof** | Insurable / Needs Replacement / Recently Replaced / Unknown |
+| **HVAC** | Working / Insurable / Needs Replacement / Unknown |
+| **Water Heater** | Working / Needs Replacement / Recently Replaced / Unknown |
+| **Plumbing** | No Known Issues / Known Issues / Needs Full Replacement / Unknown |
+| **Electrical** | No Known Issues / Known Issues / Needs Panel Upgrade / Unknown |
+| **Junk** | No / Yes - minor / Yes - significant / Unknown |
+
+The lipstick, medium, and full gut prices are interior only. Insurable, Working, No Known Issues, Recently Replaced, and No stay out of all three. Needs Replacement, Needs Full Replacement, Needs Panel Upgrade, galvanized, a fuse box, and Yes on junk get added on top of all three. Known Issues is not an automatic repipe or panel. Blank and Unknown add $0 and do not pick a gut. No interior detail recommends medium.
 
 ### Florida-Specific Field Pricing
 

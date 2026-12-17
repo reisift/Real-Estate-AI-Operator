@@ -28,7 +28,17 @@ General principles below are team underwriting discipline — not a single-marke
   - **Full gut** ~$50/sqft — heavy interior
   - Always buffer **× 1.10** (10% contingency) before MAO math
   - Unknown condition → show **all three** side by side
-- **CapEx is add-on** — roof, HVAC, water heater, plumbing, electrical, junk. Mark each needs replacement / insurable (good) / unknown. Unknowns bump scenario risk and get flagged for inspection. Rough CapEx $ sit **on top of** $/sqft — don’t bury a roof inside paint SF.
+- **No detail → medium.** Unknown CapEx does not pick a gut and adds $0. A gut means the drywall comes out.
+- **The three prices are interior only.** Roof, HVAC, water heater, plumbing, electrical, and junk are not inside them. A working or insurable system stays out of every row.
+- **Add a dollar on all three rows only when the dropdown says replace.** Unknown stays off the three prices and is named as a possible add-on. An empty CapEx Assessment folder shows the rough total and says to fill it in, or assume that total.
+  - Roof: Needs Replacement. Insurable and Recently Replaced stay off.
+  - HVAC: Needs Replacement. Working and Insurable stay off.
+  - Water heater: Needs Replacement. Working and Recently Replaced stay off.
+  - Plumbing: Needs Full Replacement, or galvanized. Known Issues stays off.
+  - Electrical: Needs Panel Upgrade, or a fuse box. Known Issues stays off.
+  - Junk: Yes - minor $1,500, Yes - significant $4,000. No stays off.
+  - Soft floors Yes $2,500. Flood / mold Yes $5,000. Suspected stays off.
+- Blank, Unknown, mortgage, timeline, and title fields are not rehab dollars.
 - **Site extras** — pool, fence, rewire, flood/water damage when notes or photos say so.
 - **Custom SOW alongside the matrix** — photos or dimensions → cheat-sheet line items. Compare to the matrix; don’t replace it.
 - **CRM feeds underwriting** — CapEx / condition custom fields and message-board notes exist so estimates get more accurate, not so you skip the walk.
@@ -41,5 +51,5 @@ Durable: upload interior/exterior to the property **Documents** tab. Optional Dr
 **Roma** runs `rehab-estimator` (`rehab_estimator`). Line prices and run steps live in that skill’s SKILL.md + `references/` (`custom-costs.md`, `photo-custom-sow.md`). Diggs does not rehab. AI drafts; a person walks and offers ([[datasift/acquisitions]]).
 
 - Clear “run rehab on {address}” → run it.
-- “Post it to the message board” → `commit_note=true`.
+- A standalone rehab run posts the rehab block on the record message board and in chat. One sentence in the channel. Do not paste the block again.
 - Unclear → ask; don’t invent; don’t go silent. When done, ask if they need anything else, then wait.

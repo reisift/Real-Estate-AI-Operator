@@ -24,7 +24,7 @@ General principles below are the team’s underwriting discipline (geography, cl
 **Roma** runs **`real-estate-comping`** (`real_estate_comping`). That skill’s SKILL.md is the **how** (waterfall code, buckets, board note). This page is the **why**.
 
 - Clear “comps / ARV on {address}” → run it.
-- “Put it on the message board” → `commit_note=true`.
+- A standalone comps run posts the comps block on the record message board and in chat. `post_note=false` is only for the underwrite playbook, which writes its own note.
 - Unclear → ask; don’t invent; don’t go silent. When done, ask if they need anything else, then wait.
 
 ## Subject first
@@ -32,8 +32,8 @@ Pull square footage, property type, year built, and neighborhood **before** any 
 
 ## Waterfall (time, then geography)
 1. Neighborhood — **90 days**, then 6 months, then 9 months.
-2. Adjacent neighborhoods / the **zip** — same time steps.
-3. Then the **county** if still thin.
+2. Adjacent neighborhoods / the **zip** — only when the neighborhood set is still thin. Same time steps.
+3. Then the **county** if still thin. A full neighborhood set does not widen.
 4. Never jump past a nearer rung while recent sales exist. Never lean on old years when recent comps exist.
 5. Comp by **neighborhood**, not by subdivision (subdivision sits inside the neighborhood).
 6. **Enough is enough:** 3–5 solid neighborhood comps. Ideal set ≈ **3 flips + 3 wholesale/acquisition + 3 traditional/rental = ~9**.
@@ -41,7 +41,7 @@ Pull square footage, property type, year built, and neighborhood **before** any 
 **Too many candidates:** tighten to ~last 3 months, **±350 sq ft**, **±10–15 years** of build. Same asset class only (SFR with SFR; townhouse / mobile only when the subject is that). A dirt-cheap sale followed by a huge resale is often **new construction**, not a flip — exclude brand-new builds from the ARV set.
 
 ## Radius and barriers
-Prefer closer sales; radius ladder **1 → 1.5 → 2 → 3 miles** (hard cap 3). Do not invent a market across a major highway, large water, or train tracks when you can avoid it. **Inventory first:** size the neighborhood/zip (same asset class) before expecting volume — a tiny pocket rarely has three good sales in six months.
+Prefer closer sales. Inside the same quarter-mile, a newer sale ranks above an older one. A deed more than double that house's own estimated value is not a comp. Radius ladder **1 → 1.5 → 2 → 3 miles** (hard cap 3). Price the closest recent sales. A comp whose estimated value is well above or below the subject is a different pocket, even when the neighborhood name matches. A flip resale needs a real buy, not a $100 deed or an iBuyer purchase. Do not invent a market across a major highway, large water, or train tracks when you can avoid it. **Inventory first:** size the neighborhood/zip (same asset class) before expecting volume — a tiny pocket rarely has three good sales in six months.
 
 ## Three values (never confuse them)
 | Value | What it is | Typical signal |

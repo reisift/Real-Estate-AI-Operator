@@ -432,7 +432,7 @@ def check_account_library() -> None:
     class Fake(lib.Account):
         broke = False
 
-        def _call(self, method, path, *, body=None, params=None, base="api", as_get=False):
+        def _call(self, method, path, *, body=None, params=None, base="api", as_get=False, pace=True):
             sent.append(("GET" if as_get else method, path, body))
             if path.endswith("/compile/"):
                 return {"query": body["filters"]}

@@ -366,6 +366,33 @@ def _doors_to_deal(agent: Agent) -> Tool:
     )
 
 
+def _posted_block(result: dict) -> dict:
+    """Discord shows the message-board note once. The model adds one sentence, not a second copy."""
+    if not isinstance(result, dict) or result.get("ok") is False:
+        return result
+    note = result.get("board_note") or result.get("_attach_text")
+    if not note:
+        return result
+    posted = bool((result.get("note_write") or {}).get("commit"))
+    if posted:
+        where = " and it is on the record message board"
+    elif result.get("note_write") is None:
+        where = ". There is no CRM record, so it was not posted to a message board"
+    else:
+        where = ". It was not written to the message board"
+    return {
+        "ok": True,
+        "address": result.get("address"),
+        "posted_to_message_board": posted,
+        "note": (
+            "The block under your reply is the message-board note"
+            f"{where}. Your whole reply is ONE sentence, under 200 characters. "
+            "Do not retype the numbers, the list, or the block."
+        ),
+        "_attach_text": note,
+    }
+
+
 def _real_estate_comping(agent: Agent) -> Tool:
     script = agent.skills_dir / "real-estate-comping" / "scripts" / "comps.py"
 
@@ -379,12 +406,13 @@ def _real_estate_comping(agent: Agent) -> Tool:
         post_note = args.get("post_note")
         if post_note is None:
             post_note = True
-        return comps.run_safely(
+        post_note = bool(post_note)
+        return _posted_block(comps.run_safely(
             address,
-            post_note=bool(post_note),
+            post_note=post_note,
             commit_map=bool(args.get("commit_map")),
-            commit_note=bool(args.get("commit_note")),
-        )
+            commit_note=post_note,
+        ))
 
     return Tool(
         name="real_estate_comping",
@@ -395,8 +423,8 @@ def _real_estate_comping(agent: Agent) -> Tool:
                 "Comps for one address via DataSift SiftMap: ARV (flip resales), wholesale buy "
                 "anchor (flip/wholesale/wholetail acquisitions), and classifier tags. Does not "
                 "estimate rehab. Opening SiftMap detail needs commit_map=true (usage). "
-                "Standalone message-board post needs commit_note=true. For underwrite playbook, "
-                "set post_note=false."
+                "A standalone run posts the comps block to the record message board and under the Discord reply. "
+                "For the underwrite playbook, set post_note=false."
             ),
             "input_schema": {
                 "type": "object",
@@ -446,17 +474,18 @@ def _rehab_estimator(agent: Agent) -> Tool:
         post_note = args.get("post_note")
         if post_note is None:
             post_note = True
+        post_note = bool(post_note)
         dimensions = args.get("dimensions")
         if dimensions is not None and not isinstance(dimensions, dict):
             return {"ok": False, "exit_code": 1, "error": "dimensions must be an object."}
         scope = args.get("scope")
         if scope is not None and not isinstance(scope, dict):
             return {"ok": False, "exit_code": 1, "error": "scope must be an object."}
-        return rehab.run_safely(
+        return _posted_block(rehab.run_safely(
             address,
             commit_map=bool(args.get("commit_map")),
-            commit_note=bool(args.get("commit_note")),
-            post_note=bool(post_note),
+            commit_note=post_note,
+            post_note=post_note,
             gla=gla_n,
             arv=arv_n,
             scenario=(str(args.get("scenario") or "").strip() or None),
@@ -467,7 +496,7 @@ def _rehab_estimator(agent: Agent) -> Tool:
             photo_notes=(str(args.get("photo_notes") or "").strip() or None),
             dropbox_url=(str(args.get("dropbox_url") or "").strip() or None),
             scope=scope,
-        )
+        ))
 
     return Tool(
         name="rehab_estimator",
@@ -475,12 +504,12 @@ def _rehab_estimator(agent: Agent) -> Tool:
         schema={
             "name": "rehab_estimator",
             "description": (
-                "Rehab for one address: ALWAYS lipstick/medium/full_gut $/sqft matrix + CapEx "
-                "add-ons. Optionally ALSO a custom line-item SOW (custom-costs.md) when dimensions "
-                "or photo-derived qty exist — custom is in addition to the matrix, not a replacement. "
-                "Photos optional: DataSift Documents, Dropbox link, or Discord (pass dimensions after "
-                "review). In-account reads CapEx fields, board notes, document photo list. Rough MAO "
-                "uses arv or SiftMap estimatedValue. Comps stay on real_estate_comping."
+                "Rehab for one address. Posts one short block: lipstick, medium, and full gut, "
+                "then what the Default Build fields added and what they left off. "
+                "No interior detail recommends medium. Unknown CapEx adds $0. "
+                "The three prices are interior only. A system dollar is added on every row "
+                "only when a Default Build dropdown says replace. A standalone run posts the block to the message board "
+                "and under the Discord reply. Pass post_note=false to skip the board."
             ),
             "input_schema": {
                 "type": "object",

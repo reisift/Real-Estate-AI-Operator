@@ -107,10 +107,17 @@ _OUTCOME = {
     "add-note": "posting to the message board",
     "add-card": "adding the card to SiftLine",
     "move-card": "moving the card",
+    "real_estate_comping": "comps",
+    "rehab_estimator": "the rehab estimate",
 }
+
+# Long pulls. One "checking…" line, then the answer. No 12s Discord tick.
+_QUIET = frozenset({"real_estate_comping", "rehab_estimator"})
 
 _PULSE_SECS = 12.0
 _DEDUPE_SECS = 45.0
+_QUIET_DEDUPE_SECS = 180.0
+_POST_AGAIN_SECS = 600.0
 _NUDGE_CHARS = 700
 
 
@@ -124,6 +131,8 @@ def outcome_label(tool: skills.Tool | None, args: dict | None = None) -> str:
         if action:
             return action.replace("-", " ")
         return "that account lookup"
+    if tool and tool.name in _OUTCOME:
+        return _OUTCOME[tool.name]
     if tool and tool.skill:
         return tool.skill.replace("-", " ").replace("_", " ")
     if tool:
@@ -155,6 +164,16 @@ def _args_key(agent_name: str, tool_name: str, args: dict) -> str:
     return hashlib.sha1(raw.encode()).hexdigest()[:20]
 
 
+def mute_posts(agent_name: str, seconds: float = 90.0) -> None:
+    """Stop already-running skills from dumping another block after the operator says stop."""
+    state.put(f"skill_post_mute:{agent_name}", {"until": time.time() + seconds})
+
+
+def posts_muted(agent_name: str) -> bool:
+    raw = state.get(f"skill_post_mute:{agent_name}")
+    return isinstance(raw, dict) and time.time() < float(raw.get("until") or 0)
+
+
 def enqueue_skill(
     agent: Agent,
     tool: skills.Tool,
@@ -170,13 +189,17 @@ def enqueue_skill(
     Same agent+tool+args within ~45s reuses the open job so a cut/retry does not
     spam duplicate pulls.
     """
+    if posts_muted(agent.name):
+        print(f"[jobs] muted {tool.name} for {agent.name}", flush=True)
+        return {"id": "", "muted": True}
     args = dict(args or {})
+    window = _QUIET_DEDUPE_SECS if tool.name in _QUIET else _DEDUPE_SECS
     dedupe = f"skill_job_dedupe:{agent.name}:{_args_key(agent.name, tool.name, args)}"
     prior = state.get(dedupe)
     if isinstance(prior, dict):
         age = time.time() - float(prior.get("ts") or 0)
         job_id = str(prior.get("id") or "")
-        if job_id and age < _DEDUPE_SECS:
+        if job_id and age < window:
             print(
                 f"[jobs] dedupe {tool.name} for {agent.name} → existing {job_id[:8]} ({age:.0f}s old)",
                 flush=True,
@@ -325,19 +348,19 @@ def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
     _nudge(agent.name, f"Checking {label}. Hang on a second.")
 
     stop = threading.Event()
+    if tool_name not in _QUIET:
+        def pulse() -> None:
+            n = 0
+            while not stop.wait(_PULSE_SECS):
+                n += 1
+                line = f"{agent.label}: still on **{label}**… ({n * int(_PULSE_SECS)}s)"
+                if channel:
+                    chat.post_message(channel, line, agent=agent.name)
+                if n in (1, 3, 6):
+                    _nudge(agent.name, f"Still working on {label}.")
 
-    def pulse() -> None:
-        n = 0
-        while not stop.wait(_PULSE_SECS):
-            n += 1
-            line = f"{agent.label}: still on **{label}**… ({n * int(_PULSE_SECS)}s)"
-            if channel:
-                chat.post_message(channel, line, agent=agent.name)
-            if n in (1, 3, 6):
-                _nudge(agent.name, f"Still working on {label}.")
-
-    thread = threading.Thread(target=pulse, name=f"pulse-{tool_name}", daemon=True)
-    thread.start()
+        thread = threading.Thread(target=pulse, name=f"pulse-{tool_name}", daemon=True)
+        thread.start()
     attachments: list[dict] = []
     try:
         out, is_error = skills.run_tool(tool, args, attachments)
@@ -346,6 +369,40 @@ def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
 
     answer = _summarize(agent, ask=ask, label=label, raw=out, is_error=is_error)
     answer = privacy.mask_phones(answer)
+    if posts_muted(agent.name):
+        print(f"[jobs] drop post {tool_name} for {agent.name} — operator said stop", flush=True)
+        return {
+            "ok": not is_error,
+            "tool": tool_name,
+            "skill": skill,
+            "outcome": label,
+            "answer": answer,
+            "error": is_error,
+            "muted": True,
+        }
+    posted_key = f"skill_posted:{agent.name}:{tool_name}:{_args_key(agent.name, tool_name, args)}"
+    already = state.get(posted_key)
+    repeat = (
+        isinstance(already, dict)
+        and time.time() - float(already.get("ts") or 0) < _POST_AGAIN_SECS
+        and tool_name in _QUIET
+    )
+    if channel and repeat:
+        chat.post_message(
+            channel,
+            f"{agent.label}: that's already on the message board.",
+            agent=agent.name,
+            reply_to=reply_to,
+        )
+        return {
+            "ok": not is_error,
+            "tool": tool_name,
+            "skill": skill,
+            "outcome": label,
+            "answer": answer,
+            "error": is_error,
+            "repeat": True,
+        }
     if channel:
         chat.post_message(channel, f"{agent.label}: {answer}"[:1900], agent=agent.name, reply_to=reply_to)
         for item in attachments:
@@ -358,6 +415,8 @@ def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
             file = item.get("file") or {}
             if file.get("content"):
                 chat.post_files(channel, [file], agent=agent.name)
+        if tool_name in _QUIET and not is_error:
+            state.put(posted_key, {"ts": time.time()})
     _nudge(agent.name, answer if not is_error else f"Hit a snag on {label}. {answer}"[:_NUDGE_CHARS])
     return {
         "ok": not is_error,

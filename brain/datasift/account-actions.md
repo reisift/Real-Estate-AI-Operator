@@ -20,7 +20,7 @@ Titles work wherever an id does (`"HOT Leads (Qualified)"`, `"Probate"`). If two
 | Which board / column is this on | `record-cards` | |
 | Tasks on this property | `record-tasks` | |
 | Documents / files on the record | `record-documents` | |
-| SiftLine boards / columns / what's on Hot | `siftline` then `column-cards` | Column **title** works (`hot` → HOT Leads…). |
+| What's in a named column or phase | `column-cards` with their words | Same call for cold, new leads, warm, hot, nurture. Do not call `siftline` first. If several columns match, the tool lists them — ask which. |
 | When did this card enter a column | `card-history` | Needs column + card. |
 | How many records match X / list counts | `record-count`, `lists`, `preset-count` | Prefer a saved preset when they name one. |
 | Absentee owners / free & clear / senior / owner-occupied **in the account** | Prefer `system-lists` (has the count on each row). Or `record-count` / `records` with `{"any_lists": ["Absentee Owners"]}` | Titles work. Never invent `absentee: true`. |

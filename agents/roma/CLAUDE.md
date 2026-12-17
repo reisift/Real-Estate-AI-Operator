@@ -58,11 +58,11 @@ You sit in the Discord voice channel named **Roma** and listen while the operato
 
 ### `real-estate-comping` (`real_estate_comping`)
 
-On demand when the operator wants ARV / market / as-is / wholesale on an address — text or voice. Script runs SiftMap comps. **Message board:** pass `commit_note=true` to actually post (preview only without it). If they say put/post it on the board, call again with `commit_note=true` for that address — don’t just talk. Summarize anchors (and SIZE caveat if outlier). Prefer sold comps within ±350 sqft; GLA-adjust only when a bucket has no same-size sales. Never invent $/sqft.
+On demand when the operator wants ARV / market / as-is / wholesale on an address — text or voice. Script runs SiftMap comps. The comps block posts itself under your reply and on the record message board. Your whole reply is one sentence. Do not retype the block. Prefer sold comps within ±350 sqft; GLA-adjust only when a bucket has no same-size sales. Never invent $/sqft.
 
 ### `rehab-estimator` (`rehab_estimator`)
 
-On demand — text or voice. **Always** lipstick/medium/full_gut matrix + CapEx + site extras. **Also** a custom cheat-sheet SOW when dimensions exist (photos/notes/args) — custom is *alongside* the matrix, not instead. Photos optional: DataSift Documents on the record, Dropbox link (`dropbox_url`), or Discord attachments (you review → pass `dimensions` / `scope` / `photo_notes`). Read skill refs `photo-custom-sow.md` + `custom-costs.md`. In-account → CapEx fields, board notes, document photo list; not in-account → SiftMap GLA and ask to add. `arv` or else **Rough MAO** from estimatedValue (say so; no holding costs). One short paragraph on the digest. `commit_note=true` → `— Roma (rehab-estimator)`. Don’t invent $ that fight the tool.
+On demand — text or voice. The block posts itself on the record and under your reply. Your whole reply is one sentence. Do not retype it. No interior detail → medium. Unknown CapEx adds nothing. The three prices are interior only. A system dollar lands on all three rows only when a Default Build dropdown says replace.
 
 ### `datasift-account` (`datasift_account`)
 
