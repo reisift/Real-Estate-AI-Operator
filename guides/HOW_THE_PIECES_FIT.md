@@ -53,15 +53,15 @@ A **skill** is one concrete job: look up a DataSift record, run the morning KPI 
 
 | Piece | Job |
 |---|---|
-| `Skills/<skill>/SKILL.md` | When to use it, inputs, secrets, reply format. Injected into the owner’s system prompt. |
-| `Skills/<skill>/scripts/*.py` | Does the work (see Script below). |
+| `Skills/<category>/<skill>/SKILL.md` | When to use it, inputs, secrets, reply format. Injected into the owner’s system prompt. Categories in `Skills/README.md`. |
+| `Skills/<category>/<skill>/scripts/*.py` | Does the work (see Script below). |
 | `app/skills.py` adapter | Turns the skill into a **tool** the agent can call. |
 | `install_skill.py` | Copies the skill into `agents/<owner>/.claude/skills/`. Only installed skills are live. |
 | Optional `schedules:` in `agent.yaml` | Runs the skill on a clock without you asking. |
 
 Rules of thumb:
 
-- **One skill → one agent.** Diggs owns lookup; Roma owns the morning report. Move with [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md).
+- **One skill → one agent** for specialist jobs (Diggs owns deep lookup; Roma owns the morning report). Move with [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md). **Shared:** `datasift-account` is installed on every employee so the whole team can read/preview the Sift account.
 - **DataSift-first.** Property, market, comps, lists, and pipeline data come from the DataSift API. Optional vendor APIs (Zillow, etc.) are opt-in in `SKILL.md`, not required to run. See [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md).
 - Chat without a tool is not a skill. A skill always has a tool (and almost always a script).
 

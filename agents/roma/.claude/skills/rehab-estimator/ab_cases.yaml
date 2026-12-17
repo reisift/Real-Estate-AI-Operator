@@ -1,0 +1,29 @@
+# A/B cases for rehab-estimator. Run:
+#   python scripts/ab_test_skill.py rehab-estimator --apply --tool-cache
+# Artificial Analysis 2026-12-15: Muse Ember 1.1 Max index ~41, ~$0.08/task.
+# Task is summarize structured rehab JSON (script owns the $/sqft matrix).
+agent: roma
+tool: rehab_estimator
+
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-4-6
+candidates:
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: matrix on Key Largo
+    prompt: >
+      Run a rehab estimate on 4260 Key Largo Dr, Jacksonville, FL 32218. Use
+      medium scenario. Summarize the buffered rehab number only — no comps.
+    checks:
+      - tool_called
+      - { max_chars: 1200 }
+
+  - name: matrix with CapEx bump
+    prompt: >
+      Rehab on 4260 Key Largo Dr Jacksonville FL 32218. CapEx: roof
+      needs_replacement, hvac unknown, water_heater good, plumbing good,
+      electrical good. What buffered rehab should we underwrite?
+    checks:
+      - tool_called
+      - { max_chars: 1200 }

@@ -1,10 +1,10 @@
 # How to add a skill to an agent
 
-Puts a skill that already exists onto one employee. Each skill belongs to exactly one agent. Creating the skill is [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md). Taking it off is [`HOW_TO_REMOVE_A_SKILL.md`](HOW_TO_REMOVE_A_SKILL.md). Handing it to someone else is [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md).
+Puts a skill that already exists onto an employee. Most skills belong to exactly one agent. Exception: `datasift-account` is shared — install it on every employee so anyone can read the Sift account. Creating the skill is [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md). Taking it off is [`HOW_TO_REMOVE_A_SKILL.md`](HOW_TO_REMOVE_A_SKILL.md). Handing a single-owner skill to someone else is [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md).
 
 Easiest way: tell your AI "Add `<skill>` to `<employee>` following guides/HOW_TO_ADD_A_SKILL.md."
 
-The skill has to live in `Skills/<skill>/` with `model.primary` already written. `install_skill.py` refuses anything that has not been through the A/B test.
+The skill has to live in `Skills/<category>/<skill>/` (see `Skills/README.md`) with `model.primary` already written. `install_skill.py` refuses anything that has not been through the A/B test.
 
 ---
 

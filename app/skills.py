@@ -366,11 +366,197 @@ def _doors_to_deal(agent: Agent) -> Tool:
     )
 
 
+def _real_estate_comping(agent: Agent) -> Tool:
+    script = agent.skills_dir / "real-estate-comping" / "scripts" / "comps.py"
+
+    def run(args: dict) -> dict:
+        address = (args.get("address") or "").strip()
+        if not address:
+            return {"ok": False, "exit_code": 1, "error": "Pass an address."}
+        comps = _load_module(script)
+        # Standalone Discord runs post a note when the operator confirms (--commit paths).
+        # Playbook passes post_note=false so only the underwrite summary hits the board.
+        post_note = args.get("post_note")
+        if post_note is None:
+            post_note = True
+        return comps.run_safely(
+            address,
+            post_note=bool(post_note),
+            commit_map=bool(args.get("commit_map")),
+            commit_note=bool(args.get("commit_note")),
+        )
+
+    return Tool(
+        name="real_estate_comping",
+        skill="real-estate-comping",
+        schema={
+            "name": "real_estate_comping",
+            "description": (
+                "Comps for one address via DataSift SiftMap: ARV (flip resales), wholesale buy "
+                "anchor (flip/wholesale/wholetail acquisitions), and classifier tags. Does not "
+                "estimate rehab. Opening SiftMap detail needs commit_map=true (usage). "
+                "Standalone message-board post needs commit_note=true. For underwrite playbook, "
+                "set post_note=false."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "address": {"type": "string", "description": "Property address"},
+                    "commit_map": {
+                        "type": "boolean",
+                        "description": "Spend property usage to open SiftMap detail",
+                    },
+                    "commit_note": {
+                        "type": "boolean",
+                        "description": "Post the comps summary to the CRM message board",
+                    },
+                    "post_note": {
+                        "type": "boolean",
+                        "description": "False when the underwrite playbook will post instead",
+                    },
+                },
+                "required": ["address"],
+            },
+        },
+        run=run,
+    )
+
+
+def _rehab_estimator(agent: Agent) -> Tool:
+    script = agent.skills_dir / "rehab-estimator" / "scripts" / "rehab.py"
+
+    def run(args: dict) -> dict:
+        address = (args.get("address") or "").strip()
+        if not address:
+            return {"ok": False, "exit_code": 1, "error": "Pass an address."}
+        rehab = _load_module(script)
+        gla = args.get("gla")
+        arv = args.get("arv")
+        try:
+            gla_n = int(gla) if gla is not None and str(gla).strip() != "" else None
+        except (TypeError, ValueError):
+            gla_n = None
+        try:
+            arv_n = float(arv) if arv is not None and str(arv).strip() != "" else None
+        except (TypeError, ValueError):
+            arv_n = None
+        capex = args.get("capex")
+        if capex is not None and not isinstance(capex, dict):
+            return {"ok": False, "exit_code": 1, "error": "capex must be an object of CapEx statuses."}
+        post_note = args.get("post_note")
+        if post_note is None:
+            post_note = True
+        dimensions = args.get("dimensions")
+        if dimensions is not None and not isinstance(dimensions, dict):
+            return {"ok": False, "exit_code": 1, "error": "dimensions must be an object."}
+        scope = args.get("scope")
+        if scope is not None and not isinstance(scope, dict):
+            return {"ok": False, "exit_code": 1, "error": "scope must be an object."}
+        return rehab.run_safely(
+            address,
+            commit_map=bool(args.get("commit_map")),
+            commit_note=bool(args.get("commit_note")),
+            post_note=bool(post_note),
+            gla=gla_n,
+            arv=arv_n,
+            scenario=(str(args.get("scenario") or "").strip() or None),
+            capex=capex,
+            agent=agent.name,
+            mode=(str(args.get("mode") or "").strip() or None),
+            dimensions=dimensions,
+            photo_notes=(str(args.get("photo_notes") or "").strip() or None),
+            dropbox_url=(str(args.get("dropbox_url") or "").strip() or None),
+            scope=scope,
+        )
+
+    return Tool(
+        name="rehab_estimator",
+        skill="rehab-estimator",
+        schema={
+            "name": "rehab_estimator",
+            "description": (
+                "Rehab for one address: ALWAYS lipstick/medium/full_gut $/sqft matrix + CapEx "
+                "add-ons. Optionally ALSO a custom line-item SOW (custom-costs.md) when dimensions "
+                "or photo-derived qty exist — custom is in addition to the matrix, not a replacement. "
+                "Photos optional: DataSift Documents, Dropbox link, or Discord (pass dimensions after "
+                "review). In-account reads CapEx fields, board notes, document photo list. Rough MAO "
+                "uses arv or SiftMap estimatedValue. Comps stay on real_estate_comping."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "address": {"type": "string", "description": "Property address"},
+                    "commit_map": {
+                        "type": "boolean",
+                        "description": "Spend property usage to open SiftMap detail when GLA is missing",
+                    },
+                    "commit_note": {
+                        "type": "boolean",
+                        "description": "Post the signed rehab note to the CRM message board",
+                    },
+                    "post_note": {
+                        "type": "boolean",
+                        "description": "False to skip board note entirely",
+                    },
+                    "gla": {
+                        "type": "integer",
+                        "description": "Living sqft override when SiftMap GLA is missing",
+                    },
+                    "arv": {
+                        "type": "number",
+                        "description": "ARV dollars for MAO (ARV×70% − buffered interior − $15k)",
+                    },
+                    "scenario": {
+                        "type": "string",
+                        "description": "Force lipstick | medium | full_gut",
+                    },
+                    "capex": {
+                        "type": "object",
+                        "description": (
+                            "CapEx overrides: roof, hvac, water_heater, plumbing, electrical, junk → "
+                            "good | needs_replacement | unknown"
+                        ),
+                    },
+                    "mode": {
+                        "type": "string",
+                        "description": "auto (default) | quick | custom | both",
+                    },
+                    "dimensions": {
+                        "type": "object",
+                        "description": (
+                            "Custom SOW qty: kitchen_sf, kitchen_size sm|lg, bath_full, bath_half, "
+                            "lvp_sf, carpet_sf, tile_sf, paint_wall_sf, windows_replace, doors_interior, "
+                            "doors_exterior, fence_lf, demo light|moderate|full, appliances ss|wb|none, "
+                            "source operator|notes|photo_estimate, optional lines{} overrides"
+                        ),
+                    },
+                    "scope": {
+                        "type": "object",
+                        "description": "Flags: do_kitchen, do_paint, do_pool, do_power_wash, do_landscaping, demo, appliances",
+                    },
+                    "photo_notes": {
+                        "type": "string",
+                        "description": "Free text from photo review / board (dims + condition); parsed for qty",
+                    },
+                    "dropbox_url": {
+                        "type": "string",
+                        "description": "Optional Dropbox share link for photos (not required)",
+                    },
+                },
+                "required": ["address"],
+            },
+        },
+        run=run,
+    )
+
+
 _ADAPTERS: dict[str, Callable[[Agent], Tool]] = {
     "doors-to-deal": _doors_to_deal,
     "datasift-record-lookup": _record_lookup,
     "lead-management-kpi-qa": _lead_kpi_qa,
     "datasift-account": _account_ops,
+    "real-estate-comping": _real_estate_comping,
+    "rehab-estimator": _rehab_estimator,
 }
 
 

@@ -90,7 +90,7 @@ On a property already in the account, call `owner-current` before changing the o
 
 Property Usage is one monthly allowance shared by uploads, SiftMap, the API, and automations. One property is one use: opening its SiftMap details, adding it from SiftMap, or uploading a new address. A property already on the Records page is free to view in SiftMap, add again, or update. So is one already opened this month. The SiftMap filter `in_my_account_mode` (`in` or `not_in`) splits a search by whether the account already has the property. Searching, filters, counts, and CRM work are free. Skip trace and mail spend credits instead. It resets on the 1st.
 
-- `usage` shows what is left. `map-find` and `map-search` return basic facts, and say when a property is `saved` or `fetched_this_period`.
+- `usage` shows what is left. It reads `POST /api/internal/upload/usage/` (`property_usage`: `usage`, `limit`, `allowance_left`, `auto_use`, `usage_state`). `GET /api/internal/account/details/` is the documented route and currently returns 401 for a valid Open API key. Auto Use itself is `GET /api/internal/credits/settings/` (`auto_use_enabled`). `map-find` and `map-search` return basic facts, and say when a property is `saved` or `fetched_this_period`.
 - `map-detail` and `add-from-map` are the only way an agent spends usage. Each one previews and needs a confirm code.
 - Once the allowance is gone the API returns 402, unless Auto-use (pay with credits) is on. Auto top-up buys more credits. Both are in Settings, then Credits, for an owner, super admin, or admin. The API calls them Auto Use and Auto Add. Agents cannot change either.
 - Records added before about January 2026 may lack DataSift's property id, so SiftMap can charge for them once more.

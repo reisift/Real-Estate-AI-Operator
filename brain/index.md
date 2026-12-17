@@ -31,9 +31,13 @@ This is the map. Start here, then follow the links. One fact lives on one page. 
 - [[datasift/operator-mindset]] — what we teach
 - [[datasift/bootcamp]] — this course
 - [[datasift/courses]] — older courses and the method stack
-- [[datasift/lead-management]] — STAB'M and the board
-- [[datasift/acquisitions]] — offers, comps, follow-up, and the acquisitions board
-- [[datasift/features/index]] — every DataSift feature and its help articles (opened when needed)
+- [[datasift/lead-management]] — STAB'M and the board (+ Roma KPI skill)
+- [[datasift/acquisitions]] — offers, comps, rehab, follow-up, and the acquisitions board
+- [[datasift/methodology-comps]] — why/how we comp (+ Roma `real-estate-comping`)
+- [[datasift/methodology-rehab]] — why/how we estimate rehab (+ Roma `rehab-estimator`)
+- [[datasift/methodology-offer-math]] — MAO / 70% / fee floors (anonymized underwriting math)
+- [[datasift/account-actions]] — operator language → `datasift_account` actions (activity log, boards, SiftMap counts)
+- [[datasift/features/index]] — every DataSift feature and its help articles (opened when needed). SiftMap’s More Filters live on [[datasift/features/siftmap/index]]
 - [[datasift/case-studies/index]] — customer stories and testimonials (opened when needed)
 - [[datasift/glossary]] — words
 - [[datasift/in-person-event]] — the room

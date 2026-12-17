@@ -12,8 +12,10 @@ see_when:
   - auto add
   - polygon
   - siftmap pro
+  - more filters
   - in my account
   - already in my account
+  - already viewed
 ---
 # SiftMap
 
@@ -28,15 +30,63 @@ SiftMap is a map of properties across the country. Search an area, filter down t
 - **Find cash buyers.** Filter for recent investor purchases.
 - **Watch for sales.** Save a filter for your own records that sold recently, so you stop marketing to people who moved on.
 
-## Show or hide the records you already have
-With SiftMap Pro, More Filters has **Show only records in my account** and **Exclude records in my account**. You can narrow both by list. A funnel icon on a parcel means you already have it.
+## More Filters
 
-This matters for cost. Viewing or adding a property you don't have uses 1 property usage. One already on your Records page is free to view, add again or update. Details: [[datasift/features/credits-and-usage/index]].
+Open **More Filters**. Each section you set narrows the same search. They stack. Property types are the exception: picking several types includes any of them.
 
-## Standard and Pro
-All plans have SiftMap. **SiftMap Pro** is an add-on and comes with the Expert and AI plans. It adds more owner and financial filters, more kinds of distress, zip and neighborhood include or exclude, the in-my-account filters, and Auto Add.
+Save that stack from [[datasift/features/siftmap/creating-saved-filters-in-siftmap|Creating Saved Filters]]. **Auto Add** (Pro) pulls new matches by itself. New matches count toward property usage, so check the size of the filter first.
 
-**Auto Add** saves a filter and pulls in new matches by itself. New matches count toward property usage, so check the size of the filter first.
+Every plan has SiftMap. **SiftMap Pro** is included on Expert and AI. On Professional and Business it is a $297/mo add-on, and without it the Pro sections are not in the app. **AI scores are not Pro.** They need the AI plan for the counties that were purchased.
+
+Sources: [[datasift/features/siftmap/getting-started-with-siftmap]], [[datasift/features/siftmap/siftmap-pro]], [[datasift/features/siftmap/understanding-system-generated-lists-in-siftmap]].
+
+| More section | Plan | What you set |
+|---|---|---|
+| **Property Details** | All | Square feet, year built, units, vacant yes / no / any. Beds, baths (including unknown), and property type sit on the main search |
+| **Lot Details** | All | Lot size. Getting started files this with property details; the app gives it its own section |
+| **Owner Details** | All | Absentee, absentee in-state, owner type (individual or business), cash buyer, years owned |
+| **Extra owner fields** | Pro | Age, how many properties they hold, more than one owner on title, PO box, investor flag |
+| **Financial Details** | All | Estimated value, equity dollars and percent, assessed value, suggested rent, private lender. Last sold date and a minimum sale price live here, not under MLS. A $1,000 minimum drops family and entity transfers |
+| **MLS Filters** | All | Status, including Not Listed, days on market, listing price, MLS sold date |
+| **Foreclosure Filters** | All for the broad status | Pre-foreclosure, foreclosure, auction, REO. For auctions, set status Auction and a date still in the future |
+| **Notice type** | Pro | Lis pendens, notice of default, notice of foreclosure, final judgment, court order. Pick a notice type together with a foreclosure status |
+| **Homeowner and Property Distressors** | Pro | The distress list below. Other plans get the prospect lists, not this section |
+| **Advanced Geography** | Pro | Include or exclude ZIP codes and neighborhoods |
+| **In my account** | Pro | Show only records already in the account, or exclude them. Can narrow by list. A funnel on a parcel means you already have it. Exclude to pull the next set after the first 10,000. Viewing a property you don't have uses 1 property usage; one already on Records is free. [[datasift/features/credits-and-usage/index]] |
+| **Data Details** | Pro | Marked Pro in the app. The help articles do not name the fields inside it |
+| **Already Viewed** | All | Properties whose detail was opened this month |
+| **AI score** | AI plan | Not a Pro section |
+
+Prospect lists on every plan: absentee, owner occupied, free and clear (100% equity), high equity (30–99%), low equity (0–20%), negative equity, pre-foreclosure, foreclosure. Quick resale means owned 1–18 months.
+
+### Pro distressors
+
+Tired landlord means absentee, owned 15 or more years, and high equity. Estate and heirs means the owner of record died and the estate or heirs hold it. Zombie: Vacant = Yes under Property Details, plus each pre-foreclosure distressor.
+
+Senior owners, vacant, probate, pre-probate, tired landlord, estate and heirs, obituary, lis pendens, notice of default, notice of foreclosure, final judgment, court order, divorce, bankruptcy, tax delinquent, state tax lien, federal lien, HOA lien, other lien, inheritance, low income, eviction, short-term loan.
+
+### Stacks the help center teaches
+
+Absentee and estate and heirs. Estate and heirs on vacant land, with or without multiple owners, or with an obituary date range. Zombie, as above. Auction preset plus status Auction plus a future auction date. A notice date only works with a notice type and a status. Sold records use last sold date under Financial Details. Flips are that date plus investor transaction type flip, not MLS status alone.
+
+## For the AI team
+
+One `map-search`. Keys from sections the account has go in the same `filters` object. Spoken shortcuts are on [[datasift/account-actions]]. Full key list: `map-filter-keys`. Do not invent a key for Already Viewed. If the ask needs a Pro section, say it needs SiftMap Pro.
+
+| Section | Keys |
+|---|---|
+| Property Details | `type_*`, `beds_*`, `bath_*`, `extra_sqft_*`, `extra_year_built_*`, `extra_units_*`, `extra_vacant` |
+| Lot Details | `extra_acres_value_min` / `_max` |
+| Owner, all plans | `extra_owner_absentee`, `extra_absentee_in_state`, `extra_owner_type`, `extra_cash_buyer`, `extra_years_owned_*` |
+| Owner, Pro | `extra_owner_age_*`, `extra_properties_owned_*`, `extra_multiple_owners`, `extra_is_po_box`, `extra_owner_is_investor` |
+| Financial | `value_min` / `value_max`, `extra_equity_percent_*`, `extra_estimated_equity_*`, `extra_assessed_value_*`, `extra_suggested_rent_*`, `extra_private_lender`, `extra_last_sale_date_min` / `_max` |
+| MLS | `extra_mls_status`, `extra_days_on_market`, `extra_mls_listing_price_max`, `extra_sold_date_*` |
+| Foreclosure status | `extra_foreclosure_status`, `extra_auction_date_*`, presets `preset_pre_foreclosure`, `preset_foreclosure`, `preset_auction`, `preset_bank_owned_reo` |
+| Notice type / distressors (Pro) | `extra_foreclosure_notice_type` or `distressors_include` with `distressors_method: custom` |
+| Geography (Pro) | `zip_codes`, `cities`, `neighborhoods`, `municipalities`, each with `_mode` |
+| In my account (Pro) | `in_my_account_mode` `in` or `not_in` |
+| Data Details (Pro) | `has_first_last_name`, `has_property_address` |
+| AI score | `investor_off_market_score_min` / `_max` |
 
 ## Tips from the Bootcamp
 - Draw around the parts of town you actually want, instead of pulling the whole county.

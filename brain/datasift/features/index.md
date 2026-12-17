@@ -9,7 +9,7 @@ One page for each part of DataSift, with the help articles that go with it. The 
 - [[datasift/features/account-and-team/index|Account and team]]: Plans, users, roles, time zone and billing
 - [[datasift/features/credits-and-usage/index|Property usage and credits]]: What counts toward the monthly allowance, what is free, and how credits work
 - [[datasift/features/dashboard-and-activity/index|Dashboard, activity and notifications]]: The KPI dashboard, the Activity page and the bell
-- [[datasift/features/siftmap/index|SiftMap]]: The nationwide property map: search, filter, pull lists, find comps and cash buyers
+- [[datasift/features/siftmap/index|SiftMap]]: The nationwide property map: search, filter, pull lists, find comps and cash buyers. More Filters, and which plan has each section, are on that page
 - [[datasift/features/market-research/index|Market Finder and Sold Properties]]: Where investors are buying, and what they bought
 - [[datasift/features/ai-scores/index|AI scores and Visual Distress]]: Which properties are more likely to sell, and which look neglected
 - [[datasift/features/records/index|Records]]: Adding, finding, updating, assigning, exporting and cleaning up properties

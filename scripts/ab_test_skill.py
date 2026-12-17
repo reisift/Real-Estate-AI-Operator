@@ -35,9 +35,11 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from app import llm, runner, skills  # noqa: E402
 from app.registry import load_agents  # noqa: E402
+from skill_paths import require_skill_dir  # noqa: E402
 
 UUID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
 PHONE_RE = re.compile(r"(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}")
@@ -252,7 +254,7 @@ def stage(agent, skill: str, baseline: str):
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
     atexit.register(shutil.rmtree, root, True)
-    shutil.copytree(REPO / "Skills" / skill, root / skill, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(require_skill_dir(REPO, skill), root / skill, ignore=shutil.ignore_patterns("__pycache__"))
     set_model_block(root / skill / "SKILL.md", baseline, baseline, None)
     return dataclasses.replace(agent, skills_path=root), root
 
@@ -373,7 +375,7 @@ def main() -> int:
     if args.apply and args.case:
         parser.error("--apply needs every case; drop --case")
 
-    spec = yaml.safe_load((REPO / "Skills" / args.skill / "ab_cases.yaml").read_text(encoding="utf-8"))
+    spec = yaml.safe_load((require_skill_dir(REPO, args.skill) / "ab_cases.yaml").read_text(encoding="utf-8"))
     if args.case:
         spec["cases"] = [c for c in spec["cases"] if args.case.lower() in c["name"].lower()]
     baseline = spec["baseline"]
@@ -511,7 +513,7 @@ def main() -> int:
         print("\n--apply refused, nothing routed or logged (report kept above):\n  " + "\n  ".join(blockers), file=sys.stderr)
         return 1
     if args.apply:
-        targets = [REPO / "Skills" / args.skill / "SKILL.md"]
+        targets = [require_skill_dir(REPO, args.skill) / "SKILL.md"]
         targets += sorted((REPO / "agents").glob(f"*/.claude/skills/{args.skill}/SKILL.md"))
         note = savings_note(base, winner)
         for path in targets:

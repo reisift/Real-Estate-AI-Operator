@@ -21,14 +21,18 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from skill_paths import find_skill_dir  # noqa: E402
+
 
 def routing_problems(skill: str) -> list[str]:
-    src = REPO / "Skills" / skill
+    src = find_skill_dir(REPO, skill)
     problems = []
-    if not (src / "SKILL.md").is_file():
-        return [f"Skills/{skill}/SKILL.md not found"]
+    if src is None or not (src / "SKILL.md").is_file():
+        return [f"Skills/.../{skill}/SKILL.md not found"]
+    rel = src.relative_to(REPO).as_posix()
     if not (src / "ab_cases.yaml").is_file():
-        problems.append(f"no Skills/{skill}/ab_cases.yaml — write the A/B cases (see datasift-record-lookup)")
+        problems.append(f"no {rel}/ab_cases.yaml — write the A/B cases (see datasift-record-lookup)")
     models_md = (REPO / "reference" / "models.md").read_text(encoding="utf-8")
     if f"| `{skill}` |" not in models_md:
         problems.append(f"no A/B row for {skill} in reference/models.md — run: python scripts/ab_test_skill.py {skill} --apply")
@@ -74,20 +78,23 @@ def main() -> int:
         for p in problems:
             print(f"  - {p}")
         return 3
+    src = find_skill_dir(REPO, skill)
+    assert src is not None  # routing_problems already verified
     sys.path.insert(0, str(REPO))
     from app.skills import import_scripts
 
-    broken = import_scripts(REPO / "Skills" / skill / "scripts")
+    broken = import_scripts(src / "scripts")
     if broken:
         print(f"Not installing {skill} on {agent}. A script failed to import the way the gateway loads it:")
         for item in broken:
-            print(f"  - Skills/{skill}/scripts/{item}")
+            print(f"  - {src.relative_to(REPO).as_posix()}/scripts/{item}")
         return 1
     dest = agent_dir / ".claude" / "skills" / skill
     if dest.exists():
         remove_tree(dest)
-    shutil.copytree(REPO / "Skills" / skill, dest, ignore=shutil.ignore_patterns("__pycache__"))
-    print(f"Installed {skill} on {agent} → {dest.relative_to(REPO).as_posix()}")
+    shutil.copytree(src, dest, ignore=shutil.ignore_patterns("__pycache__"))
+    print(f"Installed {skill} on {agent} ← {src.relative_to(REPO).as_posix()}")
+    print(f"  → {dest.relative_to(REPO).as_posix()}")
     print("Next: add its adapter in app/skills.py (if new), update the agent's CLAUDE.md and TEAM.md, then deploy.")
     return 0
 

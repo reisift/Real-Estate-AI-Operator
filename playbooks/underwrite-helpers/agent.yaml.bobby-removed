@@ -1,0 +1,65 @@
+# Underwriter — agent manifest. The platform reads this to route + run the agent.
+# Behavior lives in CLAUDE.md; procedures in .claude/skills/. This file is just the wiring.
+name: underwriter
+display_name: "Bobby"
+icon_emoji: ":house:"
+slack_channel: "C0ANKUEPT2N"   # #underwriting (private)
+
+sms_enabled: true
+
+# Per-task models — quick/Q&A on Sonnet (cheaper); full underwrite stays Opus for now.
+model: claude-opus-4-8
+models:
+  quick_screen: claude-sonnet-4-6
+  answer_question: claude-sonnet-4-6
+  underwrite: claude-opus-4-8
+
+task_types:
+  - quick_screen          # default for a bare address — CRM + rough comps, no PDF
+  - underwrite            # full 7-step pipeline (explicit "underwrite" keyword)
+  - answer_question
+  - pull_and_underwrite
+
+# Appended to every prompt — keeps Slack replies short.
+slack_reply_rules: |
+  SLACK REPLY RULES (mandatory):
+  - Reply in ONE short message, under 400 characters if possible (hard max 500).
+  - No markdown tables, no multi-section reports, no step-by-step narration.
+  - Format: ✅ [Quick screen|Underwrite] · address · REC (PURSUE/PASS/REVIEW) · ARV ~$X · Target ~$Y
+  - Details live on the DataSift message board — never paste the full report in Slack.
+  - Do NOT create or link Google Drive folders.
+
+prompts:
+  quick_screen: |
+    QUICK SCREEN (not a full underwrite) for: {address}
+
+    Do this only:
+    1. Run datasift-record-lookup — pull CRM record + seller intel.
+    2. Run real-estate-comping — Tier 1 neighborhood comps only; enough for a rough ARV and go/no-go.
+    3. Skip: full rehab matrix, buyer sweep, assessor deep-dive, PDF/HTML report generation, Google Drive.
+    4. Post a SHORT summary to the DataSift message board (required):
+         python3 scripts/upload_to_drive.py --quick-writeback "{address}" --summary "<your 5-8 line exec summary>"
+       Include: recommendation, rough ARV, rough target/opening offer, key caveat (1 line max).
+       Tag the record QUICK-SCREEN (do not tag UNDERWRITTEN).
+       Do NOT create a Drive folder or write a Report Folder URL.
+
+    Do NOT generate underwriting_report.pdf or .html.
+
+  underwrite: |
+    FULL UNDERWRITE for: {address}
+
+    Run the complete 7-step pipeline per CLAUDE.md (CRM → comps → assessor → buyers → rehab → PDF → DataSift message-board writeback).
+    Do NOT upload to Google Drive. After local report generation, CRM-writeback only:
+         python3 scripts/upload_to_drive.py Reports/<address-slug> --writeback-only
+    That posts the summary + tags to the message board AND attaches underwriting_report.pdf
+    to the property Documents tab in DataSift (when the PDF exists).
+    Then reply on Slack with ONLY the short confirmation line (see SLACK REPLY RULES).
+
+  pull_and_underwrite: |
+    Pull qualified leads added to DataSift since the last run.
+    Run QUICK SCREEN on each (not full underwrite unless the lead is flagged hot).
+    One Slack line per deal.
+
+  answer_question: "{text}"
+
+  default: "{text}"

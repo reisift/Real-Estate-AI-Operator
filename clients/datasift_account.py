@@ -29,13 +29,14 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import os
 import re
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, time as clock
+from datetime import datetime, timedelta, time as clock, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
@@ -59,7 +60,7 @@ TITLE_FILTERS = {"any_tags": "tag", "all_tags": "tag", "any_lists": "list", "all
 # POST routes that only read.
 READ_POSTS = (
     f"{API}/filter-preset/compile/", f"{API}/property/exists/", f"{API}/upload/usage/",
-    "/properties/search/", "/properties/grid/",
+    "/properties/search/", "/properties/grid/", "/properties/search-autocomplete/",
     "/properties/add-properties/quote/", "/properties/add-properties-by-query/quote/",
 )
 # Deletes always need a confirm code. So do these: they spend, cannot be undone, or reach people.
@@ -194,11 +195,219 @@ def _end_of_day(timezone: str) -> str:
     return datetime.combine(datetime.now(zone).date(), clock(23, 59, 59), zone).isoformat()
 
 
+# Shorthand operators (and models) invent → real list / tag filters.
+_FILTER_ALIASES = {
+    "absentee": ("any_lists", "Absentee Owners"),
+    "absentee_owner": ("any_lists", "Absentee Owners"),
+    "absentee_owners": ("any_lists", "Absentee Owners"),
+    "owner_occupied": ("any_lists", "Owner Occupied"),
+    "free_and_clear": ("any_lists", "Free & Clear"),
+    "free_clear": ("any_lists", "Free & Clear"),
+    "senior": ("any_lists", "Senior Homeowners"),
+    "senior_owner": ("any_lists", "Senior Homeowners"),
+    "senior_homeowners": ("any_lists", "Senior Homeowners"),
+}
+
+
 def _must(filters: Any) -> dict:
     """The conditions inside a filter, whether it came as {"must": {...}} or just {...}."""
     filters = _obj(filters, "filters")
     inner = filters.get("must")
-    return _obj(inner, "must") if inner is not None else {k: v for k, v in filters.items() if k != "account"}
+    raw = _obj(inner, "must") if inner is not None else {k: v for k, v in filters.items() if k != "account"}
+    out: dict = {}
+    for key, value in raw.items():
+        alias = _FILTER_ALIASES.get(_fold(key).replace(" ", "_"))
+        if alias and value not in (False, None, "", 0, "0", "false", "False"):
+            list_key, title = alias
+            existing = out.get(list_key) or []
+            if not isinstance(existing, list):
+                existing = [existing]
+            if title not in existing:
+                existing.append(title)
+            out[list_key] = existing
+            continue
+        out[key] = value
+    return out
+
+
+_MAP_TYPES = {
+    "sfr": "type_single_family",
+    "single family": "type_single_family",
+    "single-family": "type_single_family",
+    "single_family": "type_single_family",
+    "house": "type_single_family",
+    "multi": "type_multi_family",
+    "multifamily": "type_multi_family",
+    "multi family": "type_multi_family",
+    "multi-family": "type_multi_family",
+    "2-4": "type_multi_family",
+    "townhouse": "type_townhouse",
+    "townhome": "type_townhouse",
+    "condo": "type_condo",
+    "condominium": "type_condo",
+    "mobile": "type_mobile_home",
+    "mobile home": "type_mobile_home",
+    "manufactured": "type_mobile_home",
+    "land": "type_land",
+    "vacant land": "type_land",
+    "warehouse": "type_warehouse",
+}
+_MAP_INVESTOR = {
+    "flip": "flip",
+    "flipper": "flip",
+    "flipping": "flip",
+    "flips": "flip",
+    "rental": "rental",
+    "rentals": "rental",
+    "wholesale": "wholesale",
+    "wholesaler": "wholesale",
+    "wholetail": "wholetail",
+}
+# Spoken distress → distressor code. Absentee is the owner toggle, not this list.
+_MAP_DISTRESS = {
+    "senior": "is_senior_homeowners",
+    "senior owner": "is_senior_homeowners",
+    "senior owners": "is_senior_homeowners",
+    "seniors": "is_senior_homeowners",
+    "vacant": "is_vacant_property",
+    "probate": "is_probate_properties",
+    "preprobate": "is_pre_probate",
+    "pre-probate": "is_pre_probate",
+    "pre probate": "is_pre_probate",
+    "tired landlord": "is_tired_landlord",
+    "free and clear": "is_free_and_clear",
+    "free & clear": "is_free_and_clear",
+    "high equity": "is_high_equity",
+    "lis pendens": "is_lis_pendens",
+    "divorce": "is_divorce_property",
+    "bankruptcy": "is_bankruptcy_property",
+    "tax lien": "is_state_tax",
+    "inheritance": "is_inheritance_property",
+    "heirs": "is_heirs_property",
+    "zombie": "is_zombie_property",
+    "out of state": "is_oos_owners",
+    "out-of-state": "is_oos_owners",
+}
+# Top-level / filter keys the model may invent. Stripped after translation.
+_MAP_FRIENDLY = frozenset({
+    "zip", "zips", "county", "state", "city", "absentee", "senior", "vacant",
+    "probate", "flip", "investor", "investor_type", "sold_within_months",
+    "sold_within_days", "property_type", "property_types", "distressors",
+    "ask",
+})
+
+
+def _truthy(value: Any) -> bool:
+    return value not in (False, None, "", 0, "0", "false", "False", "no", "No")
+
+
+def _csv_codes(existing: Any, extra: list[str]) -> str:
+    have = [p.strip() for p in str(existing or "").split(",") if p.strip()]
+    for code in extra:
+        if code not in have:
+            have.append(code)
+    return ",".join(have)
+
+
+def normalize_map_query(query: dict) -> dict:
+    """Turn spoken shortcuts into a real SiftMap search body.
+
+    Unknown official keys are left for SiftMap (it ignores misspellings).
+    Friendly keys are removed so they cannot silently widen the search.
+    """
+    query = dict(query or {})
+    ask = query.pop("ask", None)
+    if isinstance(ask, dict):
+        query = {**ask, **query}
+    filters = dict(query.get("filters") or {})
+    for key in list(filters):
+        if key in _MAP_FRIENDLY or key in ("zip", "county", "state", "city"):
+            query.setdefault(key, filters.pop(key))
+    addresses = list(query.get("addresses") or [])
+    state = str(query.get("state") or "").strip()
+    county = str(query.get("county") or "").strip()
+    city = str(query.get("city") or "").strip()
+    zips = query.get("zips") or query.get("zip") or []
+    if isinstance(zips, str):
+        zips = [p.strip() for p in zips.replace(";", ",").split(",") if p.strip()]
+    elif not isinstance(zips, list):
+        zips = [str(zips)] if zips else []
+    zip_digits = [re.sub(r"\D", "", str(z))[:5] for z in zips]
+    zip_digits = [z for z in zip_digits if len(z) == 5]
+    if not addresses:
+        if county:
+            row = {"type": "county", "search": county.removesuffix(" County").strip()}
+            if state:
+                row["state"] = state
+            addresses.append(row)
+            if zip_digits:
+                # Zip narrows the county. Two address rows would OR them together.
+                filters["zip_codes"] = json.dumps([f"{z}, {state}" if state else z for z in zip_digits])
+                filters["zip_codes_mode"] = "include"
+        elif city and state:
+            addresses.append({"type": "city", "search": city, "state": state})
+        elif zip_digits and not state:
+            for z in zip_digits:
+                addresses.append({"type": "zip", "search": z})
+        elif state and not zip_digits:
+            addresses.append({"type": "state", "search": state})
+        else:
+            for z in zip_digits:
+                addresses.append({"type": "zip", "search": z})
+
+    if _truthy(query.get("absentee")) or _truthy(filters.pop("absentee", None)):
+        filters["extra_owner_absentee"] = True
+    distress: list[str] = []
+    for key in ("senior", "vacant", "probate"):
+        if _truthy(query.get(key)):
+            distress.append(_MAP_DISTRESS[key])
+    named = query.get("distressors") or []
+    if isinstance(named, str):
+        named = [p.strip() for p in named.split(",") if p.strip()]
+    for item in named:
+        code = _MAP_DISTRESS.get(_fold(item)) or (item if str(item).startswith("is_") else None)
+        if code:
+            distress.append(code)
+    if distress:
+        filters["distressors_method"] = filters.get("distressors_method") or "custom"
+        filters["distressors_include"] = _csv_codes(filters.get("distressors_include"), distress)
+        filters["distressors_include_min_match"] = int(
+            filters.get("distressors_include_min_match") or len(set(distress))
+        )
+    investor = query.get("investor_type") or query.get("investor") or query.get("flip")
+    if investor is True or _fold(investor) in _MAP_INVESTOR:
+        kind = "flip" if investor is True else _MAP_INVESTOR[_fold(investor)]
+        have = filters.get("extra_last_sale_investor_transaction_type") or []
+        if isinstance(have, str):
+            have = [have]
+        if kind not in have:
+            have.append(kind)
+        filters["extra_last_sale_investor_transaction_type"] = have
+    months = query.get("sold_within_months")
+    days = query.get("sold_within_days")
+    if months or days:
+        span = int(days or 0) or int(float(months) * 30)
+        start = (datetime.now(timezone.utc).date() - timedelta(days=span)).isoformat()
+        filters.setdefault("extra_last_sale_date_min", start)
+    types = query.get("property_types") or query.get("property_type") or []
+    if isinstance(types, str):
+        types = [p.strip() for p in types.split(",") if p.strip()]
+    for item in types:
+        flag = _MAP_TYPES.get(_fold(item))
+        if flag:
+            filters[flag] = True
+    # Drop leftover friendly keys if they were nested only in filters.
+    for key in list(filters):
+        if key in _MAP_FRIENDLY:
+            filters.pop(key, None)
+    out: dict = {}
+    if addresses:
+        out["addresses"] = addresses
+    if query.get("polygon"):
+        out["polygon"] = query["polygon"]
+    if filters:
+        out["filters"] = filters
+    return out
 
 
 def _filter_warning(filters: Any) -> dict:
@@ -457,19 +666,54 @@ class Account:
         return self._cache[kind]
 
     def resolve(self, kind: str, name: str) -> str:
-        """A uuid for a title. Refuses to guess between two."""
+        """A uuid for a title. Refuses to guess between two.
+
+        Lists also search system lists (Absentee Owners, Free & Clear, …).
+        A unique title substring counts (Absentee → Absentee Owners).
+        When a title exists on both a user list and a system list, prefer the **user**
+        list uuid — property filters (`any_lists`) only match those.
+        """
         name = str(name or "").strip()
         if UUID.match(name):
             return name
-        rows = self._index(kind)
-        hits = [r for r in rows if r.get("title") == name] or [r for r in rows if _fold(r.get("title")) == _fold(name)]
-        hits = list({r.get("uuid"): r for r in hits}.values())
-        if len(hits) == 1:
-            return hits[0]["uuid"]
-        if hits:
-            raise CRMError(f"{len(hits)} {kind}s are titled '{name}'. Use the uuid: {_titles(hits[:10])}")
-        near = [r.get("title") for r in rows if name and _fold(name) in _fold(r.get("title"))][:10]
-        raise CRMError(f"No {kind} titled '{name}'." + (f" Close: {near}" if near else ""))
+        user_rows = list(self._index(kind))
+        system_rows: list[dict] = []
+        if kind == "list":
+            try:
+                system_rows = list(self._all(API + "/system-list/"))
+            except CRMError:
+                system_rows = []
+        # User lists first: any_lists filters use those uuids, not system-list uuids.
+        rows = list({r.get("uuid"): r for r in user_rows + system_rows if r.get("uuid")}.values())
+        user_ids = {r.get("uuid") for r in user_rows if r.get("uuid")}
+        needle = _fold(name)
+
+        def _pick(cands: list[dict]) -> str | None:
+            hits = list({r.get("uuid"): r for r in cands if r.get("uuid")}.values())
+            if len(hits) == 1:
+                return hits[0]["uuid"]
+            if len(hits) > 1 and user_ids:
+                user_hits = [h for h in hits if h.get("uuid") in user_ids]
+                if len(user_hits) == 1:
+                    return user_hits[0]["uuid"]
+            if hits:
+                raise CRMError(f"{len(hits)} {kind}s are titled '{name}'. Use the uuid: {_titles(hits[:10])}")
+            return None
+
+        exact = [r for r in rows if r.get("title") == name] or [r for r in rows if _fold(r.get("title")) == needle]
+        got = _pick(exact)
+        if got:
+            return got
+        near = [
+            r for r in rows
+            if needle and (
+                needle in _fold(r.get("title")) or _fold(r.get("title")) in needle
+            )
+        ]
+        got = _pick(near)
+        if got:
+            return got
+        raise CRMError(f"No {kind} titled '{name}'.")
 
     def resolve_record(self, record: str) -> str:
         """A record uuid for an address already in the account."""
@@ -482,6 +726,52 @@ class Account:
         if hits:
             raise CRMError(f"More than one record matches '{record}'. Use the uuid: {[_record(h) for h in hits[:10]]}")
         raise CRMError(f"No record in the account matches '{record}'. Try the street the way DataSift stores it (Rd, not Road).")
+
+    def resolve_column(self, name: str) -> str:
+        """A SiftLine column uuid from its title (e.g. 'HOT Leads') or a uuid as-is.
+
+        API columns use `uuid` + `title` — there is no separate label field.
+        """
+        name = str(name or "").strip()
+        if UUID.match(name):
+            return name
+        needle = _fold(name)
+        exact: list[dict] = []
+        near: list[dict] = []
+        for board in self.siftline():
+            board_title = board.get("title") or ""
+            for col in board.get("columns") or []:
+                # API field is title (human name); accept label/name if ever present.
+                title = str(col.get("title") or col.get("label") or col.get("name") or "")
+                folded = _fold(title)
+                row = {
+                    "uuid": col.get("uuid"),
+                    "title": title,
+                    "board": board_title,
+                }
+                if not row.get("uuid") or not folded:
+                    continue
+                if folded == needle:
+                    exact.append(row)
+                elif needle and (needle in folded or folded in needle):
+                    near.append(row)
+        hits = list({r["uuid"]: r for r in exact}.values())
+        if len(hits) == 1:
+            return hits[0]["uuid"]
+        if hits:
+            raise CRMError(
+                f"{len(hits)} columns are titled '{name}'. Use the uuid: "
+                f"{[{'uuid': h['uuid'], 'title': h['title'], 'board': h['board']} for h in hits[:10]]}"
+            )
+        near = list({r["uuid"]: r for r in near}.values())
+        if len(near) == 1:
+            return near[0]["uuid"]
+        if near:
+            raise CRMError(
+                f"{len(near)} columns match '{name}'. Use the uuid: "
+                f"{[{'uuid': h['uuid'], 'title': h['title'], 'board': h['board']} for h in near[:10]]}"
+            )
+        raise CRMError(f"No SiftLine column titled '{name}'. Call siftline first.")
 
     def _records_arg(self, records: Any) -> list[str]:
         """One address, or uuids separated by commas."""
@@ -729,6 +1019,82 @@ class Account:
     @action("add-note", "Records", "Post to a record's message board")
     def add_note(self, record: str, message: str, *, commit: bool = False) -> dict:
         return self._write("POST", f"{API}/property/{self.resolve_record(record)}/message/", {"message": message}, commit=commit)
+
+    @action("record-documents", "Records", "Files on a record's Documents tab")
+    def record_documents(self, record: str, limit: int = 50) -> list[dict]:
+        uuid = self.resolve_record(record)
+        return self._all(f"{API}/property/{uuid}/document/", {"limit": min(int(limit), 100)})
+
+    @action("upload-document", "Records", "Attach a local file to a record's Documents tab (PDF, etc.)")
+    def upload_document(self, record: str, file_path: str, filename: str = "", *, commit: bool = False) -> dict:
+        """Presign → upload bytes → create document row. Catalog: property document + presigned-url."""
+        path = Path(file_path)
+        if not path.is_file():
+            raise CRMError(f"File not found: {file_path}")
+        uuid = self.resolve_record(record)
+        name = filename or path.name
+        extension = path.suffix.lstrip(".").lower() or "bin"
+        size = path.stat().st_size
+        base = f"{API}/property/{uuid}/document"
+        if not commit:
+            return {"commit": False, "method": "POST", "path": f"{base}/",
+                    "filename": name, "extension": extension, "size": size,
+                    "note": "Attaches the file to the record Documents tab."}
+        detail = self.record(uuid)
+        prop_id = detail.get("id") or detail.get("pk") or detail.get("prop")
+        if prop_id is None:
+            raise CRMError(f"Record {uuid} has no numeric id for the Documents tab.")
+        presign = self._get(f"{base}/presigned-url/")
+        if not isinstance(presign, dict):
+            raise CRMError("Presign did not return an object.")
+        storage_key = presign.get("storage_key")
+        presigned_post = presign.get("presigned_post") or {}
+        if not storage_key or not presigned_post:
+            raise CRMError(f"Bad presign response keys={list(presign.keys())}")
+        self._post_presigned_file(presigned_post, path, name)
+        body = {"filename": name, "extension": extension, "storage_key": storage_key,
+                "prop": int(prop_id), "size": size}
+        created = self._call("POST", f"{base}/", body=body)
+        return {"commit": True, "document": created, "filename": name, "size": size}
+
+    @staticmethod
+    def _post_presigned_file(presigned_post: dict, file_path: Path, filename: str) -> None:
+        """POST file bytes to an S3-style presigned_post {url, fields}."""
+        url = presigned_post.get("url") or presigned_post.get("upload_url")
+        fields = dict(presigned_post.get("fields") or {})
+        if not url:
+            raise CRMError(f"presigned_post missing url; keys={list(presigned_post.keys())}")
+        file_bytes = Path(file_path).read_bytes()
+        fields.pop("file", None)
+        boundary = f"----DataSiftBoundary{os.urandom(8).hex()}"
+        parts: list[bytes] = []
+        for key, value in fields.items():
+            parts.append(
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="{key}"\r\n\r\n'
+                f"{value}\r\n".encode()
+            )
+        parts.append(
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                f"Content-Type: application/octet-stream\r\n\r\n"
+            ).encode()
+            + file_bytes
+            + b"\r\n"
+        )
+        parts.append(f"--{boundary}--\r\n".encode())
+        body = b"".join(parts)
+        req = urllib.request.Request(
+            url, data=body, method="POST",
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                resp.read()
+        except urllib.error.HTTPError as e:
+            text = e.read().decode("utf-8", "replace")[:400]
+            raise CRMError(f"Presigned upload HTTP {e.code}: {text}") from e
 
     @action("add-to-list", "Records", "Put records on lists, by list title")
     def add_to_list(self, records: Any, lists: Any, *, commit: bool = False) -> dict:
@@ -985,12 +1351,14 @@ class Account:
 
     @action("column-cards", "SiftLine", "Cards in a column, with the total")
     def column_cards(self, column_uuid: str, limit: int = 50, offset: int = 0) -> dict:
+        column_uuid = self.resolve_column(column_uuid)
         got = self._get(f"{API}/siftline/board/column/{_seg(column_uuid)}/card/", {"limit": min(int(limit), 100), "offset": int(offset)})
         rows = _rows(got)
         return {"count": got.get("count") if isinstance(got, dict) else len(rows), "shown": len(rows), "cards": rows}
 
     @action("card-history", "SiftLine", "Where a card has been")
     def card_history(self, column_uuid: str, card_uuid: str) -> Any:
+        column_uuid = self.resolve_column(column_uuid)
         return self._get(f"{API}/siftline/board/column/{_seg(column_uuid)}/card/{_seg(card_uuid)}/timeline/")
 
     @action("create-board", "SiftLine", "Make a board")
@@ -999,16 +1367,20 @@ class Account:
 
     @action("add-card", "SiftLine", "Put a record in a column")
     def add_card(self, record: str, column_uuid: str, *, commit: bool = False) -> dict:
+        column_uuid = self.resolve_column(column_uuid)
         return self._write("POST", f"{API}/siftline/board/column/{_seg(column_uuid)}/card/",
                            {"prop": self.resolve_record(record), "column": column_uuid}, commit=commit)
 
     @action("move-card", "SiftLine", "Move a card to another column")
     def move_card(self, card_uuid: str, from_column: str, to_column: str, *, commit: bool = False) -> dict:
+        from_column = self.resolve_column(from_column)
+        to_column = self.resolve_column(to_column)
         return self._write("PATCH", f"{API}/siftline/board/column/{_seg(from_column)}/card/{_seg(card_uuid)}/",
                            {"column": to_column}, commit=commit)
 
     @action("remove-card", "SiftLine", "Take a card off a board")
     def remove_card(self, card_uuid: str, column_uuid: str, *, commit: bool = False) -> dict:
+        column_uuid = self.resolve_column(column_uuid)
         return self._write("DELETE", f"{API}/siftline/board/column/{_seg(column_uuid)}/card/{_seg(card_uuid)}/", commit=commit)
 
     # ── Tasks ────────────────────────────────────────────────────────────────
@@ -1195,24 +1567,71 @@ class Account:
     def map_filter_keys(self) -> str:
         return SIFTMAP_FILTERS.read_text(encoding="utf-8")
 
+    # SiftMap needs a world polygon when searching by property ids (same as the map UI).
+    _MAP_WORLD = (
+        {"lat": -90, "lon": -180}, {"lat": -90, "lon": 180},
+        {"lat": 90, "lon": 180}, {"lat": 90, "lon": -180}, {"lat": -90, "lon": -180},
+    )
+
     def _map_rows(self, query: dict, limit: Any, offset: Any) -> dict:
         body = {k: v for k, v in query.items() if k in ("addresses", "polygon", "filters") and v}
         if not body:
             raise CRMError("query needs addresses, polygon, or filters.")
-        body.update(size=max(1, min(_int(limit) or 10, 25)), result_index=_int(offset) or 0)
+        # Fuzzy type=address without a polygon returns unrelated rows — prefer ids / zip / county.
+        addrs = body.get("addresses") or []
+        if addrs and all(isinstance(a, dict) and a.get("type") == "ids" for a in addrs):
+            body.setdefault("polygon", list(self._MAP_WORLD))
+            body.setdefault("filters", {})
+            body.setdefault("with_boundaries", False)
+        body.update(size=max(1, min(_int(limit) or 10, 25)), result_index=max(1, (_int(offset) or 0) + 1))
         got = self._call("POST", "/properties/search/", body=body, base="map")
-        keep = ("id", "address", "county", "bedrooms", "bathrooms", "squareFeet", "estimatedValue", "equityPercent",
-                "absenteeOwner", "mlsActive", "saved", "saved_uuid", "fetched_this_period")
+        keep = (
+            "id", "address", "county", "bedrooms", "bathrooms", "squareFeet", "estimatedValue",
+            "equityPercent", "absenteeOwner", "mlsActive", "mlsListed", "mlsPending", "mlsSold",
+            "mlsListingPrice", "latitude", "longitude", "saved", "saved_uuid", "fetched_this_period",
+        )
         rows = [{k: r.get(k) for k in keep if r.get(k) is not None} for r in _rows(got)]
         return {"total": got.get("total_results"), "shown": len(rows), "properties": rows, **_filter_warning(query.get("filters"))}
 
-    @action("map-search", "SiftMap", "Search properties nationwide: {addresses: [{type, search, state}], filters: {...}}. Basic facts, up to 25")
+    @action("map-search", "SiftMap", "Nationwide count/search. Pass zip/county/state plus filters, or plain keys: absentee, senior, vacant, probate, flip, sold_within_months, property_type. Returns total. Free. Do not use map-detail to count.")
     def map_search(self, query: Any, limit: int = 10, offset: int = 0) -> dict:
-        return self._map_rows(_obj(query, "query"), limit, offset)
+        normalized = normalize_map_query(_obj(query, "query"))
+        found = self._map_rows(normalized, limit, offset)
+        found["applied"] = {
+            "addresses": normalized.get("addresses") or [],
+            "filters": normalized.get("filters") or {},
+        }
+        return found
+
+    @action("map-autocomplete", "SiftMap", "Address suggestions with SiftMap property ids (dataflik_id)")
+    def map_autocomplete(self, search: str, limit: int = 10) -> list[dict]:
+        got = self._call("POST", "/properties/search-autocomplete/", body={"search": search, "limit": max(1, min(int(limit), 25))}, base="map")
+        return _rows(got)
 
     @action("map-find", "SiftMap", "Find one address in SiftMap, to get its property id")
     def map_find(self, address: str) -> dict:
-        return self._map_rows({"addresses": [{"type": "address", "search": address}]}, 5, 0)
+        """Autocomplete → id search. Do not fuzzy-search type=address (returns neighbors)."""
+        suggestions = self.map_autocomplete(address, limit=5)
+        ids: list[str] = []
+        for row in suggestions:
+            if not isinstance(row, dict):
+                continue
+            pid = row.get("dataflik_id") or row.get("id") or row.get("property_id")
+            if pid is not None:
+                ids.append(str(pid))
+        if not ids:
+            # Street-only retry — full city/zip strings sometimes return empty autocomplete.
+            street = (address or "").split(",")[0].strip()
+            if street and street != address:
+                for row in self.map_autocomplete(street, limit=5):
+                    if not isinstance(row, dict):
+                        continue
+                    pid = row.get("dataflik_id") or row.get("id") or row.get("property_id")
+                    if pid is not None:
+                        ids.append(str(pid))
+        if not ids:
+            return {"total": 0, "shown": 0, "properties": [], "note": "No SiftMap autocomplete match."}
+        return self._map_rows({"addresses": [{"type": "ids", "search": i} for i in ids[:5]]}, 5, 0)
 
     @action("map-filter-search", "SiftMap", "What a saved SiftMap filter matches right now, with the total")
     def map_filter_search(self, filter_id: Any, limit: int = 10, offset: int = 0) -> dict:
@@ -1225,21 +1644,29 @@ class Account:
         number = _int(property_id)
         if not number or number < 1:
             raise CRMError("property_id is the id from map-find or map-search.")
-        usage = self.usage_left()  # out of usage is not a stop yet: a property already owned or viewed is still free
+        try:
+            usage = self.usage_left()
+        except (CRMError, DataSiftAuthError):
+            # Some Open API keys reject account/details; detail can still load.
+            usage = {"note": "Usage balance unavailable for this key; detail may still be free if already in the account."}
         path, body = f"{API}/property-usage/view/", {"dataflik_id": number}
         if not commit:
             return {"commit": False, "risk": "confirm", "method": "POST", "path": path, "body": body, "usage": usage,
                     "cost": "One property usage, or credits if the allowance is gone. Free if it is already in the account "
                             "or was opened this month: look for saved or fetched_this_period on the search result. A record added "
                             "before January 2026 may be charged again, because it may not carry DataSift's property id."}
-        meter = self._call("POST", path, body=body)
-        if not isinstance(meter, dict) or meter.get("out_of_usage") is not False:
+        try:
+            meter = self._call("POST", path, body=body)
+        except (CRMError, DataSiftAuthError) as e:
+            # Fall through to detail when the meter endpoint rejects the key; owned rows are often free.
+            meter = {"out_of_usage": False, "note": f"usage meter skipped: {e}"}
+        if isinstance(meter, dict) and meter.get("out_of_usage") is True:
             raise CRMError(OUT_OF_USAGE)
         try:
             detail = self._call("GET", f"/properties/detail/{number}/", base="map")
         except CRMError as e:
             raise CRMError(f"The usage was counted, but the details did not load. Opening it again this period is free. {e}") from e
-        return {"commit": True, "charged": {k: meter.get(k) for k in ("usage_consumed", "usage_used", "usage_limit", "credits_consumed", "credits_remaining", "usage_state")},
+        return {"commit": True, "charged": {k: meter.get(k) for k in ("usage_consumed", "usage_used", "usage_limit", "credits_consumed", "credits_remaining", "usage_state", "note") if isinstance(meter, dict) and k in meter},
                 "detail": detail}
 
     @action("add-from-map", "SiftMap", "Add SiftMap properties to the account. COSTS USAGE, or credits; the preview shows the quote")
@@ -1262,11 +1689,20 @@ class Account:
 
     @action("usage", "Account", "Property usage left, credits, and whether Auto Use and Auto Add are on")
     def usage_left(self) -> dict:
-        got = (self._get(f"{API}/account/details/") or {}).get("property_usage")
-        usage = got if isinstance(got, dict) else {}
-        if not usage.get("credits_enabled"):
-            return {**usage, "note": "DataSift did not report a usage balance for this account. Treat every detail view and add as costing usage."}
-        return {**usage, "note": OUT_OF_USAGE} if usage.get("usage_state") == "reached_blocked" else usage
+        # GET account/details is what the docs name, and a valid Open API key gets 401
+        # "credentials were not provided" from it. POST upload/usage returns the same
+        # property_usage object and accepts this key. credits/settings is Auto Use only.
+        try:
+            got = self._call("POST", f"{API}/upload/usage/", body={})
+        except DataSiftAuthError as exc:
+            return {"note": str(exc)}
+        usage = (got or {}).get("property_usage") if isinstance(got, dict) else None
+        usage = usage if isinstance(usage, dict) else {}
+        if not usage:
+            return {"note": "DataSift did not report a usage balance for this account."}
+        if usage.get("usage_state") == "reached_blocked":
+            return {**usage, "note": OUT_OF_USAGE}
+        return usage
 
     @action("usage-history", "Account", "What used property usage, and who. Dates like 2026-12-01")
     def usage_history(self, start_date: str = "", end_date: str = "", limit: int = 50, offset: int = 0) -> dict:

@@ -13,7 +13,7 @@ The same criteria object is used in three places:
 
 ## Rules that apply to every key
 
-- **All keys are optional and combine with AND.** A property must match every key you send.
+- **All keys are optional and combine with AND.** A property must match every key you send. The More panel is several sections (Property Details, Lot Details, Owner Details, Financial Details, MLS Filters, Foreclosure Filters, and the Pro sections). They are not separate API calls. Put keys from any of them in the same `filters` object.
 - **Unknown keys are ignored, not rejected.** A misspelled key silently widens your search. Check spelling against this page, and compare `total_results` with and without a new key.
 - **`_min` / `_max` pairs are inclusive.** Send one or both.
 - **`_unknown` booleans widen a range.** For example `beds_min: 3` plus `beds_unknown: true` returns properties with 3+ bedrooms *and* properties with no bedroom data.
@@ -143,6 +143,9 @@ Boolean flags; set the types you want to `true`. Several types combine with OR.
 | `extra_mls_status` | array of string | MLS status. Values: `not_listed`, `listed`, `pending`, `sold`, `cancelled`. |
 | `extra_days_on_market` | string | Days on market window, e.g. `30d`, `90d`, `365d`. |
 | `extra_mls_listing_price_max` | number | Maximum MLS listing price in USD. |
+| `extra_mls_last_sold_price_min` | number | Minimum MLS last sale price in USD. |
+| `extra_mls_last_sold_price_max` | number | Maximum MLS last sale price in USD. |
+| `extra_mls_last_sold_price_unknown` | boolean | Also include properties with no known MLS last sale price. `false` keeps only properties that have one. |
 | `extra_last_sale_date_min` | string (date) | Last sale on or after this date (YYYY-MM-DD). |
 | `extra_last_sale_date_max` | string (date) | Last sale on or before this date. |
 | `extra_last_sale_date_unknown` | boolean | Also include properties with no known sale date. |
@@ -151,6 +154,7 @@ Boolean flags; set the types you want to `true`. Several types combine with OR.
 | `extra_last_sale_price_unknown` | boolean | Also include properties with no known sale price. |
 | `extra_sold_date_min` | string (date) | MLS sold on or after this date. |
 | `extra_sold_date_max` | string (date) | MLS sold on or before this date. |
+| `extra_sold_date_unknown` | boolean | Also include properties with no known MLS sold date. `false` keeps only properties that have one. |
 | `extra_is_last_sale_interfamily` | boolean | Last transfer was between family members. |
 | `extra_last_sale_investor_transaction_type` | array of string | Investor transaction type of the last sale. Values: `flip`, `rental`, `wholesale`, `wholetail`, `pending`. |
 | `extra_private_lender` | boolean | Financed by a private lender. |

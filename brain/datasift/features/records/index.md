@@ -30,7 +30,7 @@ Add from SiftMap, upload a CSV, or add one by hand. New uploads are filled in wi
 ## Getting them out
 Select records and export, or put a weekly or monthly export on a saved filter. Files land in Activity > Downloads.
 
-**For the AI team:** deleting a record deletes its history. Show the exact list and count, and get a clear yes first.
+**For the AI team:** Diggs **`datasift-record-lookup`** finds the record. Shared **`datasift-account`** reads notes/lists/documents and previews writes. Deleting a record deletes its history — show the exact list and count, and get a clear yes first.
 
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles

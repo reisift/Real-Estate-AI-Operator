@@ -127,11 +127,11 @@ async def main() -> None:
             await asyncio.sleep(config.WORKER_POLL_SECONDS)
 
 
-_LONG_TASKS = {"scheduled_skill", "team_chat"}
+_LONG_TASKS = {"scheduled_skill", "team_chat", "skill_job"}
 
 
 def _in_background(agent: Agent, task: dict) -> None:
-    """Scheduled skills can take minutes; run them on their own thread so chat keeps flowing."""
+    """Scheduled skills / skill_job can take minutes; own thread so chat keeps flowing."""
     threading.Thread(
         target=lambda: asyncio.run(handle(agent, task)),
         name=f"task-{str(task['id'])[:8]}",

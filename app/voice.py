@@ -94,7 +94,12 @@ def transcribe(audio: bytes) -> str:
         data={"model_id": "scribe_v2", "language_code": "en"},
         timeout=60,
     )
-    response.raise_for_status()
+    if response.is_error:
+        raise httpx.HTTPStatusError(
+            f"ElevenLabs STT {response.status_code}: {(response.text or '')[:200]}",
+            request=response.request,
+            response=response,
+        )
     return str(response.json().get("text") or "").strip()
 
 

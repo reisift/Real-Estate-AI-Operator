@@ -43,11 +43,68 @@ _NOT_A_TURN = {
     "mm-hmm", "mm hmm", "mhm", "mm", "yeah", "yea", "yep", "right",
     "uh", "um", "uh-huh", "uh huh", "ah", "hmm", "ok", "okay",
 }
+_STOP_VERB = r"(?:stop(?:\s+talking)?|quiet|shut\s+up|cancel|enough)"
 # The line stopped on a word that needs another word. They are still in the sentence.
 _OPEN_END = re.compile(
     r"\b(?:and|or|but|so|because|if|when|that|the|a|an|to|of|for|with|about|like|um|uh|just|our|your|my|their|you know)\s*$",
     re.I,
 )
+
+
+def _agent_stop_names() -> dict[str, str]:
+    """Spoken name → agent folder name. Live bots + every agents/ folder (new hires included)."""
+    names: dict[str, str] = {}
+    for folder in config.DISCORD_AGENTS:
+        names[folder.lower()] = folder
+    for folder, bot in _bots.items():
+        names[folder.lower()] = folder
+        display = (getattr(bot, "agent_name", "") or folder).lower()
+        names[display] = folder
+    try:
+        from .registry import load_agents
+
+        for folder, agent in load_agents().items():
+            names[folder.lower()] = folder
+            display = (agent.display_name or "").strip().lower()
+            if display:
+                names[display] = folder
+    except Exception:
+        pass
+    return names
+
+
+def _stop_targets(heard: str, *, busy: bool = False) -> set[str] | None:
+    """None = not a stop. Empty set = stop whoever is talking here. Else named agents.
+
+    Applies to every agent now and any new agent under agents/ — names are not hardcoded.
+    Bare \"stop\" only counts when someone is mid-reply (busy), so \"stop by the house\" is safe.
+    """
+    text = heard or ""
+    roster = _agent_stop_names()
+    if roster:
+        alts = "|".join(re.escape(n) for n in sorted(roster, key=len, reverse=True))
+        named = re.compile(
+            rf"(?:"
+            rf"\b(?:hey\s+)?(?P<who>{alts})\b[\s,.]{{0,16}}(?:please\s+)?{_STOP_VERB}\b"
+            rf"|\b{_STOP_VERB}\b[\s,.]{{0,16}}(?:please\s+)?(?P<who2>{alts})\b"
+            rf")",
+            re.I,
+        )
+        match = named.search(text)
+        if match:
+            spoken = (match.group("who") or match.group("who2") or "").lower()
+            folder = roster.get(spoken)
+            return {folder} if folder else set()
+    # Explicit stop phrases always; bare \"stop\" only while an agent is busy.
+    if re.search(
+        r"\b(?:stop\s+talking|be\s+quiet|that'?s\s+enough|never\s*mind|cancel\s+that)\b",
+        text,
+        re.I,
+    ):
+        return set()
+    if busy and re.search(r"\bstop\b", text, re.I):
+        return set()
+    return None
 
 
 def _worth_saying(text: str) -> bool:
@@ -239,13 +296,30 @@ class AgentBot(discord.Client):
             await self._say(channel, f"{label} here. I can hear you.")
 
     async def _keep(self, channel: discord.VoiceChannel) -> None:
-        """One bad voice packet stops the library's listener. Sit back down."""
+        """One bad voice packet stops the library's listener. Sit back down.
+
+        Also speaks background-skill nudges when idle so a finished job is not silent.
+        """
+        from . import jobs
+
+        empty_logs = 0
         while True:
             await asyncio.sleep(2)
             if self._away:
                 continue
-            if self.agent_name == "reed" and self._pkt == 0 and getattr(self, "_empty", 0) == 0:
-                print("[discord] reed is in voice and has not received microphone audio", flush=True)
+            if self.agent_name == "reed" and self._pkt == 0:
+                empty_logs += 1
+                if empty_logs in (1, 15):
+                    print("[discord] reed is in voice and has not received microphone audio", flush=True)
+            else:
+                empty_logs = 0
+            if not self._replying and not self._playing():
+                nudge = jobs.take_nudge(self.agent_name)
+                if nudge:
+                    try:
+                        await self._say(channel, nudge)
+                    except Exception as exc:
+                        print(f"[discord] voice {self.agent_name} nudge failed: {type(exc).__name__}", flush=True)
             voice = self.voice_clients[0] if self.voice_clients else None
             if voice is None or not voice.is_connected():
                 await self.sit(channel, greet=False)
@@ -306,7 +380,15 @@ class AgentBot(discord.Client):
         # Speakers keep sounding after Discord says he stopped. That tail is his voice, not yours.
         if voice is not None and voice.is_playing():
             self._deaf_until = now + 0.6
+        pcm_raw = pcm
+        loud_raw = level(pcm_raw) >= max(self._ear.threshold, 900)
+        # Echo guard used to DROP the mic entirely — so "Roma stop" while she talked never landed.
+        # Always feed loud frames to the scribe and watch the partial for a stop.
         if now < self._deaf_until and not self._cut.is_set():
+            if loud_raw:
+                await self._scribe.send(pcm_raw)
+                if self._replying and _stop_targets(self._scribe.partial, busy=True) is not None:
+                    self._halt()
             return
         pcm = self._ear.opened(pcm)
         loud = level(pcm) >= self._ear.threshold
@@ -317,14 +399,18 @@ class AgentBot(discord.Client):
                     self._setup_note = True
                     await self._needs_voice_setup(channel)
             return
+        # Stop must win while she is thinking or mid-sentence — not only after a long barge-in.
+        if self._replying and _stop_targets(self._scribe.partial, busy=True) is not None:
+            self._halt()
+            return
         # A short blip used to cut him off mid-sentence. Talk over him for most of a second.
-        # Silence while he is only thinking is not an interruption.
+        # Silence while he is only thinking is not an interruption — except stop (above).
         playing = voice is not None and voice.is_playing()
-        if self._replying and playing and level(pcm) >= 1800:
+        if self._replying and playing and level(pcm) >= 1400:
             self._hot += seconds
-            if self._hot >= 0.9:
-                self._cut.set()
-                self._stop_mouth()
+            need = 0.35 if _stop_targets(self._scribe.partial, busy=True) is not None else 0.9
+            if self._hot >= need:
+                self._halt()
         elif not playing:
             self._hot = 0.0
         if loud and self._pending_at:
@@ -337,6 +423,9 @@ class AgentBot(discord.Client):
                 self._since_aside = 0.0
                 self._react()
         await self._scribe.send(pcm)
+        # Thinking (not playing): still turn "stop" into a halt as soon as the scribe commits.
+        if self._replying and not playing:
+            self._take_turns(channel)
         moment = self._ear.push(pcm)
         if moment is None:
             return
@@ -352,6 +441,37 @@ class AgentBot(discord.Client):
         voice = self.voice_clients[0] if self.voice_clients else None
         if voice is not None and voice.is_playing():
             voice.stop_playing()
+
+    def _halt(self) -> None:
+        """Hard stop: cut speech, drop queued follow-ups, abort the in-flight reply."""
+        print(f"[discord] voice {self.agent_name} halted", flush=True)
+        self._cut.set()
+        self._stop_mouth()
+        self._next = None
+        self._pending = ""
+        self._pending_wav = b""
+        self._pending_at = 0.0
+        self._hot = 0.0
+
+    def _apply_stop(self, heard: str) -> bool:
+        """True when this utterance was a stop command (handled; do not reply as content)."""
+        busy = self._replying or self._playing() or any(
+            bot._replying or bot._playing() for bot in _bots.values()
+        )
+        targets = _stop_targets(heard, busy=busy)
+        if targets is None:
+            return False
+        if targets:
+            for name in targets:
+                bot = _bots.get(name)
+                if bot is not None:
+                    bot._halt()
+            return True
+        # Unnamed stop in this room — cut whoever is mid-reply/thinking, else yourself.
+        talking = [bot for bot in _bots.values() if bot._replying or bot._playing()]
+        for bot in talking or [self]:
+            bot._halt()
+        return True
 
     def _flush_next(self, channel: discord.VoiceChannel) -> None:
         nxt = self._next
@@ -406,6 +526,8 @@ class AgentBot(discord.Client):
 
     def _begin(self, channel: discord.VoiceChannel, heard: str, wav: bytes = b"", *, allow_open: bool = False) -> None:
         heard = self._absorb(heard)
+        if self._apply_stop(heard):
+            return
         if _line_open(heard) and not allow_open:
             self._pending = heard
             if wav:
@@ -447,7 +569,11 @@ class AgentBot(discord.Client):
                 try:
                     heard = await asyncio.to_thread(transcribe, wav)
                 except Exception as exc:
-                    print(f"[discord] voice {self.agent_name} hear failed: {type(exc).__name__}", flush=True)
+                    detail = type(exc).__name__
+                    resp = getattr(exc, "response", None)
+                    if resp is not None:
+                        detail = f"{detail} status={getattr(resp, 'status_code', '?')} body={(getattr(resp, 'text', '') or '')[:160]}"
+                    print(f"[discord] voice {self.agent_name} hear failed: {detail}", flush=True)
                     return
             if not _worth_saying(heard):
                 return

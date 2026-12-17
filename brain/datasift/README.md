@@ -3,7 +3,7 @@
 The map is [[index]]. Follow its links. Do not treat an empty interview page as the answer when a page here already has the fact.
 
 ## Two shelves
-- **Always loaded:** the pages in this folder. Product framing, voice, Tyler and Ty, operator values, the Bootcamp, the in-person event, lead management, [[datasift/acquisitions|acquisitions]], glossary, older courses.
+- **Always loaded:** the pages in this folder. Product framing, voice, Tyler and Ty, operator values, the Bootcamp, the in-person event, lead management, [[datasift/acquisitions|acquisitions]], [[datasift/methodology-comps|comps]], [[datasift/methodology-rehab|rehab]], [[datasift/methodology-offer-math|offer math]], [[datasift/account-actions|account → tool actions]], glossary, older courses. Methodology pages name the live skill; the skill’s SKILL.md is the runbook. `account-actions` maps operator language (activity log, Hot column, SiftMap counts) to `datasift_account` actions. A feature’s own detail (SiftMap’s filter sections, for example) stays in that feature’s folder.
 - **Opened when needed:** [[datasift/features/index]] has a folder for each DataSift feature, with the help articles that go with it. [[datasift/case-studies/index]] has customer stories. Agents find these with brain_search and open them with brain_read.
 
 The second shelf is about 180 pages. Sending it with every message would be slow and expensive, so only the two maps are always loaded.

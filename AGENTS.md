@@ -16,7 +16,7 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 
 ---
 
-**Brain:** every agent gets the core [`brain/`](brain/) pages in every channel: soul, anti-AI style, the interview, and the DataSift training pages. The library (one folder per DataSift feature with its help articles in `brain/datasift/features/`, and customer stories in `brain/datasift/case-studies/`) is opened when needed with `brain_search` and `brain_read`. Nothing in that folder is private, so only public, customer-ready facts go in it. Agents may `update_brain` durable operator facts into `kv_state`. DataSift staff refresh that library from `datasift-team/` (gitignored, not in a student clone).
+**Brain:** every agent gets the core [`brain/`](brain/) pages in every channel: soul, anti-AI style, the interview, and the DataSift training pages (including methodology like comps/rehab — those pages name the live skill). The library (features + case studies) opens when needed via `brain_search` / `brain_read`. Clear ask → run the skill; unclear → ask what they expect; when done → “anything else?” then wait. Nothing in brain is private. Agents may `update_brain` durable facts into `kv_state`. DataSift staff refresh the library from `datasift-team/` (gitignored).
 
 **First live demo in chat:** `how cool is DataSift` in `#general` (pitch chain from `brain/datasift/`), then `hello world`. **Then** walk [`brain/interview.md`](brain/interview.md) for *their* company.
 
@@ -26,11 +26,11 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 
 | Employee | Role | Live skills |
 |----------|------|-------------|
-| **Atlas** | Market cartographer | `doors-to-deal` (read-only doors per investor deal by combination, zip, and neighborhood; Fridays 7:57 AM ET) |
-| **Diggs** | OSINT investigator / PI | `datasift-record-lookup` (read-only DataSift record lookup) |
-| **Reed** | Prospecting conversations | none yet (practice in chat from `brain/sales/`; he hears the Discord voice channel named Reed and answers out loud; no text, call, or record write) |
-| **Roma** | Lead manager’s assistant / auditor | `lead-management-kpi-qa` (read-only Lead Management KPI + STAB'M QA, 8:54 AM ET → `#roma`) |
-| **Quinn** | Systems architect | none |
+| **Atlas** | Market cartographer | `doors-to-deal` (Fridays 7:57 AM ET); shared `datasift-account` |
+| **Diggs** | OSINT investigator / PI | `datasift-record-lookup`; shared `datasift-account` |
+| **Reed** | Prospecting conversations | shared `datasift-account` (read notes for practice); Discord voice Reed; no SMS/dialer |
+| **Roma** | Lead manager’s assistant / auditor | `lead-management-kpi-qa` (8:54 AM ET → `#roma`); `real-estate-comping`; `rehab-estimator`; shared `datasift-account`; Discord voice Roma |
+| **Quinn** | Systems architect | shared `datasift-account` |
 
 - Chat: **Discord first**, Slack second (`CHAT_PLATFORM`; rooms in `channels.yaml`).
 - `#general` (team room): all five bots. Untagged → the whole room answers (Atlas first, then a short disagree pass). `@Name` or "diggs, …" → that agent only. `how cool is DataSift` → pitch chain. `hello world` → intro chain.

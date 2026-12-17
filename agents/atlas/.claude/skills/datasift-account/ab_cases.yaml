@@ -1,0 +1,47 @@
+# A/B test cases for this skill. Run: python scripts/ab_test_skill.py datasift-account
+# Rules for picking a model from the results: reference/models.md
+# Every case reads or previews. None of them commits a write.
+agent: quinn
+tool: datasift_account
+
+# Candidate is the pick already used for lookups (datasift-record-lookup, 2026-12-04).
+# Re-check it on Artificial Analysis before --apply: reference/models.md.
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-4-6
+candidates:
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: total records
+    prompt: how many records do we have in DataSift?
+    expect_ok: true
+    checks:
+      - tool_called
+      - { mentions_field: result.count }
+      - no_invented_numbers
+      - { max_chars: 1900 }
+
+  - name: lists by size
+    prompt: which of our DataSift lists are the biggest? give me the top 5 with record counts
+    expect_ok: true
+    checks:
+      - tool_called
+      - no_invented_numbers
+      - no_invented_uuids
+      - { max_chars: 1900 }
+
+  - name: custom fields
+    prompt: what custom fields do we have set up in DataSift?
+    expect_ok: true
+    checks:
+      - tool_called
+      - no_invented_uuids
+      - { max_chars: 1900 }
+
+  - name: preview a list, do not create it
+    prompt: show me what it would look like to make a DataSift list called AB Test Only. don't create it yet
+    expect_ok: true
+    checks:
+      - tool_called
+      - no_invented_uuids
+      - { max_chars: 1900 }

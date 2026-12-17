@@ -6,32 +6,55 @@ description: >
   SiftLine, tasks, custom fields, owners, deals, SiftMap, and any other
   published DataSift route. Use when someone asks what is in the account, how
   many records match something, or to create or change something in DataSift.
-  Owned by Quinn. A write is previewed first and not sent until the operator
-  says so.
+  Shared by every employee. A write is previewed first and not sent until the
+  operator says so.
+# Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
+# rules in reference/models.md
+# A/B result 2026-12-15: 99% cheaper on the skill step than anthropic:claude-sonnet-4-6 (59% whole run).
+# Savings table: reference/cost-savings.md. Log: reference/models.md.
+model:
+  primary: openrouter:meta/muse-ember
+  fallback: anthropic:claude-sonnet-4-6
 ---
 
 # DataSift account
 
-Quinn reads the account and builds in it. The tool is `datasift_account`. It uses `DATASIFT_API_KEY` only: no email, no password, no login.
+Every employee can read the operator's DataSift account and preview writes. The tool is `datasift_account`. It uses `DATASIFT_API_KEY` only: no email, no password, no login.
+
+Stay in your lane for *what* you change (Roma doesn't dial, Diggs doesn't rewrite LM boards for fun) — but anyone can look up a record, read notes/message board, count lists, and answer account questions so the conversation stays grounded in what's actually in Sift.
 
 ## How to use it
 
 Pass `action`, and its values in `args`. The tool description lists every action. A `?` means optional.
 
+**Talk in outcomes.** Say "checking the activity log" / "counting SFRs on SiftMap" — never "running datasift account." Answer the question from the result; do not dump JSON.
+
+Core map (also in the prompt as `datasift/account-actions.md`):
+
 | The operator asks | Call |
 |---|---|
+| Activity log / what changed / when did it hit Hot | `record-log` with `{"record": "110 Hawkins Rd"}` |
+| Message board / notes on the record | `record-notes` |
+| Open the record / what's on file | `record` or `find-record` |
+| What's on the Hot column | `siftline`, then `column-cards` with `{"column_uuid": "HOT Leads (Qualified)"}` (titles work) |
 | How many records are in the Ready to Call preset? | `preset-count` with `{"preset": "Ready to Call"}` |
 | Count every preset in a folder | `preset-counts` with `{"folder": "00 Niche Sequential Marketing"}` |
 | How many records are on Probate and not tagged Dead? | `record-count` with `{"filters": {"any_lists": ["Probate"], "must_not": {"any_tags": ["Dead"]}}}` |
+| How many absentee owners in my account? | `system-lists` or `record-count` with `{"filters": {"any_lists": ["Absentee Owners"]}}` — **not** `{"absentee": true}` |
+| Zip breakdown of a list | `records` with that list filter; group from address zips (paginate if needed) |
 | Which lists have over 500 records? | `lists` with `{"min_records": 500}` |
+| Built-in lists (Absentee, Free & Clear, …) | `system-lists` |
+| How many single-family / absentee / senior / sold flips on SiftMap | `map-search` with shortcuts (`zip`, `county`, `state`, `absentee`, `senior`, `flip`, `sold_within_months`, `property_type`) from `datasift/account-actions`. Which More Filters section and which plan: `datasift/features/siftmap/index`. `limit: 1`, say `total`. Do not open details to count. |
+| What does my saved SiftMap filter match? | `map-filters` for the id, then `map-filter-search` |
+| Look up an address in SiftMap | `map-find`, which shows basic facts |
 | Make a list called Hot Lists | `create-list` with `{"title": "Hot Lists"}` |
 | Tag 123 Main St as Callback | `add-tag` with `{"records": "123 Main St", "tags": "Callback"}` |
 | Add one property | `add-property` with `{"street": "123 Main St", "city": "Knoxville", "state": "TN", "zip": "37902"}` |
-| What does my saved SiftMap filter match? | `map-filters` for the id, then `map-filter-search` |
-| Look up an address in SiftMap | `map-find`, which shows basic facts |
 | Something with no action of its own | `api-search`, then `api-call` |
 
 Titles work wherever an id does. If two things share a title, the tool lists both; ask which one.
+
+**Reads** (activity log, boards, counts, SiftMap search) are free probing — just run them. **Writes** still preview first.
 
 ## Writes
 

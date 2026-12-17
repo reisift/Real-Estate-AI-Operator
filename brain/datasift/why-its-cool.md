@@ -31,18 +31,21 @@ One feature and one customer beats a list of ten. Match the customer to them. An
 - **[[datasift/features/market-research/index|Market Finder and Sold Properties]]** show where investors are buying and what those houses had in common, before you spend on marketing.
 - **[[datasift/features/siftmap/index|SiftMap]]** covers the country. Moving the map, filtering and counting are free. So is any property already in your account.
 - **[[datasift/features/ai-scores/index|AI scores]]** help you choose who to contact first. You can check one yourself: Sold Properties shows the score a house had before it sold.
+- **Live skill:** Atlas **`doors-to-deal`** — county doors / deals for where investor volume is (scheduled + on demand).
 - **Who did it:** [Percy in Dallas](https://www.datasift.ai/cases/user-case-studies/percy) called out-of-state owners who showed up on five lists. One of them sold nine houses, and Percy reported about $105,000 net after 274 days. [Shay and Jamie in Indiana](https://www.datasift.ai/cases/user-case-studies/shay-jamie) had nine deals under contract two months after moving to smaller, stacked lists.
 
 ## Diggs: reach the owner nobody else reached
 - **[[datasift/features/skip-tracing/index|Skip tracing]]** is built in, and unlimited on the Expert and AI plans.
 - **[[datasift/features/owners-and-phonebook/index|Owner records]]** show everything one person owns, so one call can be about several houses.
 - **[[datasift/features/property-page/index|The property page]]** keeps every call, note, number and offer, so you never start over.
+- **Live skill:** Diggs **`datasift-record-lookup`** — find the right record / owner thread before you dial. Everyone also has **`datasift-account`** for notes, lists, and board reads.
 - **Who did it:** [Antione and Alana](https://www.datasift.ai/cases/user-case-studies/antione-alana) couldn't reach one owner for two years. The county had the wrong name. They worked the record again in DataSift, reached the family within 48 hours, and signed it. [Brian in St. Louis](https://www.datasift.ai/cases/user-case-studies/brian-johnson) researched his returned mail and closed one about 30 days later.
 
 ## Roma: follow up until they're ready
 - **[[datasift/features/siftline/index|SiftLine]]** shows every lead and what happens next.
 - **[[datasift/features/tasks-and-appointments/index|Tasks]]** tell each person who to call today.
 - **[[datasift/features/filters-and-views/index|Filter presets]]** find the leads somebody forgot, including the ones you already paid for.
+- **Live skills:** **`lead-management-kpi-qa`** (STAB'M / board health — [[datasift/lead-management]]), **`real-estate-comping`** ([[datasift/methodology-comps]]), **`rehab-estimator`** ([[datasift/methodology-rehab]]).
 - **Who did it:** [Alejandro in San Antonio](https://www.datasift.ai/cases/user-case-studies/alejandro) reported six deals in one month from records already in his account. [Phil in Kansas City](https://www.datasift.ai/cases/user-case-studies/phil-wholesaler) reported going from one deal a week to three in four months.
 
 ## Quinn: let the system carry it

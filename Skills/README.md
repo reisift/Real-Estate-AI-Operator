@@ -1,0 +1,34 @@
+# Skills (canonical)
+
+Canonical skill source of truth. Install onto an agent with:
+
+```text
+python scripts/install_skill.py <skill> <agent>
+```
+
+Installed copies stay flat under `agents/<agent>/.claude/skills/<skill>/` (runtime looks there by skill name). Category folders here are for humans browsing the catalog.
+
+## Categories
+
+| Folder | What lives here |
+|--------|-----------------|
+| `marketing/` | Lists, doors, inventory, market targeting |
+| `sales/` | Comping, rehab, buyers, lead management, hygiene / pipeline QA |
+| `research/` | Record lookup, OSINT / skip-style enrichment |
+| `operations/` | Shared account / CRM tooling the team scripts call |
+
+## Map
+
+| Skill | Category | Typical owner |
+|-------|----------|---------------|
+| `doors-to-deal` | marketing | Atlas |
+| `real-estate-comping` | sales | Roma |
+| `rehab-estimator` | sales | Roma |
+| `siftmap-buyer-finder` | sales | Roma (when live) |
+| `lead-management-kpi-qa` | sales | Roma |
+| `acq-hygiene-audit` | sales | Roma (when live) |
+| `lm-hygiene-audit` | sales | Roma (when live) |
+| `datasift-record-lookup` | research | Diggs |
+| `datasift-account` | operations | **shared — every agent** |
+
+Path helper: `scripts/skill_paths.py` (`find_skill_dir`, `iter_skill_dirs`).

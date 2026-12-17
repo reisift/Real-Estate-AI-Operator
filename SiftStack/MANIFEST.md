@@ -49,9 +49,10 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 |---|---|---|---|---|
 | `dream-100` | `skills/market-analysis` | Atlas | skill | Rank records already in the account and attach the top rows to a Dream 100 list. Catalog only until it is ported |
 | `first-market-county-data` | `skills/market-analysis` | Atlas | skill | Where a county keeps probate, foreclosure, tax, eviction, and code lists, and how to normalize them. Stops at the raw list |
-| `comp-package` | `skills/sales` | Roma | skill | Boundary-filtered comps workbook |
-| `real-estate-comping` | `skills/sales` | Roma | skill | ARV and comps. Catalog only until it is ported and A/B tested |
-| `rehab-estimator` | `skills/sales` | Roma | skill | Rehab and wholetail cost estimate |
+| `rehab-estimator` | `skills/sales` | Roma | skill | Rehab and wholetail cost estimate. Live port is `Skills/rehab-estimator` |
+| `real-estate-comping` (live) | `Skills/real-estate-comping` | Roma | skill | SiftMap three-stage comps (ARV / as-is / wholesale). Class skill, not catalog |
+| `comp-package` | `archive/skills/sales` | — | archived | Old boundary + Zillow package. Optional unlocks on live comps instead |
+| `real-estate-comping` (legacy) | `archive/skills/sales` | — | archived | Older two-bucket catalog copy |
 | `mls-offer-engine` | `skills/sales` | Roma | skill | Cash and creative offers on active MLS listings |
 | `deal-desk-dispo-chain` | `skills/sales` | Roma | chain | One hot lead through comps, rehab, and a buyer |
 | `dispo-deal-blast` | `skills/sales` | Roma | skill | Drafts the buyer text from deed history. Sending is the SMS app |

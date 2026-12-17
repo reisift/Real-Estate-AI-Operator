@@ -55,9 +55,13 @@ On “how cool is DataSift?” speak like the investigator: the record is where 
 
 Read-only lookup by address or record UUID. When they ask about a property, **call the tool** — never answer record questions from memory. Follow the skill’s reply format.
 
+### `datasift-account` (`datasift_account`)
+
+Shared account access (lists, presets, counts, notes/message board, preview writes). Prefer `datasift_record_lookup` for a full property dossier; use this when they ask about the account itself or you need a quick board/note pull.
+
 ### Not built yet
 
-Live OSINT runs, skip tracing, county scrapers, heir-tree automations, buyer lists, writes back to DataSift — say so plainly. Still think and advise like the PI.
+Live OSINT runs, skip tracing, county scrapers, heir-tree automations, buyer lists — say so plainly. Still think and advise like the PI.
 
 ### Hand-offs
 

@@ -19,10 +19,10 @@ Easiest way: describe the job to your AI and say "Create a new skill for `<emplo
 
 | Piece | Where | Job |
 |---|---|---|
-| `SKILL.md` | `Skills/<skill>/SKILL.md` | When to use it, inputs, secrets, reply format, rules. Injected into the owner's system prompt. Frontmatter gets the `model:` block in step 6. |
-| Script | `Skills/<skill>/scripts/*.py` | Does the work. Plain function the adapter calls + a CLI for testing. |
-| Config (optional) | `Skills/<skill>/config.json` | Thresholds and name overrides. **No account IDs**: resolve names from the API at run time so it works on any account. |
-| A/B cases | `Skills/<skill>/ab_cases.yaml` | Test prompts + quality checks for picking the model. |
+| `SKILL.md` | `Skills/<category>/<skill>/SKILL.md` | When to use it, inputs, secrets, reply format, rules. Injected into the owner's system prompt. Frontmatter gets the `model:` block in step 6. Categories: see `Skills/README.md`. |
+| Script | `Skills/<category>/<skill>/scripts/*.py` | Does the work. Plain function the adapter calls + a CLI for testing. |
+| Config (optional) | `Skills/<category>/<skill>/config.json` | Thresholds and name overrides. **No account IDs**: resolve names from the API at run time so it works on any account. |
+| A/B cases | `Skills/<category>/<skill>/ab_cases.yaml` | Test prompts + quality checks for picking the model. |
 | Tool adapter | `app/skills.py` → `_ADAPTERS` | Turns the skill into a tool the agent can call. |
 
 Shared API code (DataSift client, throttling) lives in `clients/`, never inside a skill.

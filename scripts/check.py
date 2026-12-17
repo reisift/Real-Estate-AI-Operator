@@ -19,6 +19,9 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from skill_paths import find_skill_dir, iter_skill_dirs  # noqa: E402
 
 APP_MODULES = [
     "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.privacy", "app.brain", "app.skills", "app.runner",
@@ -57,11 +60,14 @@ def check_skills(agents: dict) -> None:
     for agent in agents.values():
         for skill in agent.installed_skills():
             where = f"agents/{agent.name}/.claude/skills/{skill}"
-            canonical = REPO / "Skills" / skill
-            if not canonical.is_dir():
-                problem(f"{where} has no canonical copy in Skills/{skill}")
+            canonical = find_skill_dir(REPO, skill)
+            if canonical is None:
+                problem(f"{where} has no canonical copy in Skills/.../{skill}")
             elif _files(canonical) != _files(agent.skills_dir / skill):
-                problem(f"{where} doesn't match Skills/{skill}. Run: python scripts/install_skill.py {skill} {agent.name}")
+                problem(
+                    f"{where} doesn't match {canonical.relative_to(REPO).as_posix()}. "
+                    f"Run: python scripts/install_skill.py {skill} {agent.name}"
+                )
             try:
                 front = skills.skill_frontmatter(agent, skill)
             except yaml.YAMLError as e:
@@ -79,23 +85,24 @@ def check_skill_scripts() -> None:
 
     stems: dict[str, str] = {}
     clients = {p.stem for p in (REPO / "clients").glob("*.py")}
-    for script in sorted((REPO / "Skills").glob("*/scripts/**/*.py")):
-        rel = script.relative_to(REPO).as_posix()
-        if script.stem in sys.stdlib_module_names or script.stem in clients:
-            problem(f"{rel} is named {script.stem}.py, which hides a library the skill would import")
-        prior = stems.get(script.stem)
-        if prior:
-            problem(f"{rel} uses the module name {script.stem}, already used by {prior}")
-        else:
-            stems[script.stem] = rel
-    for skill_dir in sorted(p for p in (REPO / "Skills").iterdir() if p.is_dir()):
+    for skill_dir in iter_skill_dirs(REPO):
+        for script in sorted((skill_dir / "scripts").rglob("*.py")):
+            rel = script.relative_to(REPO).as_posix()
+            if script.stem in sys.stdlib_module_names or script.stem in clients:
+                problem(f"{rel} is named {script.stem}.py, which hides a library the skill would import")
+            prior = stems.get(script.stem)
+            if prior:
+                problem(f"{rel} uses the module name {script.stem}, already used by {prior}")
+            else:
+                stems[script.stem] = rel
         for failure in skills.import_scripts(skill_dir / "scripts"):
-            problem(f"Skills/{skill_dir.name}: {failure}")
-    lookup = (REPO / "Skills" / "datasift-record-lookup" / "scripts" / "lookup.py").resolve()
-    loaded = skills._modules.get(lookup)
+            problem(f"{skill_dir.relative_to(REPO).as_posix()}: {failure}")
+    lookup_dir = find_skill_dir(REPO, "datasift-record-lookup")
+    lookup = (lookup_dir / "scripts" / "lookup.py").resolve() if lookup_dir else None
+    loaded = skills._modules.get(lookup) if lookup else None
     if loaded is not None and not hasattr(loaded, "build_dossier"):
-        problem("Skills/datasift-record-lookup/scripts/lookup.py loaded but has no build_dossier")
-    if loaded is not None:
+        problem("Skills/.../datasift-record-lookup/scripts/lookup.py loaded but has no build_dossier")
+    if loaded is not None and lookup is not None:
         import insights
 
         got = Path(getattr(insights, "__file__", "")).resolve()
@@ -450,6 +457,7 @@ def check_account_library() -> None:
               "filters": {"must": {"any_lists": ["Hot"]}}, "must": {"any_tags": ["Hot"]}, "fields": {"title": "x"},
               "values": {"Notice": "x"}, "property_id": "5", "day": "2026-12-09", "body": {"address": {"street": "1 Main St"}}, "query": {"filters": {"x": 1}},
               "filter_data": {"x": 1}, "phones": "8655550100", "hotness": 3, "words": "task",
+              "file_path": str(REPO / "README.md"), "filename": "README.md",
               "method": "GET", "path": "/api/internal/list/"}
     fake = Fake()
     reads = {"/api/internal/property/skip-trace/", "/api/internal/property/visual-distress/"}  # dry_run only
@@ -527,11 +535,15 @@ def check_account_library() -> None:
 
     from app import skills as chat_skills
 
-    script = REPO / "Skills" / "datasift-account" / "scripts" / "account_ops.py"
+    account_dir = find_skill_dir(REPO, "datasift-account")
+    if account_dir is None:
+        problem("Skills/.../datasift-account not found")
+        return
+    script = account_dir / "scripts" / "account_ops.py"
     try:
         module = chat_skills._load_module(script)
     except Exception as e:  # noqa: BLE001 — same loader the gateway uses
-        problem(f"Skills/datasift-account/scripts/account_ops.py does not import ({type(e).__name__}: {e})")
+        problem(f"{script.relative_to(REPO).as_posix()} does not import ({type(e).__name__}: {e})")
         return
     preview = module.run("create-filter-folder", title="Hot Lists")
     result = preview.get("result") or {}
@@ -539,8 +551,9 @@ def check_account_library() -> None:
         problem(f"datasift-account create ran or failed closed: {preview}")
 
     # The model cannot preview and confirm in the same turn.
+    # Adapter resolves skills_dir/<skill>/… — category folder acts as that parent.
     class Stub:
-        skills_dir = REPO / "Skills"
+        skills_dir = account_dir.parent
 
     tool = chat_skills._account_ops(Stub())  # type: ignore[arg-type]
     real, lib.Account = lib.Account, Fake

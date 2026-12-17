@@ -20,8 +20,8 @@ Open a record and you see everything known about that property in one place. Cli
 
 - **Offers and deals.** Log each offer with the amount, status and notes. A signed one becomes a deal. See [[datasift/acquisitions]].
 - **Phone statuses.** Correct, Wrong, No Answer, Dead, or DNC. Star the best number to make it Primary.
-- **Message Board.** Notes for your team, and where AI agents post what they found.
-- **Activity Log.** Every call, task, status and change. Read it before you call a seller back.
+- **Message Board.** Notes for your team, and where AI agents post what they found. AI pull: `datasift_account` → `record-notes` ([[datasift/account-actions]]).
+- **Activity Log.** Every call, task, status and change. Read it before you call a seller back. AI pull: `datasift_account` → `record-log` ([[datasift/account-actions]]).
 - **Custom fields.** Your own questions and answers. New accounts come with 75 in seven groups, starting with the qualifying questions.
 - **Files.** Photos, contracts, anything about the property.
 

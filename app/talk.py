@@ -118,7 +118,7 @@ async def lines(
             for sentence in ready:
                 yield sentence
         except Exception as exc:
-            print(f"[talk] operator voice failed: {type(exc).__name__}", flush=True)
+            print(f"[talk] operator voice failed: {type(exc).__name__}: {exc}", flush=True)
             if buf.strip():
                 yield buf.strip()
             return
@@ -138,7 +138,7 @@ async def lines(
         for sentence in ready:
             yield sentence
     except Exception as exc:
-        print(f"[talk] stream failed: {type(exc).__name__}", flush=True)
+        print(f"[talk] stream failed: {type(exc).__name__}: {exc}", flush=True)
         if buf.strip():
             yield buf.strip()
             return

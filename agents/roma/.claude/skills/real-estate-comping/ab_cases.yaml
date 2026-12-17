@@ -1,0 +1,30 @@
+# A/B cases for real-estate-comping. Run:
+#   python scripts/ab_test_skill.py real-estate-comping --apply --tool-cache
+# Artificial Analysis 2026-12-15: Muse Ember 1.1 Max index ~41, ~$0.08/task.
+# Task is summarize structured comps JSON (script does the SiftMap/classifier work).
+agent: roma
+tool: real_estate_comping
+
+# Artificial Analysis 2026-12-15: Muse Ember 1.1 Max index ~41, ~$0.08/task.
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-4-6
+candidates:
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: comps on Quail Ave
+    prompt: >
+      Run comps on 2524 Quail Ave, Jacksonville, FL 32218. Commit the SiftMap
+      detail pull. Summarize ARV, as-is, wholesale anchors, radius used, and
+      whether the market looks thin — no rehab.
+    checks:
+      - tool_called
+      - { max_chars: 2200 }
+
+  - name: playbook silent note
+    prompt: >
+      Quick comps for underwriting prep on 2524 Quail Avenue Jacksonville FL
+      32218-5190. Do not post to the message board yet.
+    checks:
+      - tool_called
+      - { max_chars: 2200 }
