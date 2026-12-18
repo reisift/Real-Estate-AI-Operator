@@ -4,13 +4,14 @@
 
 Refuses unless Skills/<skill> has:
   - ab_cases.yaml (the A/B cases)
-  - a row for it in the reference/models.md A/B log
-  - `model.primary` in SKILL.md frontmatter (written by scripts/ab_test_skill.py --apply)
+  - a matching latest A/B log entry for these cases, SKILL.md and scripts
+  - the tested primary and Sonnet fallback (written by scripts/ab_test_skill.py --apply)
 Then copies Skills/<skill> to agents/<agent>/.claude/skills/<skill>. Rules: reference/models.md.
 """
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import sys
@@ -22,29 +23,35 @@ import yaml
 REPO = Path(__file__).resolve().parents[1]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ab_test_skill import BASELINE, fingerprint  # noqa: E402
 from skill_paths import find_skill_dir  # noqa: E402
 
 
 def routing_problems(skill: str) -> list[str]:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", skill):
+        return ["Expected a skill name, not a path"]
     src = find_skill_dir(REPO, skill)
-    problems = []
     if src is None or not (src / "SKILL.md").is_file():
         return [f"Skills/.../{skill}/SKILL.md not found"]
     rel = src.relative_to(REPO).as_posix()
     if not (src / "ab_cases.yaml").is_file():
-        problems.append(f"no {rel}/ab_cases.yaml — write the A/B cases (see datasift-record-lookup)")
+        return [f"no {rel}/ab_cases.yaml — write the A/B cases (see datasift-record-lookup)"]
     models_md = (REPO / "reference" / "models.md").read_text(encoding="utf-8")
-    if f"| `{skill}` |" not in models_md:
-        problems.append(f"no A/B row for {skill} in reference/models.md — run: python scripts/ab_test_skill.py {skill} --apply")
+    rows = [line for line in models_md.splitlines() if line.startswith("| ") and f"| `{skill}` |" in line]
     text = (src / "SKILL.md").read_text(encoding="utf-8")
     try:
         front = yaml.safe_load(text.split("\n---", 1)[0].removeprefix("---")) if text.startswith("---") else {}
     except yaml.YAMLError as e:
-        problems.append(f"SKILL.md frontmatter isn't valid YAML (quote any value containing ': '): {e.problem}")
-        return problems
-    if not ((front or {}).get("model") or {}).get("primary"):
-        problems.append(f"SKILL.md has no model.primary — run: python scripts/ab_test_skill.py {skill} --apply")
-    return problems
+        return [f"SKILL.md frontmatter isn't valid YAML (quote any value containing ': '): {e.problem}"]
+    model = (front or {}).get("model") or {}
+    primary = model.get("primary")
+    if (
+        not primary or model.get("fallback") != BASELINE or not rows
+        or f"| `{BASELINE}`:" not in rows[-1] or f"| Winner `{primary}`" not in rows[-1]
+        or f"<!-- ab:{fingerprint(src, text)} -->" not in rows[-1]
+    ):
+        return [f"missing or stale {BASELINE} benchmark — run: python scripts/ab_test_skill.py {skill} --apply"]
+    return []
 
 
 def _clear_readonly_and_retry(func, path, _exc) -> None:
@@ -69,7 +76,7 @@ def main() -> int:
         return 1
     skill, agent = sys.argv[1], sys.argv[2].lower()
     agent_dir = REPO / "agents" / agent
-    if not (agent_dir / "agent.yaml").is_file():
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", agent) or not (agent_dir / "agent.yaml").is_file():
         print(f"No agent '{agent}' in agents/")
         return 1
     problems = routing_problems(skill)

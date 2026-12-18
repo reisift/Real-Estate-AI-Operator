@@ -9,7 +9,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import bus, chat
+from . import bus, chat, llm
 from .channels import Room, named_members
 from .registry import load_agents
 
@@ -24,6 +24,35 @@ _FILLER = frozenset(
     "of my our a an any each per by from to and or it that these those me us just show tell give "
     "about with across last past llm llms model models agent agents ever recorded".split()
 )
+# Spoken skill → the folder stored on a model call.
+_SKILL_ALIASES = {
+    "comp": "comps",
+    "comps": "comps",
+    "comping": "comps",
+    "arv": "comps",
+    "rehab": "rehab",
+    "kpi": "kpi",
+    "doors": "doors",
+    "lookup": "lookup",
+}
+_SKILL_FOLDERS = {
+    "comps": {"real-estate-comping", "comps"},
+    "rehab": {"rehab-estimator", "rehab"},
+    "kpi": {"lead-management-kpi-qa", "kpi"},
+    "doors": {"doors-to-deal", "doors"},
+    "lookup": {"datasift-record-lookup", "lookup"},
+}
+_SKILL_LABEL = {
+    "comps": "comps",
+    "rehab": "rehab",
+    "kpi": "KPI",
+    "doors": "doors to deal",
+    "lookup": "record lookup",
+}
+_SELF = {"i", "me", "my", "you", "your"}
+_TEAM = {"our", "we", "team", "everyone"}
+_LAST = {"that", "last", "latest", "just"}
+
 # A family name matches the model id. "anthropic" and "openrouter" are the provider prefix.
 _MODEL_ALIASES = {
     "claude": "claude",
@@ -52,12 +81,29 @@ def billable(calls: list[dict] | None) -> list[dict]:
         }
         if call.get("agent"):
             row["agent"] = str(call["agent"])
+        if call.get("skill"):
+            row["skill"] = str(call["skill"])
+        if call.get("failed"):
+            row["failed"] = True  # Count its charge without attributing the answer to it.
         kept.append(row)
     return kept
 
 
+def attempts(outcome: llm.LLMResponse | llm.LLMError, agent: str, skill: str = "") -> list[dict]:
+    """A failed chain already includes the last attempt. Only a success adds a reply."""
+    calls = [{**call, "failed": True} for call in outcome.failed]
+    if not isinstance(outcome, llm.LLMError):
+        calls.append(outcome.usage())
+    for call in calls:
+        call["agent"] = agent
+        if skill:
+            call["skill"] = skill
+    return billable(calls)
+
+
 def _words(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9']+", (text or "").lower().replace("’", "'"))
+    # Treat "Sonnet 5.5" and the version in its API ID as the same single qualifier.
+    return re.findall(r"\d+[.-]\d+|[a-z0-9']+", (text or "").lower().replace("’", "'"))
 
 
 def _agents() -> dict[str, str]:
@@ -84,6 +130,31 @@ def _period(words: list[str], now: datetime | None = None) -> tuple[str, datetim
     return "all time", None
 
 
+def _skill_kind(text: str) -> str:
+    for word in _words(text):
+        kind = _SKILL_ALIASES.get(word)
+        if kind:
+            return kind
+    return ""
+
+
+def is_skill_cost(text: str) -> bool:
+    """True for 'how much did that comps cost', not for a rehab bid or a house price."""
+    lowered = " ".join(_words(text))
+    asks = _ASK + ("what did", "what'd")
+    if not any(phrase in lowered for phrase in asks):
+        return False
+    words = set(_words(text))
+    if not (words & _COST or words & _SPENT):
+        return False
+    past = bool(words & {"did", "ran", "spent", "spend", "spending"}) or "run" in words
+    if not past:
+        return False
+    if _skill_kind(text):
+        return True
+    return bool(words & (_LAST | {"skill", "skills"}))
+
+
 def mentions(text: str) -> bool:
     """True when this message is about the team's model spend, including "do you track cost"."""
     if is_question(text):
@@ -100,6 +171,8 @@ def mentions(text: str) -> bool:
 
 def is_question(text: str) -> bool:
     """True when the whole message is a spend question, not a work request that mentions money."""
+    if is_skill_cost(text):
+        return True
     lowered = " ".join(_words(text))
     words = lowered.split()
     if not words or not any(phrase in lowered for phrase in _ASK):
@@ -137,11 +210,88 @@ def _money(amount: float) -> str:
 
 
 def _matches(model: str, needles: list[str]) -> bool:
-    spec = (model or "").lower()
-    return all(needle in spec for needle in needles)
+    spec = (model or "").lower().replace(".", "-")
+    return all(needle.replace(".", "-") in spec for needle in needles)
 
 
-def report(rows: list[dict], text: str, now: datetime | None = None) -> str:
+def _kind_hit(stored: str, kind: str) -> bool:
+    folder = (stored or "").lower()
+    if not folder:
+        return False
+    if not kind:
+        return True
+    return folder in _SKILL_FOLDERS.get(kind, set())
+
+
+def _skill_report(
+    rows: list[dict],
+    kind: str,
+    want_last: bool,
+    scope: list[str],
+    start: datetime | None,
+    label: str,
+) -> str:
+    """Model cost for one skill. 'that comps' is the latest run, not the lifetime total."""
+    hits: list[tuple[datetime | None, str, float]] = []
+    for row in rows:
+        finished = _when(row.get("finished_at"))
+        if start and (finished is None or finished < start):
+            continue
+        who = str(row.get("agent") or "")
+        if scope and who not in scope:
+            continue
+        calls = [c for c in (row.get("calls") or []) if isinstance(c, dict)]
+        cost = 0.0
+        matched = False
+        if calls:
+            for call in calls:
+                stored = str(call.get("skill") or row.get("skill") or "")
+                if not _kind_hit(stored, kind):
+                    continue
+                matched = True
+                cost += float(call.get("cost_usd") or 0)
+        elif _kind_hit(str(row.get("skill") or ""), kind):
+            matched = True
+            cost += float(row.get("cost_usd") or 0)
+        if matched:
+            hits.append((finished, who, cost))
+    title = _SKILL_LABEL.get(kind, "run")
+    who = scope[0].title() if len(scope) == 1 else ""
+    subject = f"{who}'s {title}" if who else title
+    if not hits:
+        return f"Nothing recorded yet for {subject}. A run from here on keeps its own cost."
+    hits.sort(key=lambda item: item[0] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    if want_last:
+        newest = hits[0]
+        if newest[2] <= 0:
+            whose = f"{who}'s last" if who else "The last"
+            return (
+                f"{whose} {title} run didn't save a model charge. "
+                "New runs keep their own cost."
+            )
+        anchor = newest[0] or datetime.min.replace(tzinfo=timezone.utc)
+        hits = [
+            hit for hit in hits
+            if hit[2] > 0 and hit[0] and anchor - hit[0] <= timedelta(minutes=15)
+        ] or [newest]
+        total = sum(hit[2] for hit in hits)
+        whose = f"{who}'s last" if who else "Last"
+        if len(hits) == 1:
+            return f"{whose} {title} run: {_money(total)}."
+        return f"{whose} {title} run: {_money(total)} across {len(hits)} charges."
+    priced = [hit for hit in hits if hit[2] > 0]
+    if not priced:
+        return (
+            f"{subject} shows up {len(hits)} times, and none of those saved a model charge. "
+            "New runs keep their own cost."
+        )
+    total = sum(hit[2] for hit in priced)
+    charge = "charge" if len(priced) == 1 else "charges"
+    head = f"{who}'s {title}" if who else title[:1].upper() + title[1:]
+    return f"{head}, {label}: {_money(total)} across {len(priced)} {charge}."
+
+
+def report(rows: list[dict], text: str, now: datetime | None = None, speaker: str = "") -> str:
     """One Discord-sized answer for this question, from finished-task rows."""
     words = _words(text)
     agents = _agents()
@@ -150,11 +300,21 @@ def report(rows: list[dict], text: str, now: datetime | None = None) -> str:
         agent = agents.get(word)
         if agent and agent not in named:
             named.append(agent)
+    kind = _skill_kind(text)
+    want_last = any(word in _LAST for word in words)
+    scope = list(named)
+    if not scope and speaker and not (set(words) & _TEAM):
+        if set(words) & _SELF or kind or want_last:
+            scope = [speaker]
+    label, start = _period(words, now)
+    if kind or (want_last and is_skill_cost(text) and not kind):
+        return _skill_report(rows, kind, want_last, scope, start, label)
+    if scope and not named:
+        named = scope
     needles = [_MODEL_ALIASES[word] for word in words if word in _MODEL_ALIASES]
     unknown = [word for word in words if word not in _FILLER and word not in agents and word not in _MODEL_ALIASES]
     if len(unknown) == 1:
         needles.append(unknown[0])
-    label, start = _period(words, now)
 
     by_agent: dict[str, float] = {}
     agent_tasks: dict[str, set] = {}
@@ -185,7 +345,9 @@ def report(rows: list[dict], text: str, now: datetime | None = None) -> str:
             by_model[model or "Earlier tasks, model not recorded"] = by_model.get(model or "Earlier tasks, model not recorded", 0.0) + cost
             seen.add(who)
         gap = total - accounted
-        if abs(gap) >= 0.0000005 and not needles:
+        # Voice/task totals can be rounded to four places. Don't turn that rounding
+        # into a phantom historical model charge (or credit) next to precise calls.
+        if gap > (0.00005 if calls else 0) and not needles:
             who = task_agent
             if not named or who in named:
                 by_agent[who] = by_agent.get(who, 0.0) + gap
@@ -233,30 +395,33 @@ def _subject(named: list[str], needles: list[str], unknown: list[str]) -> str:
     return parts[0] if parts else ""
 
 
-def note(text: str) -> str:
+def note(text: str, speaker: str = "") -> str:
     """Ledger text to put in the prompt when the message is about spend. Empty otherwise."""
     if not mentions(text):
         return ""
     try:
-        body = report(bus.finished_costs(), text)
+        body = report(bus.finished_costs(), text, speaker=speaker)
     except Exception as e:  # noqa: BLE001 — the agent still has to answer the question
         print(f"[spend] ledger read failed: {e}", flush=True)
         body = "I couldn't read the spend ledger."
     return (
-        "Spend ledger. This is the team's record of model cost, by agent and by model. "
-        "You do track it. Answer from these figures. Never say you don't have cost tracking.\n"
+        "Spend ledger. This is model cost, by agent, by model, and by skill run. "
+        "Every agent tracks it, not only Atlas. "
+        "A comps, rehab, KPI, doors, or lookup question is that skill's cost. "
+        "'That' means the latest run. Answer from these figures. "
+        "Never say you don't have cost tracking.\n"
         + body
     )
 
 
-def tool():
-    """Every agent gets this. A follow-up like "and this week?" reads the ledger again."""
+def tool(speaker: str = ""):
+    """Every agent gets this. A follow-up like "and the comps?" reads the ledger again."""
     from .skills import Tool
 
     def run(args: dict) -> dict:
         question = str(args.get("question") or "how much have I spent")
         try:
-            return {"ok": True, "ledger": report(bus.finished_costs(), question)}
+            return {"ok": True, "ledger": report(bus.finished_costs(), question, speaker=speaker)}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": str(e)}
 
@@ -266,9 +431,10 @@ def tool():
         schema={
             "name": "spend",
             "description": (
-                "Read the team's model-cost ledger. Use it when asked what you, a teammate, "
-                "or a model has cost, or whether you track cost. You do track it. "
-                "Answer from the ledger text. Never say you don't have cost tracking."
+                "Read the model-cost ledger. Every agent has this, not only Atlas. "
+                "Use it when asked what you, a teammate, a model, or a skill run has cost: "
+                "comps, rehab, KPI, doors to deal, a record lookup, or the last run. "
+                "You do track it. Answer from the ledger text. Never say you don't."
             ),
             "input_schema": {
                 "type": "object",
@@ -277,8 +443,8 @@ def tool():
                         "type": "string",
                         "description": (
                             "The spend question in plain words, such as "
-                            "'how much have I spent on Atlas this month' or "
-                            "'how much have I spent in Claude'."
+                            "'how much did that comps run cost' or "
+                            "'how much have I spent this month'."
                         ),
                     }
                 },
@@ -288,14 +454,32 @@ def tool():
     )
 
 
+def _mentioned(room: Room, text: str) -> list[str]:
+    """Agents named anywhere in a cost question, not only at the front."""
+    found: list[str] = []
+    agents = _agents()
+    for word in _words(text):
+        agent = agents.get(word)
+        if agent and agent in room.members and agent not in found:
+            found.append(agent)
+    return found
+
+
 def answer(room: Room, channel_id: str, text: str, reply_to: str | None) -> None:
-    """Post the ledger. The named agent says it; otherwise the room lead does."""
+    """Post the ledger. The named agent says it; in their own room, they do."""
     called = named_members(room, text) if room.kind == "team" else []
+    if len(called) != 1:
+        named = _mentioned(room, text)
+        if len(named) == 1:
+            called = named
     speaker = called[0] if len(called) == 1 else (room.lead or "")
     if not speaker or not channel_id:
         return
+    # Their channel, or a question aimed at one agent, is that agent's numbers.
+    # #general "how much have we spent" stays the whole team.
+    scope = speaker if room.kind == "agent" or len(called) == 1 else ""
     try:
-        body = report(bus.finished_costs(), text)
+        body = report(bus.finished_costs(), text, speaker=scope)
     except Exception as e:  # noqa: BLE001 — a ledger miss should still answer the question
         print(f"[spend] ledger read failed: {e}", flush=True)
         body = "I couldn't read the spend ledger."

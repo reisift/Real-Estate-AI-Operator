@@ -34,6 +34,9 @@ The **Phonebook** holds people who aren't sellers: buyers, agents, lenders, cont
 - Owners with several properties are worth a filter of their own. One conversation can be about more than one house.
 - A second owner on the deed is shown for information and can't be edited. Mail still goes to Owner 1. The names to compare are on [[datasift/features/owners-and-phonebook/owner-already-on-the-property]].
 
+## For the AI team
+Call `owner-current` before any owner write on a property already in the account. It does not hit its own route. It reads the property and compares Owner 1 plus the other deed names. `owner` is `GET /api/internal/owner/{uuid}/`. `update-owner` is `PATCH .../update/`. `add-phones` is `POST .../upsert-phones/`. There is no swap route and no merge route. When the result is `swap` or `modal`, say what the screen would ask and stop.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 

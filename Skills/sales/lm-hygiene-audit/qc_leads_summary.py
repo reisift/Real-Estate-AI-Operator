@@ -17,7 +17,6 @@ from __future__ import annotations
 import csv
 import json
 import sys
-import os
 from datetime import datetime, date
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -188,7 +187,7 @@ def extract_canonical(uuid: str) -> dict:
         to = (s[1] or "").lower().strip()
         ts = parse_ts(e.get("timestamp", ""))
         # MOST RECENT "new_lead" — overwrite as we walk chronologically forward.
-        # Tyler-approved rule: records get reset and re-entered as new leads;
+        # Operator-approved rule: records get reset and re-entered as new leads;
         # the spreadsheet should reflect the latest entry, not the original.
         if to == "new_lead":
             out["date_new_lead"] = ts
@@ -199,7 +198,6 @@ def extract_canonical(uuid: str) -> dict:
         # First terminal
         for term_status, _ in TERMINAL_STATUSES.items():
             if to == term_status:
-                key = f"date_{term_status.replace(' ', '_')}"
                 # Map: not_interested → date_not_interested
                 if term_status == "not_interested" and out["date_not_interested"] is None:
                     out["date_not_interested"] = ts
@@ -264,7 +262,7 @@ def compare(sheet_row: dict, sift: dict) -> dict:
     # If qualified, the temp at qualification:
     sheet_temp = (sheet_row.get("Lead Tempature", "") or "").upper().strip()
     sift_first_temp = sift.get("first_qualified_temp")
-    # Tyler's rule: Lead Temperature column = first qualified temp
+    # Operator rule: Lead Temperature column = first qualified temp
     if sift_first_temp and sheet_temp != sift_first_temp:
         out["discrepancies"].append(
             f"Lead Temperature (first qualified): sheet={sheet_temp or '(blank)'} sift={sift_first_temp}"
@@ -368,7 +366,7 @@ def main():
             d["discrepancies"] = " | ".join(d["discrepancies"])
             w.writerow(d)
 
-    print(f"\nSummary:")
+    print("\nSummary:")
     print(f"  Total rows scanned:    {len(rows)}")
     print(f"  Clean (no diffs):      {clean}")
     print(f"  Rows with discrepancies: {len(discrepancies)}")

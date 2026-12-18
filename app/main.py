@@ -55,10 +55,12 @@ def thread_status(thread_id: str):
                 "agent": t["target_agent"],
                 "type": t["task_type"],
                 "status": t["status"],
+                # A delivered blocker is a successful delivery, not a verified investigation.
+                "outcome": ((t.get("payload") or {}).get("objective") or {}).get("status"),
                 "hop": t.get("hop"),
                 "source": t.get("source"),
                 "result_preview": (t.get("result") or {}).get("text", "")[:400]
-                if isinstance(t.get("result"), dict)
+                if not t.get("parent_task_id") and isinstance(t.get("result"), dict)
                 else None,
             }
             for t in tasks

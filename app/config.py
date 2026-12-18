@@ -15,13 +15,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 # Skill-level models (reference/models.md). Anthropic stays the default and fallback.
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
-# Thinking budget for OpenRouter reasoning models, on top of CHAT_MAX_TOKENS for the reply.
-OPENROUTER_REASONING_TOKENS = int(os.environ.get("OPENROUTER_REASONING_TOKENS", "1500"))
-# Skill calls go only to OpenRouter providers that don't store or train on prompts: tool results
-# carry owner names, addresses and call notes. OPENROUTER_DATA_COLLECTION=allow opts out.
-OPENROUTER_DATA_COLLECTION = (
-    "allow" if os.environ.get("OPENROUTER_DATA_COLLECTION", "deny").strip().lower() == "allow" else "deny"
-)
+# Output headroom for reasoning models, on top of CHAT_MAX_TOKENS for the reply.
+OPENROUTER_REASONING_TOKENS = max(0, int(os.environ.get("OPENROUTER_REASONING_TOKENS", "1500")))
+# Tool results carry owner names, addresses and call notes. An old secret must not opt out.
+OPENROUTER_DATA_COLLECTION = "deny"
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 MEMORY_BUS = os.environ.get("MEMORY_BUS", "0").lower() in ("1", "true", "yes")
 
@@ -47,14 +44,31 @@ DISCORD_BOT_TOKENS = {
 SLACK_BOT_TOKEN = os.environ.get("SLACK_BOT_TOKEN", "").strip()  # xoxb-...
 SLACK_APP_TOKEN = os.environ.get("SLACK_APP_TOKEN", "").strip()  # xapp-... (connections:write)
 
-# Quiet period after the operator's last message. A new message restarts it.
+# Delay for grouping related text fragments. A repeated question never restarts it.
 CHAT_DEBOUNCE_SECONDS = float(os.environ.get("CHAT_DEBOUNCE_SECONDS") or os.environ.get("DISCORD_DEBOUNCE_SECONDS") or "4")
-# Earlier channel messages an agent sees as conversation context.
+# Delivered turns per operator and channel/thread, in addition to open assignments.
 CHAT_HISTORY_MESSAGES = int(os.environ.get("CHAT_HISTORY_MESSAGES") or os.environ.get("DISCORD_HISTORY_MESSAGES") or "20")
 
 WORKER_POLL_SECONDS = float(os.environ.get("WORKER_POLL_SECONDS", "2"))
-AGENT_MODEL = os.environ.get("AGENT_MODEL", "claude-sonnet-4-6")
+# Team-wide pin. An old AGENT_MODEL secret must not override the agent or skill fallback.
+AGENT_MODEL = "claude-sonnet-5-5"
 MAX_HOPS = int(os.environ.get("MAX_HOPS", "10"))
 CHAT_MAX_TOKENS = int(os.environ.get("CHAT_MAX_TOKENS", "1200"))
 # Tool calls allowed per operator message (agents with skills only).
 CHAT_MAX_TOOL_ROUNDS = int(os.environ.get("CHAT_MAX_TOOL_ROUNDS", "4"))
+# Actual assignment planning, signed tool requests and calculation reviews are
+# independent of the short spoken answer. Bounds also cover all resumptions.
+WORK_MAX_TOKENS = max(2048, int(os.environ.get("WORK_MAX_TOKENS", "4096")))
+WORK_MAX_TOOL_ROUNDS = min(20, max(5, int(os.environ.get("WORK_MAX_TOOL_ROUNDS", "10"))))
+
+
+def model_spec(value: str | None = None) -> str:
+    """Resolve a live route. All Claude aliases use direct Sonnet; skill primaries may use OpenRouter.
+
+    Never apply this to historical prices or ledger rows. Leave invalid specs for llm.parse_spec.
+    """
+    spec = (value or "").strip()
+    name = spec.lower().removeprefix("openrouter:").strip().lstrip("~")
+    if not spec or name.startswith(("claude-", "anthropic/claude-", "anthropic:claude-")):
+        return f"anthropic:{AGENT_MODEL}"
+    return spec

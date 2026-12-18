@@ -2,12 +2,11 @@
 name: lead-management-kpi-qa
 description: "Roma's daily 8:54 AM Lead Management KPI and QA check. Counts and buckets every lead on the DataSift Lead Management board, STAB'Ms each one, scores yesterday's follow-up, and posts the dashboard to #roma."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# rules in reference/models.md
-# A/B result 2026-12-04: 97% cheaper on the skill step than anthropic:claude-sonnet-4-6 (69% whole run).
-# Savings table: reference/cost-savings.md. Log: reference/models.md.
+# A/B result 2026-12-18: 99.1% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.024655 → $0.000223171).
+# Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:meta/muse-ember
-  fallback: anthropic:claude-sonnet-4-6
+  fallback: anthropic:claude-sonnet-5-5
 ---
 
 # Lead Management KPI and QA Skill

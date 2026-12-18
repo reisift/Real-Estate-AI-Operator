@@ -52,12 +52,13 @@ def to_mrkdwn(text: str) -> str:
     return re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"<\2|\1>", text)
 
 
-def post_message(channel_id: str, text: str, *, agent: str, reply_to: str | None = None) -> str | None:
+def post_message(channel_id: str, text: str, *, agent: str, reply_to: str | None = None,
+                 nonce: str | None = None) -> str | None:
     """The new message's ts when Slack accepted it, else None. `reply_to` is a thread ts."""
     body = to_mrkdwn((text or "").strip())
     c = client()
     if c is None or not is_channel_id(channel_id):
-        print(f"[slack:stub] {agent} -> {channel_id} thread={reply_to}: {body[:800]}", flush=True)
+        print(f"[slack] {agent} cannot post: missing client or channel", flush=True)
         return None
     try:
         response = c.chat_postMessage(
@@ -65,6 +66,7 @@ def post_message(channel_id: str, text: str, *, agent: str, reply_to: str | None
             text=body,
             thread_ts=reply_to or None,
             unfurl_links=False,
+            **({"client_msg_id": nonce} if nonce else {}),
             **_identity(agent),
         )
     except SlackApiError as e:
@@ -78,25 +80,27 @@ def post(channel_id: str, text: str, *, agent: str, reply_to: str | None = None)
     return post_message(channel_id, text, agent=agent, reply_to=reply_to) is not None
 
 
-def post_files(channel_id: str, files: list[dict], *, agent: str, after_message: str | None) -> None:
-    """Files go in a thread on the last message (scope files:write)."""
+def post_files(channel_id: str, files: list[dict], *, agent: str, after_message: str | None, nonce=None) -> bool:
+    """files_upload_v2 has no message nonce. The dispatcher checkpoints each accepted file."""
     c = client()
     if c is None or not is_channel_id(channel_id):
-        for f in files:
-            print(f"[slack:stub] {agent} -> {channel_id} file={f['name']}", flush=True)
-        return
+        return False
     for f in files:
         content = f["content"].encode("utf-8") if isinstance(f["content"], str) else f["content"]
         try:
-            c.files_upload_v2(
+            response = c.files_upload_v2(
                 channel=channel_id,
                 file=content,
                 filename=f["name"],
                 title=f["name"],
                 thread_ts=after_message or None,
             )
+            if not response.get("ok"):
+                return False
         except SlackApiError as e:
             print(f"[slack] {agent} file upload failed {e.response.get('error')} channel={channel_id}", flush=True)
+            return False
+    return True
 
 
 def channel_id_for(name: str, *, agent: str) -> str | None:

@@ -9,10 +9,11 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
-import threading
-import traceback
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 
-from . import bus, chat, config, scheduler, spend
+from . import bus, chat, config, llm, rooms, scheduler, work
 from .registry import Agent, load_agents
 from .runner import run_agent
 
@@ -37,106 +38,268 @@ def _chunks(text: str, size: int) -> list[str]:
 
 
 async def handle(agent: Agent, task: dict) -> None:
-    task_id = task["id"]
-    bus.mark_running(task_id)
-    bus.log(task_id, agent.name, "started", {"task_type": task["task_type"]})
+    payload = await asyncio.to_thread(work.start, task)
+    if payload is None:
+        return
+    job = asyncio.create_task(run_agent(agent, task["task_type"], payload))
+    run = None
     try:
-        run = await run_agent(agent, task["task_type"], task.get("payload") or {})
-        if not run.posted:
-            _deliver(agent, task, run.text, run.files)
-
-        if run.handoff:
-            nxt = run.handoff
-            if nxt["target_agent"] == agent.name:
-                raise RuntimeError("self-handoff forbidden")
-            child = bus.enqueue(
-                target_agent=nxt["target_agent"],
-                task_type=nxt["task_type"],
-                payload=nxt.get("payload") or {},
-                source=f"agent:{agent.name}",
-                thread_id=str(task["thread_id"]),
-                slack_channel=task.get("slack_channel"),
-                slack_thread=task.get("slack_thread"),
-                hop=int(task.get("hop") or 0) + 1,
-            )
-            bus.log(
-                task_id,
-                agent.name,
-                "handoff",
-                {"to": nxt["target_agent"], "child_task": child["id"]},
-            )
-
-        bus.complete(
-            task_id,
-            {"text": run.text, "turns": run.turns, "calls": spend.billable(run.calls)},
-            cost_usd=run.cost_usd,
-        )
-    except Exception as e:  # noqa: BLE001
-        err = f"{e}\n{traceback.format_exc()}"
-        bus.fail(task_id, err)
-        _notify_failure(agent, task, str(e))
+        timeout = 900 if task["priority"] >= bus.WORK or (payload.get("objective") or {}).get("required_data") else 180
+        async with asyncio.timeout(timeout):
+            while not job.done():
+                await asyncio.wait({job}, timeout=work.LEASE_SECONDS / 3)
+                if not job.done() and not await asyncio.to_thread(work.renew, task):
+                    return
+            run = job.result()
+        ready = await asyncio.to_thread(work.save, task, payload, run)
+    except Exception as exc:
+        print(f"[dispatcher] {task['id']} {task['task_type']} failed: {type(exc).__name__}", flush=True)
+        calls = exc.calls if isinstance(exc, llm.LLMError) else run.calls if run else []
+        await asyncio.to_thread(work.failed, task, work.explain(exc, agent.label, timeout), calls, started=payload)
+        ready = True
+    finally:
+        if not job.done():
+            job.cancel()
+    # The local one-shot schedule command has no ongoing delivery pump.
+    if ready and str(task["claimed_by"]).startswith("run_schedule_now:"):
+        await asyncio.to_thread(deliver, task)
 
 
-def _post(agent: Agent, task: dict, text: str, reply_to: str | None) -> str | None:
+def _post(agent: str, task: dict, text: str, reply_to: str | None, nonce: str) -> str | None:
     """Post as the agent; the message id, or None. On a handoff the agent's bot may not be in
     that channel (or has no token yet), so the teammate who handed off relays it."""
     channel = task.get("slack_channel") or ""
-    msg_id = chat.post_message(channel, text, agent=agent.name, reply_to=reply_to)
+    msg_id = chat.post_message(channel, text, agent=agent, reply_to=reply_to, nonce=nonce)
     if msg_id:
         return msg_id
     relay = (task.get("payload") or {}).get("handed_off_by")
-    if relay and relay != agent.name:
-        return chat.post_message(channel, f"**{agent.label}:** {text}", agent=relay, reply_to=reply_to)
+    if relay and relay != agent:
+        return chat.post_message(channel, f"**{agent.title()}:** {text}", agent=relay, reply_to=reply_to, nonce=nonce)
     return None
 
 
-def _deliver(agent: Agent, task: dict, text: str, files: list[dict] | None = None) -> None:
-    reply_to = task.get("slack_thread")
-    last = None
-    for i, piece in enumerate(_chunks(text, chat.max_message() - 40)):
-        last = _post(agent, task, piece, reply_to if i == 0 else None) or last
-    if files:
-        chat.post_files(task.get("slack_channel") or "", files, agent=agent.name, after_message=last)
+def _hold(tx, row):
+    if not row.get("conversation_id"):
+        return False
+    if rooms.speaking(tx, row):
+        return True
+    for other in tx.open_turns(row["conversation_id"]):
+        if str(other["id"]) == str(row["id"]):
+            continue
+        if other["status"] == "sending":
+            return True
+        # Parked jobs never block conversation. Live questions preserve intake order.
+        if other["status"] == "waiting" and not other["payload"].get("questions"):
+            continue
+        if other["priority"] <= bus.LIVE and (
+            row["priority"] > bus.LIVE or (
+                not other["payload"].get("assignment")
+                and bus.timestamp(other["created_at"]) < bus.timestamp(row["created_at"])
+            )
+        ):
+            return True
+    return False
 
 
-def _notify_failure(agent: Agent, task: dict, msg: str) -> None:
-    _post(agent, task, f"{agent.label} failed `{task['task_type']}`: {msg[:500]}", task.get("slack_thread"))
+def _nonce(row, part):
+    return str(uuid.uuid5(uuid.UUID(str(row["id"])), str(part)))
+
+
+def receipt(task):
+    with bus.transaction(bus.key(task)) as tx:
+        row = tx.task(task["id"])
+        if not row or row["status"] not in ("pending", "claimed", "running", "waiting"):
+            return
+        data = row["payload"]
+        if "receipt" in data or row["parent_task_id"] or rooms.speaking(tx, row):
+            return
+        asked_at = data.get("asked_at") or bus.timestamp(row["created_at"])
+        if time.time() - asked_at < 1:
+            return
+        data["receipt"] = time.time()
+        tx.save(row)
+        tx.event(row["id"], row["target_agent"], "receipt", {"seconds": data["receipt"] - asked_at})
+        if data.get("voice"):
+            line = "I'll use that result when it comes back." if data.get("questions") else "I heard you."
+            rooms.enqueue(tx, row, line, receipt=True)
+            return
+    chat.receipt(row["slack_channel"], agent=row["target_agent"], reply_to=row["slack_thread"], nonce=_nonce(row, "ack"))
+
+
+def _handoff(tx, row, nxt):
+    target = nxt["target_agent"]
+    if target == row["target_agent"] or target in row["payload"].get("ancestors", []):
+        raise ValueError("Circular transfer")
+    data = dict(nxt.get("payload") or {})
+    if nxt["task_type"] == "operator_message":
+        data.update(delegated=True, assignment=True, operator_id=row["payload"].get("operator_id"),
+                    voice=rooms.transfer(tx, row, target), also_typed=row["payload"].get("also_typed", False))
+    child = tx.insert(
+        target, nxt["task_type"], data, f"agent:{row['target_agent']}",
+        conversation_id=row.get("conversation_id"), thread_id=row["thread_id"],
+        slack_channel=row["slack_channel"], slack_thread=row["slack_thread"],
+        hop=row["hop"] + 1, priority=bus.LIVE,
+    )
+    tx.event(row["id"], row["target_agent"], "handoff", {"to": target, "child": str(child["id"])})
+
+
+def _voice_only(tx, row):
+    """Only a live conversational answer can skip the written delivery path."""
+    data, result = row["payload"], row["result"]
+    if not data.get("voice") or (data.get("origin") or row["source"]) != "voice" or data.get("also_typed"):
+        return False
+    # A completed background job, appended report or attachment is a deliverable.
+    # Never switch transport partway through a post or an uncertain retry.
+    reply = result.get("reply") or result["text"]
+    if (data.get("resume") or result.get("files") or result.get("posts") or result.get("failed")
+            or result.get("text_only") or reply.strip() != result["text"].strip() or result.get("sent")
+            or row["attempts"]):
+        return False
+    return rooms.enqueue(tx, row, reply, only_if_unmirrored=True)
+
+
+def _finish_delivery(tx, row):
+    result = row["result"]
+    if result.get("handoff"):
+        _handoff(tx, row, result["handoff"])
+    elapsed = time.time() - (row["payload"].get("asked_at") or bus.timestamp(row["created_at"]))
+    tx.event(row["id"], row["target_agent"], "delivered", {"seconds": elapsed})
+    bus.finish(tx, row, result["text"] if result.get("failed") else "")
+
+
+def deliver(task):
+    """Claim a stored answer, not the job. No locks or DB connections during HTTP."""
+    key = bus.key(task)
+    with bus.transaction(key) as tx:
+        row = tx.task(task["id"])
+        if not row or row["status"] != "ready" or not bus.is_available(row["available_at"]):
+            return False
+        if _hold(tx, row):
+            row["available_at"] = bus._now(0.25)
+            tx.save(row)
+            return False
+        if _voice_only(tx, row):
+            # Queue, transfer and history commit together, even with competing workers.
+            _finish_delivery(tx, row)
+            return True
+        row.update(status="sending", claimed_by=str(uuid.uuid4()), claimed_at=bus._now(), attempts=row["attempts"] + 1)
+        tx.save(row)
+    result = row["result"]
+    last = result.get("last_post")
+    try:
+        posts = result.get("posts") or [(row["target_agent"], result["text"])]
+        pieces = [(name, part) for name, text in posts for part in _chunks(text, chat.max_message() - 40)]
+        files = result.get("files") or []
+        for index in range(result.get("sent", 0), len(pieces) + len(files)):
+            with bus.transaction(key) as tx:
+                current = tx.task(row["id"])
+                if not bus.owns(current, row, ("sending",)):
+                    return False
+                if _hold(tx, current):
+                    current.update(status="ready", available_at=bus._now(0.25), claimed_at=None, claimed_by=None,
+                                   attempts=current["attempts"] - 1)
+                    tx.save(current)
+                    return False
+            nonce = _nonce(row, index)
+            if index < len(pieces):
+                thread = row["slack_thread"] if index == 0 or config.CHAT_PLATFORM == "slack" else None
+                name, text = pieces[index]
+                last = _post(name, row, text, thread, nonce)
+                if not last:
+                    raise RuntimeError("Message not accepted")
+            else:
+                thread = (row["slack_thread"] or last) if config.CHAT_PLATFORM == "slack" else last
+                if not chat.post_files(row["slack_channel"], [files[index - len(pieces)]],
+                                       agent=row["target_agent"], after_message=thread, nonce=nonce):
+                    raise RuntimeError("Attachment not accepted")
+            with bus.transaction(key) as tx:
+                current = tx.task(row["id"])
+                if not bus.owns(current, row, ("sending",)):
+                    return False
+                current["result"].update(sent=index + 1, last_post=last)
+                current["claimed_at"] = bus._now()
+                tx.save(current)
+    except Exception as exc:
+        with bus.transaction(key) as tx:
+            current = tx.task(row["id"])
+            if bus.owns(current, row, ("sending",)):
+                tx.event(row["id"], row["target_agent"], "post_error", {"type": type(exc).__name__})
+                if current["attempts"] >= work.MAX_ATTEMPTS:
+                    bus.finish(tx, current, "Delivery failed. The saved result is still available.")
+                else:
+                    current.update(status="ready", available_at=bus._now(2), claimed_at=None, claimed_by=None)
+                    tx.save(current)
+        return False
+    with bus.transaction(key) as tx:
+        current = tx.task(row["id"])
+        if not bus.owns(current, row, ("sending",)):
+            return False
+        spoken = work.SPOKEN_FAILURE if result.get("text_only") else result.get("reply") or result["text"]
+        rooms.enqueue(tx, current, spoken)
+        _finish_delivery(tx, current)
+    return True
+
+
+def _done(active, key, finished):
+    active.pop(key, None)
+    if not finished.cancelled() and finished.exception():
+        print(f"[dispatcher] task error: {type(finished.exception()).__name__}", flush=True)
+
+
+async def _lane(name, slots, *, foreground=None):
+    """Independent capacity for live work, background reads, receipts and delivery."""
+    active = {}
+    agents = await asyncio.to_thread(load_agents)
+    poll = min(0.25, max(0.05, config.WORKER_POLL_SECONDS))
+    while True:
+        try:
+            free = slots - len(active)
+            if not free:
+                await asyncio.wait(active.values(), return_when=asyncio.FIRST_COMPLETED)
+                continue
+            if name == "answers":
+                tasks = await asyncio.to_thread(bus.due, ("ready",))
+            elif name == "receipts":
+                tasks = await asyncio.to_thread(bus.due, ("pending", "claimed", "running", "waiting"),
+                                                older_than=1, receipts=True)
+            else:
+                tasks = await asyncio.to_thread(bus.claim_batch, agents, WORKER_ID, free, foreground=foreground)
+            for task in tasks:
+                # A just-finished controller can be claimed again before its done callback fires.
+                # Never discard a new, fenced claim because the old future is still in the map.
+                key = str(task["id"]) if name in ("answers", "receipts") else task["claimed_by"]
+                if key in active or len(active) >= slots:
+                    continue
+                if name in ("answers", "receipts"):
+                    coro = asyncio.to_thread(deliver if name == "answers" else receipt, task)
+                else:
+                    coro = handle(agents[task["target_agent"]], task)
+                future = active[key] = asyncio.create_task(coro)
+                future.add_done_callback(lambda f, k=key: _done(active, k, f))
+        except Exception as exc:
+            print(f"[dispatcher] {name} poll: {type(exc).__name__}", flush=True)
+            await asyncio.sleep(1)
+        await asyncio.sleep(poll if foreground is not False else max(poll, 0.5))
+
+
+async def _periodic(fn, seconds):
+    while True:
+        try:
+            await asyncio.to_thread(fn)
+        except Exception as exc:
+            print(f"[dispatcher] {fn.__name__}: {type(exc).__name__}", flush=True)
+        await asyncio.sleep(seconds)
 
 
 async def main() -> None:
-    print(
-        f"[dispatcher] {WORKER_ID} poll={config.WORKER_POLL_SECONDS}s memory_bus={bus._use_memory()}",
-        flush=True,
+    print(f"[dispatcher] {WORKER_ID} memory_bus={bus._use_memory()}", flush=True)
+    # Slots bound both long jobs and blocking adapters even on a single-core Fly VM.
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=22))
+    await asyncio.gather(
+        _lane("live", 4, foreground=True), _lane("work", 4, foreground=False),
+        _lane("answers", 3), _lane("receipts", 2),
+        _periodic(scheduler.tick, 5), _periodic(work.recover, 15),
     )
-    while True:
-        try:
-            scheduler.tick()
-        except Exception as e:  # noqa: BLE001 — a scheduler hiccup must never stop chat
-            print(f"[dispatcher] scheduler tick failed: {e}", flush=True)
-        agents = load_agents()
-        claimed = False
-        for agent in agents.values():
-            task = bus.claim(agent.name, WORKER_ID)
-            if task:
-                claimed = True
-                if task["task_type"] in _LONG_TASKS:
-                    _in_background(agent, task)
-                else:
-                    await handle(agent, task)
-        if not claimed:
-            await asyncio.sleep(config.WORKER_POLL_SECONDS)
-
-
-_LONG_TASKS = {"scheduled_skill", "team_chat", "skill_job"}
-
-
-def _in_background(agent: Agent, task: dict) -> None:
-    """Scheduled skills / skill_job can take minutes; own thread so chat keeps flowing."""
-    threading.Thread(
-        target=lambda: asyncio.run(handle(agent, task)),
-        name=f"task-{str(task['id'])[:8]}",
-        daemon=True,
-    ).start()
 
 
 if __name__ == "__main__":

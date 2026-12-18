@@ -33,16 +33,24 @@ def is_channel_id(channel: str | None) -> bool:
     return api().is_channel_id(channel)
 
 
-def post_message(channel_id: str, text: str, *, agent: str, reply_to: str | None = None) -> str | None:
-    return api().post_message(channel_id, text, agent=agent, reply_to=reply_to)
+def post_message(channel_id: str, text: str, *, agent: str, reply_to: str | None = None,
+                 nonce: str | None = None) -> str | None:
+    return api().post_message(channel_id, text, agent=agent, reply_to=reply_to, nonce=nonce)
+
+
+def receipt(channel_id: str, *, agent: str, reply_to: str | None, nonce: str) -> None:
+    if config.CHAT_PLATFORM == "discord":
+        api().typing(channel_id, agent=agent)
+    else:
+        post_message(channel_id, "I heard you. One second.", agent=agent, reply_to=reply_to, nonce=nonce)
 
 
 def post(channel_id: str, text: str, *, agent: str, reply_to: str | None = None) -> bool:
     return api().post(channel_id, text, agent=agent, reply_to=reply_to)
 
 
-def post_files(channel_id: str, files: list[dict], *, agent: str, after_message: str | None) -> None:
-    api().post_files(channel_id, files, agent=agent, after_message=after_message)
+def post_files(channel_id: str, files: list[dict], *, agent: str, after_message: str | None, nonce=None) -> bool:
+    return api().post_files(channel_id, files, agent=agent, after_message=after_message, nonce=nonce)
 
 
 def channel_id_for(channel: str, *, agent: str) -> str | None:

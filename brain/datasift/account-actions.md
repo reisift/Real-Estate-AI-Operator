@@ -3,11 +3,13 @@ type: map
 ---
 # DataSift account → what to call
 
-Shared skill: **`datasift-account`** (tool `datasift_account`). Every employee can **read** anything in the operator's account. Say the **business thing** you are checking (activity log, Hot column, SiftMap count) — never the skill name.
+Every employee has **`datasift-account`** (tool `datasift_account`). Answer in business terms: the activity log, Hot column or SiftMap count. No tool names or JSON.
 
-Writes that change the account are previewed first (`commit` only after they say yes). Heavy spends (skip trace, map-detail, add-from-map) stay careful. Day-to-day probing is free and should just run.
+Shared account access is **read and preview only**. A preview is not a change. No confirmation, approval or alternate API route turns this tool into a write skill. Never say something was posted, added or changed without a successful specialist result. Delegation and transfers do not grant permission to write or spend usage.
 
 Titles work wherever an id does (`"HOT Leads (Qualified)"`, `"Probate"`). If two match, the tool lists them — ask which.
+
+Open the matching feature page. For multi-step reads: `plan_reads` → `read_dataset` → `analyze_data`. Check coverage against the requested outcome. See [[datasift/features/open-api/index]] for discovery and delegation.
 
 ## Operator language → action
 
@@ -20,11 +22,12 @@ Titles work wherever an id does (`"HOT Leads (Qualified)"`, `"Probate"`). If two
 | Which board / column is this on | `record-cards` | |
 | Tasks on this property | `record-tasks` | |
 | Documents / files on the record | `record-documents` | |
-| What's in a named column or phase | `column-cards` with their words | Same call for cold, new leads, warm, hot, nurture. Do not call `siftline` first. If several columns match, the tool lists them — ask which. |
+| What's in a named column or phase | `column-cards` with their words | One page. Use `read_dataset` source `column-cards` for the entire phase. If several titles match, ask which. |
+| Every lead or address on a board | `read_dataset` source `board`, `args: {"board":"Lead Management"}` | Use their board title. Resolves phases and follows all card pages. `siftline` alone is only the catalog. |
 | When did this card enter a column | `card-history` | Needs column + card. |
 | How many records match X / list counts | `record-count`, `lists`, `preset-count` | Prefer a saved preset when they name one. |
 | Absentee owners / free & clear / senior / owner-occupied **in the account** | Prefer `system-lists` (has the count on each row). Or `record-count` / `records` with `{"any_lists": ["Absentee Owners"]}` | Titles work. Never invent `absentee: true`. |
-| Breakdown by zip (of a list) | `records` with that `any_lists` filter (paginate) | Group from the address zip. Count first via `system-lists` or `record-count`. |
+| Average, total, share or breakdown over many rows: records, a preset, a board, SiftMap results, Sold Properties sales, deals, tasks, lists | `read_dataset` with that source | `analyze_data` with `where`, `group_by`, `metrics`. Custom fields: `custom_fields: true`. Use the property ZIP, not the mailing one. |
 | What's in a saved filter / preset | `filter-preset`, `preset-records` | |
 | Tags / phone tags | `tags`, `phone-tags` | |
 | Statuses | `statuses` | |
@@ -35,13 +38,39 @@ Titles work wherever an id does (`"HOT Leads (Qualified)"`, `"Probate"`). If two
 | Usage / credits / why is usage high | `usage`, `usage-history` | |
 | Calls logged that day | `calls` | |
 | **SiftMap** — how many in a zip/county, absentee, senior, sold flips | `map-search` | Shortcuts below. Which More Filters section and which plan: [[datasift/features/siftmap/index]]. `limit: 1`, answer `total`. Free. Do **not** open `map-detail` to count. |
+| **Market Finder** — county health, investor sales, DOM, prices, inventory, top zips and neighborhoods, buy box match | `market-finder` with `county` and `state` | `buy_box.match_percent` is the share inside the recommended ranges. Screen: [[datasift/features/market-research/index]]. Not a SiftMap count. |
+| Rank leads against county ZIPs | `read_dataset` source `sold-zips` or `market-zips` | Rank the whole county by `investor_transactions` before joining on `zip`. Use the named product and dates. |
+| **Sold Properties** — list hit rate, score bands, distressor mix, sale addresses | `sold-properties` with `state`. Add `county` only when they named one. Leave it blank for the whole state. Plus the filters below. `top` is how many address rows (default 8). | `sales` is the address table from `back-testing/properties/`: address, county, sale amount, sale date, investor score, distressors. `totals.list_hit_rate` is investor sales already on the DataSift list. `investor_score` on the totals is the score-band mix. Buyer and seller names stay off. Not doors per deal. |
 | Saved SiftMap filter / what it matches now | `map-filters` → `map-filter-search` | |
 | Look up one address on the map (basic facts) | `map-find` | Free basics. |
-| Full SiftMap property dossier | `map-detail` | Costs usage unless already owned / fetched this period. Ask first. |
-| Add map hits into the account | `add-from-map` | Costs usage. Preview + confirm. |
-| Post on the message board | `add-note` | Write — preview, then `commit`. |
-| Move / add SiftLine card | `add-card`, `move-card` | Write — preview, then `commit`. Prefer a playbook/skill when this is a repeatable workflow. |
-| Something with no named action | `api-search` then `api-call` | |
+| Full SiftMap property dossier | `map-detail` | Direct pulls can spend property usage up to `detail_opens_per_pull` (default 1000). Do not split a larger pull, use this to count, or delegate a charge. |
+| Add map hits into the account | `add-from-map` | Quote/preview only. No import. |
+| Post on the message board | `add-note` | Preview only. There is no general posting skill. Roma's comps and rehab can post only their own report, on an explicit direct request for that property and skill on this turn. |
+| Move / add SiftLine card | `add-card`, `move-card` | Preview only. An installed write skill would be required to do it. |
+| Something with no named action | `api-search` | `api-call` is for published reads or previews on a direct, standalone turn only. Never use it to bypass an investigation's allowlist. [[datasift/features/open-api/index|Open API]] |
+
+## Which feature page
+
+| Actions | Open |
+|---|---|
+| `record`, `find-record`, `records`, `record-count`, `add-property` | [[datasift/features/records/index]] |
+| `record-log`, `record-notes`, `record-fields`, `record-documents`, `deals`, `add-note` | [[datasift/features/property-page/index]] |
+| `record-cards`, `column-cards`, `card-history`, `add-card`, `move-card`, `siftline` | [[datasift/features/siftline/index]] |
+| `record-tasks`, `tasks`, `task-presets`, `create-task` | [[datasift/features/tasks-and-appointments/index]] |
+| `filter-preset`, `preset-count`, `preset-records`, `check-filter` | [[datasift/features/filters-and-views/index]] |
+| `lists`, `system-lists`, `tags`, `phone-tags` | [[datasift/features/lists-and-tags/index]] |
+| `statuses`, `set-status` | [[datasift/features/statuses/index]] |
+| `owner`, `owner-current`, `update-owner`, `add-phones` | [[datasift/features/owners-and-phonebook/index]] |
+| `activity` | [[datasift/features/dashboard-and-activity/index]], [[datasift/features/uploads/index]] |
+| `calls` | [[datasift/features/dashboard-and-activity/index]], [[datasift/features/integrations/index]] |
+| `usage`, `usage-history` | [[datasift/features/credits-and-usage/index]] |
+| `me` | [[datasift/features/account-and-team/index]] |
+| `map-search`, `map-find`, `map-detail`, `map-filters`, `add-from-map` | [[datasift/features/siftmap/index]] |
+| `market-finder`, `sold-properties` | [[datasift/features/market-research/index]] |
+| `visual-distress`, a sale's score | [[datasift/features/ai-scores/index]] |
+| `skip-trace` | [[datasift/features/skip-tracing/index]] |
+| `api-search`, `api-call` | [[datasift/features/open-api/index]] |
+| mail, drips, sequences, marketing routines | [[datasift/features/direct-mail/index]], [[datasift/features/drip-campaigns/index]], [[datasift/features/sequences/index]], [[datasift/features/marketing/index]]. No send action. |
 
 ## SiftMap shortcuts
 
@@ -54,16 +83,41 @@ Which section and which plan: [[datasift/features/siftmap/index]]. These words g
 | Senior (Pro distressor) | `"senior": true` |
 | Flips in the last 6 months | `"flip": true` and `"sold_within_months": 6` |
 | Single-family, condo, land, … | `"property_type": "single family"` |
+| This neighborhood | `county`, `state`, `neighborhood`. See Pro Advanced Geography below. |
 
 `limit: 1`, answer `total`. Account absentee (the Absentee Owners list) is a different number. Say “in your account” or “on SiftMap.”
 
-## Rules of the road
+### Pro Advanced Geography: neighborhood
 
-1. **Read first, talk in outcomes.** "Checking the activity log on 110 Hawkins" — not "running datasift account."
-2. **Answer the question.** If they asked when it hit Hot, say the date. Do not dump JSON or say the skill finished.
-3. **SiftMap counts** use `map-search` (or a saved filter). Atlas and anyone else with this skill can answer market-size questions this way.
-4. **Property activity log ≠ account Activity page.** Log on a record → `record-log`. Imports/exports list → `activity`.
-5. **Writes** need a clear yes (and `confirm_code` when the tool asks). Reads do not.
-6. Deeper product explainers live under [[datasift/features/index]] — open with `brain_read` when they ask how a screen works. This page is for **calling the tool**.
+1. Set **one county and state** as the SiftMap search area. Reuse the confirmed county from the conversation. Ask what's missing if a city, ZIP or neighborhood could refer to several counties.
+2. In More Filters → Pro Advanced Geography → Neighborhood, type the start of the name. For `map-search`, pass it in the query, e.g. `{"county":"Wake","state":"NC","neighborhood":"Oakw","sold_within_months":6}`. `map-autocomplete` is for street addresses, not neighborhoods.
+3. The county FIPS selects the autocomplete list. **Names match Sold Properties exactly.** Several matches are choices, not sales or property counts. Ask which one. No match means ask for the spelling or county; don't widen to the whole county.
+4. Use the selected name with the original county, ZIP, dates and property filters. One match searches directly. Check `applied` before reporting `total`. For the Sold Properties comparison, pass those same exact names in `neighborhoods`.
+
+## Sold Properties filters
+
+`sold-properties` calls `GET /api/internal/market-finder/back-testing/filters/`, then the same query on `conversion/`, `insights/`, and `properties/`. `properties/` is the address table. Only the filters below are sent. Anything else raises. Why each call exists: [[datasift/features/market-research/index]].
+
+| You pass | What goes on the query |
+|---|---|
+| county + state | `product_type=INVESTOR`, `states` = 2-digit state FIPS from the county code, `counties` = county FIPS |
+| `months` | `dates`, repeated. `YYYY-MM` or `YYYY-MM-01`. Must be one of the months `filters/` returned. Blank means all of them. |
+| `zips` | `zip_codes`, repeated. 5 digits. Several zips are **OR**. |
+| `neighborhoods` | `neighborhoods`, repeated. The neighborhood name. Several are **OR**. |
+| `property_types` / `exclude_property_types` | `advanced.property_type_group_include` / `exclude`. `sfr`, `condo`, `townhouse`, `mobile`, `multi family`, `land`. |
+| `distressors` | `advanced.is_*=true`. Senior, high equity, tax delinquent (`is_recent_deliquent`), absentee, and the other `is_*` flags on the sale. Two flags are **OR**. Tax lien is `is_state_tax`, not tax delinquent. |
+| `equity_min` / `equity_max` | `advanced.equity_percentage_est_min` / `_max` |
+| `beds_min` / `beds_max` | `advanced.bedroom_count_min` / `_max` |
+| `baths_min` / `baths_max` | `advanced.bath_count_min` / `_max` |
+| `value_min` / `value_max` | `advanced.property_value_min` / `_max` |
+| `year_built_min` / `year_built_max` | `advanced.year_built_min` / `_max` |
+| `lot_sqft_min` / `lot_sqft_max` | `advanced.area_lot_sf_min` / `_max` |
+| `in_my_records` | query `is_in_my_records=true`. Sales already in the account. Not an advanced key. |
+
+Those advanced keys **AND** with each other and with zip, neighborhood, and the distressor group. `applyAllFilters=true` is sent whenever `advanced` is set. Without that flag the sales total stays put and only the in-our-list count changes.
+
+Investor score is not one of these filters. Read `investor_score` on the result. `isInvestorSale` does not change this pull: `product_type=INVESTOR` is already investor sales.
+
+Say `filters.applied`. Only Doors to Deal gives doors per deal. A preview, delegation or generic “yes” never authorizes a change. Roma needs separate direct permission for metered property details.
 
 Docs: https://developers.datasift.ai/ · Skill runbook: installed `datasift-account` SKILL.md

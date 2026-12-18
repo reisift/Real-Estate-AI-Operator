@@ -26,13 +26,14 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 
 | Employee | Role | Live skills |
 |----------|------|-------------|
-| **Atlas** | Market cartographer | `doors-to-deal` (Fridays 7:57 AM ET); shared `datasift-account` |
+| **Atlas** | Market cartographer | `doors-to-deal` (on request only); shared `datasift-account` |
 | **Diggs** | OSINT investigator / PI | `datasift-record-lookup`; shared `datasift-account` |
-| **Reed** | Prospecting conversations | shared `datasift-account` (read notes for practice); Discord voice Reed; no SMS/dialer |
-| **Roma** | Lead manager’s assistant / auditor | `lead-management-kpi-qa` (8:54 AM ET → `#roma`); `real-estate-comping`; `rehab-estimator`; shared `datasift-account`; Discord voice Roma |
+| **Reed** | Prospecting conversations | shared `datasift-account` (read notes for practice); no SMS/dialer |
+| **Roma** | Lead manager’s assistant / auditor | `lead-management-kpi-qa` (8:54 AM ET → `#roma`); `real-estate-comping`; `rehab-estimator`; shared `datasift-account` |
 | **Quinn** | Systems architect | shared `datasift-account` |
 
 - Chat: **Discord first**, Slack second (`CHAT_PLATFORM`; rooms in `channels.yaml`).
+- [Discord voice](guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md): all configured bots join the operator's current voice room only by invitation from Discord text. `join me in voice` invites the text room lead; name one or more employees or say `Everyone, hop in VC` for the room.
 - `#general` (team room): all five bots. Untagged → the whole room answers (Atlas first, then a short disagree pass). `@Name` or "diggs, …" → that agent only. `how cool is DataSift` → pitch chain. `hello world` → intro chain.
 - Agents chat on **Anthropic**. After a skill tool runs, the skill's A/B-picked model writes the reply.
 - **DataSift** is the core API (`DATASIFT_API_KEY`; also set `REISIFT_API_KEY` to the same value for catalog skills).

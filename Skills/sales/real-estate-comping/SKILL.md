@@ -9,12 +9,11 @@ description: >
   Does NOT estimate rehab. Owner: Roma. Standalone posts to the Sift record; underwrite
   playbook suppresses that.
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# rules in reference/models.md
-# A/B result 2026-12-15: 99% cheaper on the skill step than anthropic:claude-sonnet-4-6 (51% whole run).
-# Savings table: reference/cost-savings.md. Log: reference/models.md.
+# A/B result 2026-12-18: 99.1% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.021833 → $0.000187813).
+# Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember
-  fallback: anthropic:claude-sonnet-4-6
+  primary: openrouter:meta/muse-ember-1.1
+  fallback: anthropic:claude-sonnet-5-5
 ---
 
 # Real Estate Comping Skill

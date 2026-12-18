@@ -29,6 +29,9 @@ The status says where a record is in your sales process. Each record has one.
 - Deleting or turning off a status **removes it from every property that has it**. Move those records first.
 - Custom statuses: 8 on Professional, unlimited on Business and up. Map yours in Settings > Global Status so the dashboard counts them.
 
+## For the AI team
+`statuses` reads `GET /api/internal/global-status/`. `set-status` writes the property status and previews first. A prospect who has not talked to the team should not be set to New Lead. That status is what puts the record on the lead board.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 

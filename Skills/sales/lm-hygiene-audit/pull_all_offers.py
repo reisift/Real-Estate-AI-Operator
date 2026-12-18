@@ -130,11 +130,11 @@ def main():
     print("-"*80)
     print(f"  TOTAL          {grand}")
 
-    print(f"\nInitial offer status totals across all months:")
+    print("\nInitial offer status totals across all months:")
     for s,n in status_totals.most_common():
         print(f"  {n:5}  {s}")
 
-    print(f"\nCurrent offer status distribution (most recent):")
+    print("\nCurrent offer status distribution (most recent):")
     cur = Counter((o.get("current_offer_status") or "unknown").lower() for o in summary)
     for s,n in cur.most_common():
         print(f"  {n:5}  {s}")

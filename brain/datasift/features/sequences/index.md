@@ -28,6 +28,9 @@ New accounts have about 30, in Lead Management, Acquisitions and Transactions fo
 - If you rename a status, rebuild the sequences that use it.
 - Do the job by hand until it's a habit, then automate it.
 
+## For the AI team
+There is no sequence action. Do not invent a trigger route. Whether one ran is on `record-log`. The card move and the task it created are `record-cards` and `record-tasks`. A webhook out of a sequence is the Open API page, not a call this client makes.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 

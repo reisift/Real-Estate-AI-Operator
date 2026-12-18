@@ -35,6 +35,8 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -54,6 +56,7 @@ PORTAL_URL = "https://developers.datasift.ai/"
 SIFTMAP_FILTERS = Path(__file__).resolve().parents[1] / "reference" / "siftmap-filters.md"
 CATALOG_FILE = Path(__file__).resolve().parent / "datasift_catalog.json"
 API = "/api/internal"
+FINDER = "/api/internal/market-finder"
 UUID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.I)
 MAX_ROWS = 5000          # most rows one listing will page through
 MAX_PER_RECORD = 20      # DataSift: more records than this belongs in a bulk job, not single calls
@@ -74,6 +77,12 @@ CONFIRM_ROUTES = re.compile(
 BULK_ROUTES = re.compile(r"/property/skip-trace/$|/property/visual-distress/$|/owner/delete/$")
 # These cost property usage or credits. They run only through the action that checks usage first.
 METERED_ROUTES = re.compile(r"^/properties/detail/|/property-usage/view/$|^/properties/add-properties(-by-query)?/$")
+# One map-detail call may open this many properties with no confirm code.
+# The next call starts over. Each agent.yaml can set its own number.
+DEFAULT_DETAIL_OPENS_PER_PULL = 1000
+# A comp run can open many neighbors by calling map_detail directly. Its allowance
+# belongs to that one execution, never to another assignment on a worker thread.
+_DETAIL_REMAINING: ContextVar[int | None] = ContextVar("detail_remaining", default=None)
 OUT_OF_USAGE = (
     "This account is out of property usage for the month. It resets on the 1st. To keep going now, an account owner, super "
     "admin, or admin goes to Settings, then Credits, in DataSift and turns on Auto-use (pay with credits) and, if credits "
@@ -150,6 +159,44 @@ def _obj(value: Any, name: str) -> dict:
     return value
 
 
+def _detail_brief(detail: dict) -> dict:
+    """Sale prices for a batch. The full dossier stays on a one-property open."""
+    hist = detail.get("sale_history") if isinstance(detail.get("sale_history"), list) else []
+    sales = []
+    for leg in hist:
+        if not isinstance(leg, dict):
+            continue
+        sales.append({k: leg.get(k) for k in ("sale_date", "sale_price", "buyer_name", "seller_name") if leg.get(k) not in (None, "")})
+    return {
+        "id": detail.get("id"),
+        "address": detail.get("address"),
+        "estimated_value": detail.get("estimatedValue") if detail.get("estimatedValue") is not None else detail.get("estimated_value"),
+        "sales": sales[:12],
+    }
+
+
+def _detail_ids(value: Any) -> list[int]:
+    """One id, a comma-separated string, or a list. Order kept, duplicates dropped."""
+    if isinstance(value, (list, tuple)):
+        raw = list(value)
+    elif isinstance(value, str) and "," in value:
+        raw = value.split(",")
+    elif value in (None, ""):
+        raw = []
+    else:
+        raw = [value]
+    ids: list[int] = []
+    for item in raw:
+        number = _int(item)
+        if not number or number < 1:
+            raise CRMError("property_id is the id from map-find or map-search.")
+        if number not in ids:
+            ids.append(number)
+    if not ids:
+        raise CRMError("property_id is the id from map-find or map-search.")
+    return ids
+
+
 def _many(value: Any) -> list[str]:
     if value is None:
         return []
@@ -177,6 +224,303 @@ def _titles(rows: list) -> list[dict]:
     return [{"uuid": r.get("uuid"), "title": r.get("title")} for r in rows]
 
 
+def _finder_items(got: Any) -> list[dict]:
+    if isinstance(got, list):
+        return [r for r in got if isinstance(r, dict)]
+    if isinstance(got, dict):
+        for key in ("items", "results", "data"):
+            rows = got.get(key)
+            if isinstance(rows, list):
+                return [r for r in rows if isinstance(r, dict)]
+    return []
+
+
+def _num(value: Any) -> int | float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if abs(number) < 1:
+        return round(number, 4)
+    if abs(number) >= 1000:
+        return int(round(number))
+    if number.is_integer():
+        return int(number)
+    return round(number, 2)
+
+
+def _metric_brief(metrics: dict) -> dict:
+    keep = {
+        "investor_transactions": "num_investor_transactions",
+        "monthly_investor_transactions": "median_monthly_investor_transactions",
+        "transactions": "num_transactions",
+        "homes_on_market": "homes_on_market",
+        "homes_sold_last_month": "number_of_homes_sold",
+        "median_days_on_market": "median_days_on_market",
+        "median_sale_price": "median_sale_price",
+        "median_value": "median_property_value",
+        "median_rent": "median_property_rental_value",
+        "gross_rental_yield": "gross_rental_yield",
+        "market_strength": "market_strength_score",
+        "owners": "num_owners",
+        "renters": "num_renters",
+        "total_properties": "total_properties",
+    }
+    return {name: _num(metrics.get(key)) for name, key in keep.items() if _num(metrics.get(key)) is not None}
+
+
+def _type_brief(row: dict) -> dict:
+    metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+    brief = _metric_brief(metrics)
+    brief["name"] = row.get("name")
+    return brief
+
+
+# Sold Properties query, proven against the live routes (the spec lists parameters: []).
+# A key not in here is dropped by the server with no error, so it is not a filter.
+_SOLD_TYPES = {
+    "single family": "single_family_residence", "single-family": "single_family_residence",
+    "sfr": "single_family_residence", "single_family_residence": "single_family_residence",
+    "condo": "condo", "townhouse": "townhouse", "townhome": "townhouse",
+    "mobile": "mobile_home", "mobile home": "mobile_home", "mobile_home": "mobile_home",
+    "multi family": "multi_family_residential", "multifamily": "multi_family_residential",
+    "multi_family_residential": "multi_family_residential",
+    "land": "land_residential", "land_residential": "land_residential",
+}
+_SOLD_DISTRESSORS = {
+    "is_absentee_owners", "is_bad_credit", "is_bankruptcy_property", "is_court_order",
+    "is_criminal_felony", "is_divorce_property", "is_estate_sales", "is_eviction",
+    "is_federal_lien", "is_final_judgment", "is_free_and_clear", "is_heirs_property",
+    "is_high_equity", "is_hoa_lien", "is_inheritance_property", "is_judgment_liens",
+    "is_lis_pendens", "is_low_income", "is_notice_of_default", "is_notice_of_foreclosure",
+    "is_obituary_property", "is_oos_owners", "is_other_lien", "is_pre_probate",
+    "is_probate_properties", "is_recent_deliquent", "is_senior_homeowners",
+    "is_short_term_loan", "is_state_tax", "is_tired_landlord", "is_vacant_property",
+    "is_zombie_property",
+}
+_SOLD_DISTRESSOR_ALIAS = {
+    "absentee": "is_absentee_owners", "senior": "is_senior_homeowners", "senior owner": "is_senior_homeowners",
+    "high equity": "is_high_equity", "tax delinquent": "is_recent_deliquent", "vacant": "is_vacant_property",
+    "out of state": "is_oos_owners", "tired landlord": "is_tired_landlord", "free and clear": "is_free_and_clear",
+    "heirs": "is_heirs_property", "probate": "is_probate_properties", "pre-probate": "is_pre_probate",
+    "pre probate": "is_pre_probate", "divorce": "is_divorce_property", "bankruptcy": "is_bankruptcy_property",
+    "lis pendens": "is_lis_pendens", "foreclosure": "is_notice_of_foreclosure", "hoa lien": "is_hoa_lien",
+    "zombie": "is_zombie_property", "tax lien": "is_state_tax",
+}
+_SOLD_BOUNDS = (
+    ("equity_min", "equity_max", "equity_percentage_est"),
+    ("beds_min", "beds_max", "bedroom_count"),
+    ("baths_min", "baths_max", "bath_count"),
+    ("value_min", "value_max", "property_value"),
+    ("year_built_min", "year_built_max", "year_built"),
+    ("lot_sqft_min", "lot_sqft_max", "area_lot_sf"),
+)
+
+
+def _csv(value: Any) -> list[str]:
+    if value is None or value == "":
+        return []
+    raw = value if isinstance(value, (list, tuple)) else re.split(r"[,|]", str(value))
+    return [str(part).strip() for part in raw if str(part).strip()]
+
+
+def _sold_number(name: str, value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    number = _int(value)
+    if number is None:
+        raise CRMError(f"{name} needs a whole number.")
+    return number
+
+
+def _sold_type(name: str) -> str:
+    key = _fold(name).replace("_", " ")
+    code = _SOLD_TYPES.get(key) or _SOLD_TYPES.get(str(name).strip())
+    if not code:
+        raise CRMError(f"Sold Properties has no property type '{name}'. Use {sorted(set(_SOLD_TYPES.values()))}.")
+    return code
+
+
+def _sold_distressor(name: str) -> str:
+    raw = str(name).strip()
+    code = raw if raw in _SOLD_DISTRESSORS else _SOLD_DISTRESSOR_ALIAS.get(_fold(raw))
+    if not code:
+        raise CRMError(
+            f"Sold Properties has no distressor '{name}'. Tax delinquent is is_recent_deliquent. "
+            f"Tax lien is is_state_tax. Flags: {sorted(_SOLD_DISTRESSORS)}."
+        )
+    return code
+
+
+_SOLD_FLAG_LABEL = {
+    "is_absentee_owners": "Absentee",
+    "is_free_and_clear": "Free and clear",
+    "is_heirs_property": "Heirs",
+    "is_high_equity": "High equity",
+    "is_oos_owners": "Out of state",
+    "is_pre_probate": "Pre-probate",
+    "is_probate_properties": "Probate",
+    "is_recent_deliquent": "Tax delinquent",
+    "is_senior_homeowners": "Senior",
+    "is_state_tax": "Tax lien",
+    "is_tired_landlord": "Tired landlord",
+    "is_vacant_property": "Vacant",
+}
+
+
+def _sold_when(value: Any) -> Any:
+    if not isinstance(value, int):
+        return value
+    text = str(value)
+    if len(text) == 8 and text[:2] in ("19", "20"):
+        return f"{text[:4]}-{text[4:6]}-{text[6:]}"
+    return value
+
+
+def _sold_row(item: dict) -> dict:
+    """One Sold Properties sale. The screen's address columns. Buyer and seller names stay off."""
+    street = str(item.get("property_address") or "").strip()
+    city = str(item.get("property_city") or "").strip()
+    state = str(item.get("state") or "").strip()
+    postal = str(item.get("property_zip") or "").strip()
+    tail = " ".join(part for part in (state, postal) if part)
+    city_line = ", ".join(part for part in (city, tail) if part)
+    place = ", ".join(part for part in (street, city_line) if part)
+    flags = item.get("distressor_data") if isinstance(item.get("distressor_data"), dict) else {}
+    return {
+        "address": place,
+        "county": item.get("county"),
+        "sale_amount": _num(item.get("sale_amount")),
+        "sale_date": _sold_when(item.get("sale_date")),
+        "investor_score": _num(item.get("investor_score")),
+        "distressors": [_SOLD_FLAG_LABEL.get(key, key) for key, on in flags.items() if on is True],
+    }
+
+
+def _sold_months(months: Any, available: list[str]) -> list[str]:
+    wanted = _csv(months)
+    if not wanted:
+        return list(available)
+    picked = []
+    for month in wanted:
+        text = month + "-01" if re.fullmatch(r"\d{4}-\d{2}", month) else month
+        if text not in available:
+            raise CRMError(f"{month} is not a Sold Properties month. The route has: {', '.join(available)}.")
+        if text not in picked:
+            picked.append(text)
+    return picked
+
+
+def sold_property_query(
+    *,
+    fips: str,
+    dates: list[str],
+    months: Any = "",
+    zips: Any = "",
+    neighborhoods: Any = "",
+    property_types: Any = "",
+    exclude_property_types: Any = "",
+    distressors: Any = "",
+    equity_min: Any = None,
+    equity_max: Any = None,
+    beds_min: Any = None,
+    beds_max: Any = None,
+    baths_min: Any = None,
+    baths_max: Any = None,
+    value_min: Any = None,
+    value_max: Any = None,
+    year_built_min: Any = None,
+    year_built_max: Any = None,
+    lot_sqft_min: Any = None,
+    lot_sqft_max: Any = None,
+    in_my_records: Any = None,
+) -> dict:
+    """Query pairs for the Sold Properties routes. Raises on a filter the server would ignore."""
+    chosen = _sold_months(months, dates)
+    code = str(fips)
+    pairs: list[tuple] = [("product_type", "INVESTOR"), ("states", code[:2])]
+    applied: dict[str, Any] = {
+        "product_type": "INVESTOR",
+        "states": code[:2],
+        "dates": chosen,
+    }
+    if len(code) > 2:
+        pairs.append(("counties", code))
+        applied["counties"] = code
+    pairs += [("dates", month) for month in chosen]
+    zip_codes = _csv(zips)
+    for code in zip_codes:
+        if not re.fullmatch(r"\d{5}", code):
+            raise CRMError(f"Sold Properties zip_codes takes a 5-digit zip, not '{code}'.")
+    if zip_codes:
+        pairs += [("zip_codes", code) for code in zip_codes]
+        applied["zip_codes"] = zip_codes
+    hoods = _csv(neighborhoods)
+    if hoods:
+        pairs += [("neighborhoods", name) for name in hoods]
+        applied["neighborhoods"] = hoods
+    if _flag(in_my_records):
+        pairs.append(("is_in_my_records", "true"))
+        applied["is_in_my_records"] = True
+    advanced: dict[str, Any] = {}
+    include = [_sold_type(name) for name in _csv(property_types)]
+    exclude = [_sold_type(name) for name in _csv(exclude_property_types)]
+    if include:
+        advanced["property_type_group_include"] = include
+    if exclude:
+        advanced["property_type_group_exclude"] = exclude
+    flags = []
+    for name in _csv(distressors):
+        code = _sold_distressor(name)
+        if code not in flags:
+            flags.append(code)
+            advanced[code] = True
+    bounds = {
+        "equity_min": equity_min, "equity_max": equity_max, "beds_min": beds_min, "beds_max": beds_max,
+        "baths_min": baths_min, "baths_max": baths_max, "value_min": value_min, "value_max": value_max,
+        "year_built_min": year_built_min, "year_built_max": year_built_max,
+        "lot_sqft_min": lot_sqft_min, "lot_sqft_max": lot_sqft_max,
+    }
+    for low_name, high_name, field in _SOLD_BOUNDS:
+        low, high = _sold_number(low_name, bounds[low_name]), _sold_number(high_name, bounds[high_name])
+        if low is not None and high is not None and low > high:
+            raise CRMError(f"{low_name} is above {high_name}.")
+        if low is not None:
+            advanced[f"{field}_min"] = low
+        if high is not None:
+            advanced[f"{field}_max"] = high
+    if advanced:
+        pairs.append(("applyAllFilters", "true"))
+        pairs.append(("advanced", json.dumps(advanced, separators=(",", ":"))))
+        applied["applyAllFilters"] = True
+        applied["advanced"] = advanced
+    notes = [
+        "states is the 2-digit state FIPS, not the postal abbreviation. counties is the county FIPS.",
+        "dates repeat. zip_codes repeat and are OR. neighborhoods repeat and are OR.",
+        "Distressor flags are OR. Equity, beds, baths, value, year built, lot, and property type AND with those.",
+        "advanced filters the sales total only with applyAllFilters=true. Investor score is a result band, not a request filter.",
+    ]
+    return {"pairs": pairs, "applied": applied, "notes": notes}
+
+
+def _place_row(row: dict, names: dict | None = None, *, full: bool = False) -> dict:
+    fields = row.get("property_fields") if isinstance(row.get("property_fields"), dict) else {}
+    code = str(fields.get("code") or fields.get("zip") or "")
+    name = (fields.get("name") or fields.get("zip") or (names or {}).get(code)
+            or fields.get("neighborhood") or code)
+    metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+    brief = _metric_brief(metrics)
+    if full:
+        # Every Market Finder column for analysis; the friendly names above win.
+        renamed = {"num_investor_transactions", "median_monthly_investor_transactions", "num_transactions",
+                   "homes_on_market", "number_of_homes_sold", "median_days_on_market", "median_sale_price",
+                   "median_property_value", "median_property_rental_value", "gross_rental_yield",
+                   "market_strength_score", "num_owners", "num_renters", "total_properties"}
+        brief.update({k: _num(v) for k, v in metrics.items() if k not in renamed and _num(v) is not None})
+        brief["code"] = code
+    brief["name"] = name
+    return brief
+
+
 # Board → columns. The board list does not include columns, and walking every
 # board behind the human throttle is ~8s. One unpaced pass, reused for a minute.
 _CATALOG_TTL = 60.0
@@ -194,6 +538,8 @@ def _card_brief(row: dict) -> dict:
     """What a voice answer needs. The raw card drags the whole property blob."""
     prop = row.get("prop") if isinstance(row.get("prop"), dict) else {}
     brief = _record(prop)
+    if not prop.get("uuid"):
+        brief["uuid"] = row.get("prop_uuid") or (row.get("prop") if isinstance(row.get("prop"), str) else brief["uuid"])
     brief["card"] = row.get("uuid")
     brief["entered"] = row.get("created")
     brief["updated"] = row.get("updated")
@@ -202,12 +548,18 @@ def _card_brief(row: dict) -> dict:
 
 def _record(row: dict) -> dict:
     address, owner = row.get("address"), row.get("owner") or {}
+    location = {}
     if isinstance(address, dict):
-        address = " ".join(str(address.get(k)) for k in ("street", "city", "state", "postal_code") if address.get(k))
+        # Use the property's structured location, never the owner's mailing address.
+        location = {key: address.get(key) for key in ("street", "city", "county", "state")}
+        location["zip"] = address.get("zip5") or address.get("postal_code")
+        parts = (location["street"], location["city"], location["state"], address.get("postal_code") or location["zip"])
+        address = " ".join(str(v) for v in parts if v) if location["street"] else ""
     name = " ".join(str(owner.get(k)) for k in ("first_name", "last_name") if owner.get(k)) if isinstance(owner, dict) else ""
     out = {
         "uuid": row.get("uuid") or row.get("id"), "address": address or row.get("full_address"),
         "owner": name or (owner.get("company") if isinstance(owner, dict) else None), "status": row.get("status"),
+        **location,
     }
     for key in ("lists", "tags", "assigned_to", "hotness"):
         if row.get(key):
@@ -324,6 +676,42 @@ _MAP_FRIENDLY = frozenset({
 
 def _truthy(value: Any) -> bool:
     return value not in (False, None, "", 0, "0", "false", "False", "no", "No")
+
+
+def _hood_typed(value: Any) -> list[str]:
+    """Neighborhood names the operator said. A comma can be part of the name, so it does not split."""
+    if value is None or value == "":
+        return []
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    text = str(value).strip()
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, list):
+            return [str(item).strip() for item in parsed if str(item).strip()]
+    return [part.strip() for part in text.replace(";", "\n").split("\n") if part.strip()]
+
+
+def neighborhood_matches(typed: str, names: list[str]) -> list[str]:
+    """Autocomplete against one county's neighborhood list.
+
+    The list is GET /api/internal/market-finder/counties/neighborhoods/?fips=.
+    Those names are the Sold Properties neighborhood strings.
+    """
+    needle = _fold(typed)
+    bare = needle.split(",")[0].strip()
+    if not needle:
+        return []
+    exact = [name for name in names if _fold(name) == needle or _fold(name) == bare]
+    if exact:
+        return exact[:1]
+    starts = [name for name in names if _fold(name).startswith(needle) or (bare and _fold(name).startswith(bare))]
+    if starts:
+        return starts
+    return [name for name in names if needle in _fold(name) or (bare and bare in _fold(name))]
 
 
 def _csv_codes(existing: Any, extra: list[str]) -> str:
@@ -542,8 +930,18 @@ class CRMError(RuntimeError):
 class Account:
     """One DataSift account. Other scripts construct this and call its methods."""
 
+    @staticmethod
+    @contextmanager
+    def detail_budget(limit: int):
+        token = _DETAIL_REMAINING.set(max(0, int(limit)))
+        try:
+            yield
+        finally:
+            _DETAIL_REMAINING.reset(token)
+
     def __init__(self, throttle: Throttle | None = None) -> None:
         self._base = BASE_URLS["api"]
+        self._already_fetched: set[int] = set()
         self._throttle = throttle if throttle is not None else DEFAULT_THROTTLE
         self._cache: dict[str, list] = {}
         self._cf_schema_cache: list[dict] | None = None
@@ -555,7 +953,7 @@ class Account:
         *,
         method: str = "GET",
         body: dict | None = None,
-        params: dict | None = None,
+        params: dict | list[tuple] | None = None,
         method_override: str | None = None,
         timeout: float = 20.0,
         pace: bool = True,
@@ -587,7 +985,7 @@ class Account:
 
     # plumbing
 
-    def _call(self, method: str, path: str, *, body: Any = None, params: dict | None = None,
+    def _call(self, method: str, path: str, *, body: Any = None, params: dict | list[tuple] | None = None,
               base: str = "api", as_get: bool = False, pace: bool = True) -> Any:
         """One request. Waits out a rate limit. Retries a server error only on a read."""
         read = method == "GET" or as_get or path in READ_POSTS
@@ -618,7 +1016,7 @@ class Account:
     def _get(self, path: str, params: dict | None = None, *, pace: bool = True) -> Any:
         return self._call("GET", path, params=params, pace=pace)
 
-    def _map(self, path: str, *, method: str = "GET", body: dict | None = None, params: dict | None = None) -> Any:
+    def _map(self, path: str, *, method: str = "GET", body: dict | None = None, params: dict | list[tuple] | None = None) -> Any:
         self._throttle.wait()
         url = BASE_URLS["map"] + path
         if params:
@@ -636,14 +1034,25 @@ class Account:
                 raise DataSiftAuthError(f"DataSift rejected the API key on {method} {path}. {text}") from e
             raise CRMError(f"HTTP {e.code} on {method} {path}: {text}") from e
 
-    def _all(self, path: str, params: dict | None = None, cap: int = MAX_ROWS) -> list[dict]:
-        """Every row of a paged listing."""
+    def _all(self, path: str, params: dict | None = None, cap: int = MAX_ROWS, *, strict=False) -> list[dict]:
+        """Every row of a paged listing. Exhaustive reads must prove they got the last page."""
         rows: list[dict] = []
+        expected = None
         while len(rows) < cap:
-            payload = self._get(path, {**(params or {}), "limit": min(200, cap), "offset": len(rows)})
+            limit = min(200, cap - len(rows))
+            payload = self._get(path, {**(params or {}), "limit": limit, "offset": len(rows)})
             page = _rows(payload)
-            rows.extend(page)
             total = payload.get("count") if isinstance(payload, dict) else None
+            if strict:
+                if not isinstance(page, list) or not all(isinstance(r, dict) for r in page):
+                    raise CRMError("The catalog did not return a list.")
+                if isinstance(payload, list) and len(page) < limit:
+                    total = len(page)
+                if (type(total) is not int or not len(rows) + len(page) <= total <= cap
+                        or not page and len(rows) < total or expected is not None and total != expected):
+                    raise CRMError("The catalog is incomplete or changed while reading it.")
+                expected = total
+            rows.extend(page)
             if not page or total is None or len(rows) >= total:
                 break
         return rows[:cap]
@@ -1366,7 +1775,7 @@ class Account:
 
     # ── SiftLine ─────────────────────────────────────────────────────────────
 
-    def _board_columns(self, board: dict) -> list:
+    def _board_columns(self, board: dict, *, strict=False) -> list:
         uuid = board.get("uuid")
         columns = board.get("columns")
         if columns:
@@ -1375,8 +1784,10 @@ class Account:
             detail = self._get(f"{API}/siftline/board/{_seg(uuid)}/", pace=False)
             columns = (detail or {}).get("columns") if isinstance(detail, dict) else None
         except CRMError:
+            if strict:
+                raise
             columns = None
-        if columns:
+        if columns or strict:
             return columns
         try:  # not in the published spec, but older accounts answer here
             return _rows(self._get(
@@ -1384,6 +1795,26 @@ class Account:
             ))
         except CRMError:
             return []
+
+    def board_phases(self, name: str) -> tuple[str, list[dict]]:
+        """Resolve just this board, independent of the one-minute conversational catalog."""
+        boards = self._all(f"{API}/siftline/board/", strict=True)
+        if len({b.get("uuid") for b in boards if b.get("uuid")}) != len(boards):
+            raise CRMError("The board catalog returned missing or repeated board IDs.")
+        wanted = _fold(name)
+        matches = [b for b in boards if wanted in (_fold(b.get("title")), b.get("uuid"))]
+        if not matches:
+            matches = [b for b in boards if wanted and wanted in _fold(b.get("title"))]
+        if len(matches) != 1:
+            choices = ", ".join(str(b.get("title")) for b in matches[:8])
+            raise CRMError(f"Which board? Matches: {choices}." if matches else "No matching board. Which board title should I use?")
+        board = matches[0]
+        phases = self._board_columns(board, strict=True)
+        if (not isinstance(phases, list) or not phases or not board.get("title")
+                or not all(isinstance(c, dict) and c.get("title") and UUID.fullmatch(str(c.get("uuid"))) for c in phases)
+                or len({c["uuid"] for c in phases}) != len(phases)):
+            raise CRMError("The board's phase list could not be verified.")
+        return board["title"], _titles(phases)
 
     def column_catalog(self) -> list[dict]:
         """Boards and column titles. Cached for a minute so a second look is free."""
@@ -1407,14 +1838,14 @@ class Account:
             _catalog["ts"] = time.time()
         return out
 
-    @action("siftline", "SiftLine", "Boards and their columns. Only when they ask what boards exist.")
+    @action("siftline", "SiftLine", "Boards and their columns. Discover phases for a whole board; not a count of its cards.")
     def siftline(self) -> list[dict]:
         return self.column_catalog()
 
     @action(
         "column-cards",
         "SiftLine",
-        "Cards in one column or phase. Pass their words (cold, new leads, hot). One call. Do not call siftline first.",
+        "One page of one column. Pass a title for a single named phase, or a column UUID from board discovery.",
     )
     def column_cards(self, column_uuid: str, limit: int = 50, offset: int = 0) -> dict:
         column_uuid = self.resolve_column(column_uuid)
@@ -1424,7 +1855,7 @@ class Account:
         )
         rows = [_card_brief(r) for r in _rows(got)]
         return {
-            "count": got.get("count") if isinstance(got, dict) else len(rows),
+            "count": got.get("count") if isinstance(got, dict) else None,
             "shown": len(rows),
             "cards": rows,
         }
@@ -1462,8 +1893,9 @@ class Account:
     def tasks(self, limit: int = 100, offset: int = 0) -> dict:
         got = self._get(f"{API}/task/", {"limit": min(int(limit), 200), "offset": int(offset)})
         rows = [{"uuid": r.get("uuid"), "title": r.get("title"), "due_date": r.get("due_date"),
-                 "completed": bool(r.get("completed") or r.get("completed_at"))} for r in _rows(got)]
-        return {"count": got.get("count") if isinstance(got, dict) else len(rows), "shown": len(rows), "tasks": rows}
+                 "completed": (bool(r.get("completed_at")) if "completed_at" in r and "completed" not in r
+                               else r.get("completed") if type(r.get("completed")) is bool else None)} for r in _rows(got)]
+        return {"count": got.get("count") if isinstance(got, dict) else None, "shown": len(rows), "tasks": rows}
 
     @action("task", "Tasks", "One task")
     def task(self, task: str) -> dict:
@@ -1646,7 +2078,7 @@ class Account:
         {"lat": 90, "lon": 180}, {"lat": 90, "lon": -180}, {"lat": -90, "lon": -180},
     )
 
-    def _map_rows(self, query: dict, limit: Any, offset: Any) -> dict:
+    def _map_body(self, query: dict) -> dict:
         body = {k: v for k, v in query.items() if k in ("addresses", "polygon", "filters") and v}
         if not body:
             raise CRMError("query needs addresses, polygon, or filters.")
@@ -1656,6 +2088,25 @@ class Account:
             body.setdefault("polygon", list(self._MAP_WORLD))
             body.setdefault("filters", {})
             body.setdefault("with_boundaries", False)
+        return body
+
+    def map_query(self, query: Any) -> dict:
+        """The normalized SiftMap search, or {"pending": pick-list} when a neighborhood is ambiguous."""
+        incoming = dict(_obj(query, "query"))
+        ask = incoming.pop("ask", None)
+        if isinstance(ask, dict):
+            incoming = {**ask, **incoming}
+        pending = self._resolve_neighborhoods(incoming)
+        return {"pending": pending} if pending is not None else {"query": normalize_map_query(incoming)}
+
+    def map_page(self, query: dict, size: int, offset: int) -> dict:
+        """One raw page of a normalized SiftMap search. result_index is the 1-based first row."""
+        body = {**self._map_body(query), "size": max(1, min(int(size), 100)), "result_index": int(offset) + 1}
+        got = self._call("POST", "/properties/search/", body=body, base="map")
+        return {"total": got.get("total_results") if isinstance(got, dict) else None, "rows": _rows(got)}
+
+    def _map_rows(self, query: dict, limit: Any, offset: Any) -> dict:
+        body = self._map_body(query)
         body.update(size=max(1, min(_int(limit) or 10, 25)), result_index=max(1, (_int(offset) or 0) + 1))
         got = self._call("POST", "/properties/search/", body=body, base="map")
         keep = (
@@ -1664,11 +2115,103 @@ class Account:
             "mlsListingPrice", "latitude", "longitude", "saved", "saved_uuid", "fetched_this_period",
         )
         rows = [{k: r.get(k) for k in keep if r.get(k) is not None} for r in _rows(got)]
+        if _DETAIL_REMAINING.get() is not None:
+            for row in rows:
+                number = _int(row.get("id"))
+                if number and row.get("fetched_this_period") is True:
+                    self._already_fetched.add(number)
         return {"total": got.get("total_results"), "shown": len(rows), "properties": rows, **_filter_warning(query.get("filters"))}
 
-    @action("map-search", "SiftMap", "Nationwide count/search. Pass zip/county/state plus filters, or plain keys: absentee, senior, vacant, probate, flip, sold_within_months, property_type. Returns total. Free. Do not use map-detail to count.")
+    def _resolve_neighborhoods(self, query: dict) -> dict | None:
+        """County first, then the Pro Advanced Geography neighborhood autocomplete.
+
+        Returns a pick-list when more than one county name matches. None when the
+        query is ready to search, with filters.neighborhoods set to the exact names.
+        """
+        filters = dict(query.get("filters") or {})
+        names_in = []
+        for container in (query, filters):
+            for key in ("neighborhood", "neighborhoods"):
+                names_in.extend(_hood_typed(container.pop(key, None)))
+        if not names_in:
+            query["filters"] = filters
+            return None
+        county = str(query.get("county") or filters.get("county") or "").strip()
+        state = str(query.get("state") or filters.get("state") or "").strip().upper()
+        addresses = query.get("addresses") or []
+        if addresses:
+            if len(addresses) != 1 or not isinstance(addresses[0], dict) or addresses[0].get("type") != "county":
+                raise CRMError("Choose one county as the search area before selecting a neighborhood.")
+            area = addresses[0]
+            area_name = str(area.get("search") or "").strip()
+            area_state = str(area.get("state") or "").strip().upper()
+            if (county and area_name and _fold(county).removesuffix(" county") != _fold(area_name).removesuffix(" county")
+                    or state and area_state and state != area_state):
+                raise CRMError("The search area and neighborhood county differ. Choose one county and state.")
+            county, state = county or area_name, state or area_state
+            query.pop("addresses")  # rebuild the county area, including any ZIP narrowing
+        if not county or not state:
+            raise CRMError(
+                "Set the county on the SiftMap search first. "
+                "Advanced Geography neighborhoods only exist inside a county. "
+                "Pass county and state, then the neighborhood name."
+            )
+        found = self._finder_county(county, state)
+        rows = _finder_items(self._finder_get(f"{FINDER}/counties/neighborhoods/", {"fips": str(found["code"])}))
+        catalog = []
+        for row in rows:
+            name = str(row.get("name") or "").strip()
+            if name and name not in catalog:
+                catalog.append(name)
+        if not catalog:
+            raise CRMError(f"DataSift has no neighborhoods for {found.get('name') or county}.")
+        picked: list[str] = []
+        choices: list[str] = []
+        for name in names_in:
+            hits = neighborhood_matches(name, catalog)
+            if len(hits) == 1:
+                if hits[0] not in picked:
+                    picked.append(hits[0])
+            elif hits:
+                for hit in hits:
+                    if hit not in choices:
+                        choices.append(hit)
+            else:
+                raise CRMError(
+                    f"No neighborhood matching '{name}' in {found.get('name') or county}. "
+                    "The names are the same list Sold Properties uses."
+                )
+        if choices:
+            return {
+                "county": f"{found.get('name') or county}, {found.get('state') or state.upper()}",
+                "typed": names_in,
+                "neighborhoods": choices[:12],
+                "match_count": len(choices),
+                "note": (
+                    "County is set. These are the neighborhood names that match. "
+                    "They are the same names Sold Properties uses. Pick one and search again."
+                ),
+            }
+        filters["neighborhoods"] = json.dumps(picked)
+        filters["neighborhoods_mode"] = filters.get("neighborhoods_mode") or "include"
+        query["county"] = re.sub(r"\s+county$", "", str(found.get("name") or county), flags=re.I)
+        query["state"] = state
+        query["filters"] = filters
+        return None
+
+    @action(
+        "map-search",
+        "SiftMap",
+        "Nationwide count/search. Pass zip/county/state plus filters, or plain keys: absentee, senior, vacant, probate, flip, sold_within_months, property_type. "
+        "A neighborhood needs county and state first, then neighborhood with the start of the name. "
+        "That reads the county neighborhood list (the same names Sold Properties uses) and searches Pro Advanced Geography with the exact name. "
+        "Several matches come back as names to pick from, not a count. Returns total. Free. Do not use map-detail to count.",
+    )
     def map_search(self, query: Any, limit: int = 10, offset: int = 0) -> dict:
-        normalized = normalize_map_query(_obj(query, "query"))
+        prepared = self.map_query(query)
+        if "pending" in prepared:
+            return prepared["pending"]
+        normalized = prepared["query"]
         found = self._map_rows(normalized, limit, offset)
         found["applied"] = {
             "addresses": normalized.get("addresses") or [],
@@ -1712,35 +2255,51 @@ class Account:
         data = saved.get("filter_data") or {}
         return {"filter": saved.get("name"), **self._map_rows(_obj(data, "filter_data"), limit, offset)}
 
-    @action("map-detail", "SiftMap", "Open a SiftMap property's full details. COSTS ONE PROPERTY USAGE, or credits, unless already owned or opened this period")
+    @action("map-detail", "SiftMap", "Open SiftMap property details. One call is one pull: pass one id or a list. Under this agent's detail_opens_per_pull it opens with no confirm code. The next call starts over. COSTS ONE PROPERTY USAGE each, or credits, unless already owned or opened this period")
     def map_detail(self, property_id: Any, *, commit: bool = False) -> dict:
-        number = _int(property_id)
-        if not number or number < 1:
-            raise CRMError("property_id is the id from map-find or map-search.")
-        try:
-            usage = self.usage_left()
-        except (CRMError, DataSiftAuthError):
-            # Some Open API keys reject account/details; detail can still load.
-            usage = {"note": "Usage balance unavailable for this key; detail may still be free if already in the account."}
-        path, body = f"{API}/property-usage/view/", {"dataflik_id": number}
+        numbers = _detail_ids(property_id)
+        path, body = f"{API}/property-usage/view/", {"dataflik_id": numbers[0], "dataflik_ids": numbers}
         if not commit:
+            try:
+                usage = self.usage_left()
+            except (CRMError, DataSiftAuthError):
+                usage = {"note": "Usage balance unavailable for this key. The open still runs, and DataSift stops it if the allowance is gone and Auto-use is off."}
             return {"commit": False, "risk": "confirm", "method": "POST", "path": path, "body": body, "usage": usage,
-                    "cost": "One property usage, or credits if the allowance is gone. Free if it is already in the account "
-                            "or was opened this month: look for saved or fetched_this_period on the search result. A record added "
-                            "before January 2026 may be charged again, because it may not carry DataSift's property id."}
-        try:
-            meter = self._call("POST", path, body=body)
-        except (CRMError, DataSiftAuthError) as e:
-            # Fall through to detail when the meter endpoint rejects the key; owned rows are often free.
-            meter = {"out_of_usage": False, "note": f"usage meter skipped: {e}"}
-        if isinstance(meter, dict) and meter.get("out_of_usage") is True:
-            raise CRMError(OUT_OF_USAGE)
-        try:
-            detail = self._call("GET", f"/properties/detail/{number}/", base="map")
-        except CRMError as e:
-            raise CRMError(f"The usage was counted, but the details did not load. Opening it again this period is free. {e}") from e
-        return {"commit": True, "charged": {k: meter.get(k) for k in ("usage_consumed", "usage_used", "usage_limit", "credits_consumed", "credits_remaining", "usage_state", "note") if isinstance(meter, dict) and k in meter},
-                "detail": detail}
+                    "count": len(numbers),
+                    "cost": "One property usage each, or credits if the allowance is gone. Free if already in the account "
+                            "or opened this month. A record added before January 2026 may be charged again."}
+        remaining = _DETAIL_REMAINING.get()
+        if remaining is not None:
+            # Only a current server response can establish that a detail was already opened.
+            # A CRM UUID or a model-supplied "saved" flag is not a spending grant.
+            required = len(set(numbers) - self._already_fetched)
+            if required > remaining:
+                raise CRMError("SiftMap detail needs property usage beyond this assignment's approval. "
+                               "Ask the specialist directly and approve property usage for this pull.")
+            _DETAIL_REMAINING.set(remaining - required)
+        opened: list[dict] = []
+        last_meter: dict = {}
+        for number in numbers:
+            one = {"dataflik_id": number}
+            try:
+                meter = self._call("POST", path, body=one)
+            except (CRMError, DataSiftAuthError) as e:
+                meter = {"out_of_usage": False, "note": f"usage meter skipped: {e}"}
+            if isinstance(meter, dict) and meter.get("out_of_usage") is True:
+                done = f"Opened {len(opened)} of {len(numbers)}. " if opened else ""
+                raise CRMError(done + OUT_OF_USAGE)
+            last_meter = meter if isinstance(meter, dict) else {}
+            try:
+                detail = self._call("GET", f"/properties/detail/{number}/", base="map")
+            except CRMError as e:
+                raise CRMError(f"The usage was counted, but the details did not load. Opening it again this period is free. {e}") from e
+            if isinstance(detail, dict):
+                detail = {**detail, "id": detail.get("id") or number}
+            opened.append(detail if isinstance(detail, dict) else {"id": number, "detail": detail})
+        charged = {k: last_meter.get(k) for k in ("usage_consumed", "usage_used", "usage_limit", "credits_consumed", "credits_remaining", "usage_state", "note") if k in last_meter}
+        if len(opened) == 1:
+            return {"commit": True, "charged": charged, "detail": opened[0]}
+        return {"commit": True, "count": len(opened), "charged": charged, "details": [_detail_brief(row) for row in opened]}
 
     @action("add-from-map", "SiftMap", "Add SiftMap properties to the account. COSTS USAGE, or credits; the preview shows the quote")
     def add_from_map(self, ids: Any, lists: Any = None, tags: Any = None, *, commit: bool = False) -> dict:
@@ -1803,6 +2362,353 @@ class Account:
     def activity(self, limit: int = 20) -> list[dict]:
         return _rows(self._get(f"{API}/activity/", {"limit": min(int(limit), 100), "ordering": "-created"}))
 
+    # ── Market Finder and Sold Properties ────────────────────────────────────
+    # Routes: developers.datasift.ai Market Map, Buy Box, Sold Properties.
+    # Query names are not in the spec (parameters: []). They are the ones the
+    # app sends, proven on this key: county is fips, a page is offset+limit,
+    # a buy-box bound is the same key twice, a sold month is dates repeated.
+
+    def _finder_get(self, path: str, params: dict | None = None) -> Any:
+        return self._call("GET", path, params=params or None, pace=False)
+
+    def _finder_pairs(self, path: str, pairs: list[tuple]) -> Any:
+        qs = urllib.parse.urlencode(pairs)
+        return self.request(f"{path}?{qs}" if qs else path, pace=False)
+
+    def _finder_state(self, state: str) -> dict:
+        raw = str(state or "").strip()
+        wanted = raw.upper()
+        rows = _finder_items(self._finder_get(f"{FINDER}/states/", {}))
+        match = next(
+            (r for r in rows if str(r.get("abbreviation") or "").upper() == wanted or str(r.get("name") or "").casefold() == raw.casefold()),
+            None,
+        )
+        if not match or not match.get("code"):
+            raise CRMError(f"DataSift has no state {state}.")
+        return match
+
+    def _finder_county(self, county: str, state: str) -> dict:
+        state = str(state or "").strip().upper()
+        if len(state) != 2:
+            raise CRMError("Name the state as two letters, like NC.")
+        wanted = re.sub(r"\s+county$", "", str(county or "").strip(), flags=re.I).casefold()
+        if not wanted:
+            raise CRMError("Name the county.")
+        rows = _finder_items(self._finder_get(f"{FINDER}/counties/", {"state": state}))
+        match = next((r for r in rows if re.sub(r"\s+county$", "", str(r.get("name") or ""), flags=re.I).casefold() == wanted), None)
+        if not match or not match.get("code"):
+            raise CRMError(f"DataSift has no county named {county} in {state}.")
+        return match
+
+    def _finder_places(self, fips: str, group: str, names: dict | None = None, *, strict=False,
+                       full=False) -> tuple[list[dict], int | None]:
+        rows: list[dict] = []
+        total = None
+        offset = 0
+        while offset < 600:
+            page = self._finder_get(f"{FINDER}/paginated/", {"fips": fips, "geo_group": group, "offset": offset, "limit": 100})
+            if not isinstance(page, dict) or not isinstance(page.get("data"), list):
+                break
+            if strict and (type(page.get("total")) is not int or total is not None and page["total"] != total
+                           or not all(isinstance(r, dict) for r in page["data"])
+                           or offset + len(page["data"]) > page["total"]):
+                raise CRMError("Market Finder did not return a stable geography count.")
+            if total is None and isinstance(page.get("total"), int):
+                total = page["total"]
+            batch = page["data"]
+            rows.extend(r for r in batch if isinstance(r, dict))
+            offset += len(batch)
+            if not batch or (total is not None and offset >= total):
+                break
+        ranked = sorted((_place_row(r, names, full=full) for r in rows),
+                        key=lambda r: (-(r.get("investor_transactions") or 0), str(r.get("name") or "")))
+        return ranked, total
+
+    def zip_activity(self, county: str, state: str, *, sold: bool, last_months: int | None = None,
+                     months=None, filters: dict | None = None) -> dict:
+        """Full ZIP universe for an assignment. Never use the top-N display or count address rows as investors."""
+        found = self._finder_county(county, state)
+        fips = str(found["code"])
+        if not re.fullmatch(r"[0-9]{5}", fips):
+            raise CRMError("The county lookup did not return a county FIPS.")
+        scope = {"county": found["name"], "state": state.upper(), "fips": fips}
+        places, total = self._finder_places(fips, "zip", strict=True, full=not sold)
+        zips = [str(p.get("name") or "").strip() for p in places]
+        if (not total or len(set(zips)) != total or len(places) != total
+                or any(not re.fullmatch(r"[0-9]{5}", z) for z in zips)):
+            raise CRMError(f"Could not verify the county ZIP list ({len(set(zips))} unique of {total}).")
+        scope["zip_count"] = total
+        if not sold:
+            if months or filters or last_months not in (None, 6):
+                raise CRMError("Market Finder uses its own six-month window. Use Sold Properties for custom dates.")
+            scope.update(window="Market Finder: last six completed months", last_months=6)
+            return {"scope": scope, "rows": [dict(zip=z, **{k: v for k, v in p.items() if k not in ("name", "code")})
+                                             for z, p in zip(zips, places, strict=True)]}
+        if total > 200:
+            raise CRMError(f"County has {total} ZIPs, beyond the 200 ZIP verification limit. No partial ranking.")
+        if {"zips", "zip_codes", "months", "dates", "fips", "state", "county"} & set(filters or {}):
+            raise CRMError("The comparison must use the entire county and the same dates for every ZIP.")
+        query = self._sold_window(fips, scope, last_months, months, filters)
+
+        def investor_count(pairs):
+            # Repeated dates and a single zip_codes pair. Use normal pacing and read retries for fan-out.
+            payload = self._call("GET", f"{FINDER}/back-testing/conversion/", params=pairs)
+            selected = payload.get("selectedTotals") if isinstance(payload, dict) else None
+            count = selected.get("investorTransactions") if isinstance(selected, dict) else None
+            if type(count) not in (float, int) or count < 0 or isinstance(count, float) and not count.is_integer():
+                raise CRMError("Sold Properties returned no verified investor transaction count.")
+            return int(count)
+
+        county_total = investor_count(query["pairs"])
+        rows = []
+        for code in zips:
+            count = investor_count([*query["pairs"], ("zip_codes", code)])
+            rows.append({"zip": code, "investor_transactions": count})
+        actual = sum(row["investor_transactions"] for row in rows)
+        if actual != county_total:
+            raise CRMError(f"Sold Properties ZIP totals ({actual}) do not match the county ({county_total}). No rank verified.")
+        scope["investor_transactions"] = county_total
+        return {"scope": scope, "rows": rows}
+
+    def _sold_window(self, fips: str, scope: dict, last_months: int | None, months, filters: dict | None) -> dict:
+        """The Sold Properties query for exactly these months. Updates scope with the months used."""
+        available = self._finder_get(f"{FINDER}/back-testing/filters/", {"product_type": "INVESTOR"})
+        dates = available.get("dates") if isinstance(available, dict) else None
+        if not isinstance(dates, list) or not dates or not all(
+            isinstance(d, str) and re.fullmatch(r"\d{4}-(?:0[1-9]|1[012])-01", d) for d in dates
+        ):
+            raise CRMError("Sold Properties did not return a usable month list.")
+        dates = sorted(set(dates))
+        if last_months is not None:
+            if months or type(last_months) is not int or not 1 <= last_months <= len(dates):
+                raise CRMError(f"Choose exact months or a lookback within the {len(dates)} available months.")
+            months = dates[-last_months:]
+            indices = [int(d[:4]) * 12 + int(d[5:7]) for d in months]
+            if indices[-1] - indices[0] + 1 != last_months:
+                raise CRMError("Sold Properties is missing a month inside the requested window.")
+        query = sold_property_query(fips=fips, dates=dates, months=months, **(filters or {}))
+        chosen = sorted(query["applied"]["dates"])
+        scope.update(months=chosen, filters=filters or {})
+        # An equally long but older set of explicit dates is not the latest N months.
+        indices = [int(d[:4]) * 12 + int(d[5:7]) for d in chosen]
+        if chosen == dates[-len(chosen):] and indices[-1] - indices[0] + 1 == len(chosen):
+            scope["last_months"] = len(chosen)
+        return query
+
+    def neighborhood_activity(self, county: str, state: str) -> dict:
+        """Every Market Finder neighborhood in a county, with every metric column."""
+        found = self._finder_county(county, state)
+        fips = str(found["code"])
+        hood_list = _finder_items(self._finder_get(f"{FINDER}/counties/neighborhoods/", {"fips": fips}))
+        names = {str(r.get("code") or r.get("id")): str(r.get("name"))
+                 for r in hood_list if (r.get("code") or r.get("id")) and r.get("name")}
+        places, total = self._finder_places(fips, "neighborhood", names, strict=True, full=True)
+        codes = [p.get("code") for p in places]
+        if not total or len(places) != total or len(set(codes)) != total:
+            raise CRMError(f"Could not verify the county neighborhood list ({len(set(codes))} unique of {total}).")
+        scope = {"county": found["name"], "state": state.upper(), "fips": fips, "neighborhood_count": total,
+                 "window": "Market Finder: last six completed months", "last_months": 6}
+        return {"scope": scope, "rows": [{"neighborhood": p["name"], **{k: v for k, v in p.items() if k != "name"}}
+                                         for p in places]}
+
+    def sold_table(self, county: str, state: str, *, last_months: int | None = None, months=None,
+                   filters: dict | None = None, cap: int = MAX_ROWS) -> dict:
+        """Every Sold Properties sale row (the address table) for a county and window. Raw rows, all pages."""
+        found = self._finder_county(county, state)
+        fips = str(found["code"])
+        if {"months", "dates", "fips", "state", "county"} & set(filters or {}):
+            raise CRMError("Pass months or last_months beside filters, not inside them.")
+        scope = {"county": found["name"], "state": state.upper(), "fips": fips}
+        query = self._sold_window(fips, scope, last_months, months, filters)
+        rows: list[dict] = []
+        total, page, seen = None, 1, set()
+        while total is None or len(rows) < total:
+            got = self._finder_pairs(f"{FINDER}/back-testing/properties/", [*query["pairs"], ("limit", 500), ("page", page)])
+            items = got.get("items") if isinstance(got, dict) else None
+            count = got.get("total") if isinstance(got, dict) else None
+            if type(count) is not int or not isinstance(items, list) or total is not None and count != total:
+                raise CRMError("Sold Properties did not return a stable sale count.")
+            total = count
+            if total > cap:
+                raise CRMError(f"{total} sales is over the {cap}-row limit. Narrow the months or filters.")
+            if not items and len(rows) < total:
+                raise CRMError(f"Sold Properties stopped at {len(rows)} of {total} sales.")
+            for item in items:
+                key = item.get("transaction_id") if isinstance(item, dict) else None
+                if key is None or key in seen:
+                    raise CRMError("Sold Properties repeated or omitted a sale ID.")
+                seen.add(key)
+                rows.append(item)
+            page += 1
+        scope["sales"] = total
+        return {"scope": scope, "rows": rows}
+
+    @action("market-finder", "Market Finder", "County market health: investor sales, prices, DOM, inventory, strength, top zips and neighborhoods, and the recommended buy box match. Not doors per deal. Not a SiftMap count.")
+    def market_finder(self, county: str, state: str, top: int = 8) -> dict:
+        found = self._finder_county(county, state)
+        fips = str(found["code"])
+        show = max(1, min(_int(top) or 8, 25))
+        summary = self._finder_get(f"{FINDER}/metrics/", {"fips": fips})
+        types = _finder_items(self._finder_get(f"{FINDER}/metrics/property-types/", {"fips": fips}))
+        zips, zip_total = self._finder_places(fips, "zip")
+        hood_list = _finder_items(self._finder_get(f"{FINDER}/counties/neighborhoods/", {"fips": fips}))
+        names = {str(r.get("code") or r.get("id")): str(r.get("name")) for r in hood_list if (r.get("code") or r.get("id")) and r.get("name")}
+        hoods, hood_total = self._finder_places(fips, "neighborhood", names)
+        buy_box: dict = {}
+        try:
+            recs = _finder_items(self._finder_get(f"{FINDER}/buy-box/recommendations/", {"fips": fips}))
+            rec = recs[0] if recs else {}
+            pairs = [("fips", fips)]
+            bounds = {}
+            for key, low, high in (
+                ("year_built", "year_built_low", "year_built_high"),
+                ("property_value", "property_value_low", "property_value_high"),
+                ("bedrooms_count", "bedrooms_count_low", "bedrooms_count_high"),
+                ("bath_count", "bath_count_low", "bath_count_high"),
+                ("living_area_sqft", "living_area_sqft_low", "living_area_sqft_high"),
+            ):
+                if rec.get(low) is None or rec.get(high) is None:
+                    continue
+                pairs.append((key, rec[low]))
+                pairs.append((key, rec[high]))
+                bounds[key] = [_num(rec[low]), _num(rec[high])]
+            match = self._finder_pairs(f"{FINDER}/buy-box/metrics/", pairs) if len(pairs) > 1 else {}
+            buy_box = {
+                "ranges": bounds,
+                "match_percent": None if not isinstance(match, dict) else match.get("buyBoxMatch"),
+                "properties": None if not isinstance(match, dict) else _num(match.get("totalCount")),
+                "investor_properties": None if not isinstance(match, dict) else _num(match.get("investorCount")),
+            }
+        except CRMError as exc:
+            buy_box = {"note": str(exc)}
+        return {
+            "product": "Market Finder",
+            "market": f"{found.get('name')}, {found.get('state') or state.upper()}",
+            "fips": fips,
+            "window": "DataSift's market window (investor transactions are the last six completed months)",
+            "summary": _metric_brief(summary if isinstance(summary, dict) else {}),
+            "property_types": [_type_brief(r) for r in types],
+            "zip_count": zip_total if zip_total is not None else len(zips),
+            "zips": zips[:show],
+            "neighborhood_count": hood_total if hood_total is not None else len(hoods),
+            "neighborhoods": hoods[:show],
+            "buy_box": buy_box,
+            "not_doors_per_deal": "Buy box match_percent is the share of this county inside the recommended ranges. Doors per deal is the doors_to_deal skill.",
+        }
+
+    @action(
+        "sold-properties",
+        "Sold Properties",
+        "Investor-sale back-test. Filters: months, zips, neighborhoods, property_types, exclude_property_types, "
+        "distressors (OR), equity_min/max, beds_min/max, baths_min/max, value_min/max, year_built_min/max, "
+        "lot_sqft_min/max, in_my_records. Leave county blank for the whole state. Returns totals, score bands, "
+        "and sale rows with the property address. Buyer and seller names are not included. "
+        "Score bands are a result, not a request filter.",
+    )
+    def sold_properties(
+        self,
+        state: str,
+        county: str = "",
+        zips: str = "",
+        neighborhoods: str = "",
+        months: str = "",
+        property_types: str = "",
+        exclude_property_types: str = "",
+        distressors: str = "",
+        equity_min: Any = None,
+        equity_max: Any = None,
+        beds_min: Any = None,
+        beds_max: Any = None,
+        baths_min: Any = None,
+        baths_max: Any = None,
+        value_min: Any = None,
+        value_max: Any = None,
+        year_built_min: Any = None,
+        year_built_max: Any = None,
+        lot_sqft_min: Any = None,
+        lot_sqft_max: Any = None,
+        in_my_records: Any = None,
+        top: Any = None,
+    ) -> dict:
+        county_name = re.sub(r"\s+county$", "", str(county or "").strip(), flags=re.I)
+        if county_name and county_name.casefold() not in {"all", "any", "statewide", "state"}:
+            try:
+                found = self._finder_county(county, state)
+            except CRMError as exc:
+                state_row = self._finder_state(state)
+                labels = {
+                    str(state_row.get("name") or "").casefold(),
+                    str(state_row.get("abbreviation") or "").casefold(),
+                }
+                if county_name.casefold() not in labels:
+                    raise exc
+                found = state_row
+        else:
+            found = self._finder_state(state)
+        fips = str(found["code"])
+        filters = self._finder_get(f"{FINDER}/back-testing/filters/", {"product_type": "INVESTOR"})
+        dates = filters.get("dates") if isinstance(filters, dict) else None
+        if not isinstance(dates, list) or not dates:
+            raise CRMError("Sold Properties did not return its months.")
+        query = sold_property_query(
+            fips=fips, dates=list(dates), months=months, zips=zips, neighborhoods=neighborhoods,
+            property_types=property_types, exclude_property_types=exclude_property_types, distressors=distressors,
+            equity_min=equity_min, equity_max=equity_max, beds_min=beds_min, beds_max=beds_max,
+            baths_min=baths_min, baths_max=baths_max, value_min=value_min, value_max=value_max,
+            year_built_min=year_built_min, year_built_max=year_built_max,
+            lot_sqft_min=lot_sqft_min, lot_sqft_max=lot_sqft_max, in_my_records=in_my_records,
+        )
+        pairs = query["pairs"]
+        conversion = self._finder_pairs(f"{FINDER}/back-testing/conversion/", pairs)
+        insights = self._finder_pairs(f"{FINDER}/back-testing/insights/", pairs)
+        selected = conversion.get("selectedTotals") if isinstance(conversion, dict) else None
+        monthly = conversion.get("monthly") if isinstance(conversion, dict) else None
+        bands = {}
+        if isinstance(insights, list):
+            for cat in insights:
+                if isinstance(cat, dict) and cat.get("category"):
+                    bands[str(cat["category"])] = [
+                        {"label": b.get("label"), "count": _num(b.get("count")), "percentage": b.get("percentage")}
+                        for b in (cat.get("buckets") or []) if isinstance(b, dict)
+                    ]
+        totals = selected if isinstance(selected, dict) else {}
+        show = max(1, min(_int(top) or 8, 25))
+        page = self._finder_pairs(f"{FINDER}/back-testing/properties/", [*pairs, ("limit", show), ("page", 1)])
+        items = page.get("items") if isinstance(page, dict) else []
+        return {
+            "product": "Sold Properties",
+            "market": (
+                f"{found.get('name')}, {found.get('state') or state.upper()}"
+                if len(fips) > 2
+                else str(found.get("name") or state.upper())
+            ),
+            "fips": fips,
+            "months": query["applied"]["dates"],
+            "filters": {"applied": query["applied"], "notes": query["notes"]},
+            "totals": {
+                "sales": _num(totals.get("totalTransactions")),
+                "investor_sales": _num(totals.get("investorTransactions")),
+                "already_on_datasift_list": _num(totals.get("inOurListTransactions")),
+                "list_hit_rate": totals.get("conversionRate"),
+            },
+            "monthly": [
+                {
+                    "month": row.get("month"),
+                    "sales": _num(row.get("totalTransactions")),
+                    "investor_sales": _num(row.get("investorTransactions")),
+                    "already_on_datasift_list": _num(row.get("inOurListTransactions")),
+                    "list_hit_rate": row.get("conversionRate"),
+                }
+                for row in (monthly or []) if isinstance(row, dict)
+            ],
+            "investor_score": bands.get("investor_score") or [],
+            "sale_count": _num(page.get("total")) if isinstance(page, dict) else None,
+            "sales": [_sold_row(row) for row in items if isinstance(row, dict)][:show],
+            "distressors": bands.get("distressors") or [],
+            "bands": {k: v for k, v in bands.items() if k not in ("investor_score", "distressors")},
+            "read_this": "Answer from totals.investor_sales, investor_score, distressors, and sales. Those are the Sold Properties cards, top patterns, and address table. Do not offer Doors to Deal unless they asked for doors per deal.",
+        }
+
     # ── Anything else DataSift publishes ─────────────────────────────────────
 
     @action("api-search", "Any other API call", "Find a published DataSift route by words, like 'task recurrence'")
@@ -1834,7 +2740,15 @@ class Account:
 
     # ── run an action by name ────────────────────────────────────────────────
 
-    def run(self, name: str, args: dict | None = None, *, commit: bool = False, confirm: str = "") -> Any:
+    def run(
+        self,
+        name: str,
+        args: dict | None = None,
+        *,
+        commit: bool = False,
+        confirm: str = "",
+        detail_opens_per_pull: int | None = None,
+    ) -> Any:
         """Run an action. A risky write needs commit and the confirm code from its own preview."""
         if name == "help":
             area = _fold((args or {}).get("area"))
@@ -1852,13 +2766,32 @@ class Account:
         method = getattr(self, spec["method"])
         if not spec["write"]:
             return method(**args)
+        # One map-detail call is one pull. Under the agent's cap it opens now.
+        # The next call gets its own cap. This is not a balance that runs down.
+        if name == "map-detail":
+            cap = DEFAULT_DETAIL_OPENS_PER_PULL if detail_opens_per_pull is None else max(0, int(detail_opens_per_pull))
+            count = len(_detail_ids((args or {}).get("property_id")))
+            if count <= cap:
+                opened = method(**args, commit=True)
+                if isinstance(opened, dict):
+                    opened["opened_without_confirm"] = True
+                    opened["pull_limit"] = cap
+                return opened
         plan = method(**args, commit=False)
         if not isinstance(plan, dict) or "risk" not in plan:
             return plan  # api-call on a read
         if plan["risk"] == "confirm":
             plan["confirm_code"] = _confirm_code(plan)
-            plan["next"] = ("Show the operator exactly what this does and ask them to reply with the confirm code. "
-                            "Then send the same call with commit true and confirm set to that code.")
+            if name == "map-detail":
+                cap = DEFAULT_DETAIL_OPENS_PER_PULL if detail_opens_per_pull is None else max(0, int(detail_opens_per_pull))
+                count = plan.get("count") or len(_detail_ids((args or {}).get("property_id")))
+                plan["next"] = (
+                    f"This pull is {count} properties. This agent opens up to {cap} per pull with no code, "
+                    "and the next pull starts over. Reply with the confirm code to open this larger pull."
+                )
+            else:
+                plan["next"] = ("Show the operator exactly what this does and ask them to reply with the confirm code. "
+                                "Then send the same call with commit true and confirm set to that code.")
             if not commit:
                 return plan
             if str(confirm).strip() != plan["confirm_code"]:

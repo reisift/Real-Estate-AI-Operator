@@ -27,6 +27,9 @@ Design mail, pick records, schedule the sends and track delivery without leaving
 - A returned piece is a lead on a wrong address. Tag it Return Mail and look for a better one.
 - Prices depend on the piece and your plan. Check the campaign screen before you send.
 
+## For the AI team
+There is no mail action. Do not send a postcard or a letter. Building the list is `preset-count` or `map-search`. Whether a campaign finished is `activity`.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 

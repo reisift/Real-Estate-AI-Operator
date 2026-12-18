@@ -40,6 +40,9 @@ Connect these in Settings > Integrations. For many of them, DataSift support wil
 - Results only help if they come back. Check that dispositions are updating phone statuses.
 - A connected dialer doesn't make a call legal. Register your numbers and scrub Do Not Call lists.
 
+## For the AI team
+Connecting a phone or a dialer is a settings screen. `calls` only counts calls already logged. There is no click-to-call, SMS, or dialer action. The client refuses those routes.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 

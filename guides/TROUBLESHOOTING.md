@@ -20,7 +20,10 @@ First move for anything: paste the error into your AI assistant and say "fix thi
 | Bot shows offline | The gateway isn't running (`python -m app.gateway`), or that bot's token in `.env` is wrong. Reset the token in the Developer Portal and paste it again. |
 | Bot is online but never replies | Turn on **Message Content Intent** for that bot (Developer Portal → Bot), and make sure the bot was invited to that channel with **Read Message History**. |
 | Only some employees introduce themselves on `hello world` | The missing ones have no token in `.env`, or weren't invited to the team chat. |
-| Nobody answers in a channel | It isn't in `channels.yaml` or anyone's `channel:`, so it's ignored on purpose ([`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md)). Shared channel: the first listed employee with a token must be able to see it. |
+| Nobody answers in a channel | Check `channels.yaml` and the employee's `channel:` ([channel guide](HOW_TO_SET_UP_CHANNELS.md)). Give each listed bot permission to view and send. For a thread also allow sending in threads. |
+| Bot online but missing from voice | Bots wait for invitations. Enter a voice room and type `Atlas, join me on voice` in the text channel. If a bot restarted, invite it again. |
+| Want to change which spoken replies appear in chat? | Say `chat copies on`, `chat copies off` or `chat copies status`. You can also type it in the inviting channel or thread while in voice. Each new conversation starts with copies off. |
+| A voice answer stopped | Say `say that again` to hear it without rerunning a lookup. Check the inviting channel for reports and files. `Stop talking` cuts speech, not the job. A new room doesn't pick up queued audio after a move. |
 | Roma's CSV doesn't show up | The Roma bot needs **Attach Files** in `#roma`. |
 | `PrivilegedIntentsRequired` / "requesting privileged intents" in the terminal | Message Content Intent is off on one of the bots. Turn it on in the Developer Portal → Bot. |
 
@@ -49,7 +52,7 @@ First move for anything: paste the error into your AI assistant and say "fix thi
 | You see | Fix |
 |---|---|
 | `fly deploy`: app not found / not authorized | The app name in `fly.toml` (or after `-a`) isn't one you created, or it's still `your-app-name`. Change `app =` in `fly.toml` to yours ([`MAKE_IT_YOURS.md`](MAKE_IT_YOURS.md)) and run `fly apps create <your-name>`. |
-| Worker logs: `relation "tasks" does not exist` | `supabase/schema.sql` was never run. Ask your AI: "Run supabase/schema.sql on my Supabase project." |
+| Worker logs: missing `tasks`, `conversation_id` or `available_at` | The schema is missing or outdated. Review the [shared-work upgrade](HOW_TO_DEPLOY_TO_THE_CLOUD.md#existing-installations-shared-work-upgrade) before starting new workers. |
 | Roma's report never posts on Fly | Check that the worker machine is running (`fly status`), that `/health` lists Roma's schedule, and that the `kv_state` table exists (it's in `schema.sql`). |
 | Supabase or Fly MCP shows "needs auth" or "failed" | Sign in again: `/mcp` → Authenticate (Claude Code), or Settings → Tools & MCP (Cursor). Then restart the editor. |
 | The AI can't see your Supabase project | You picked the wrong organization when signing in. Disconnect and sign in again, choosing the org your project is in. |
@@ -66,6 +69,6 @@ First move for anything: paste the error into your AI assistant and say "fix thi
 
 ## Checking what's live
 
-- **On your computer:** the terminal running the gateway prints every message and error.
-- **On Fly:** `curl https://<your-app>.fly.dev/health` lists the employees, their skills, schedules, and which keys and bots are loaded. `fly logs -a <your-app>` shows errors.
+- **On your computer:** the gateway logs connections and errors.
+- **On Fly:** `/health` shows configuration, not live connections. In `fly logs -a <your-app>`, look for an individual `connected; voice by invitation` per bot. Compare `loop_lag_ms`, `gateway_rtt_ms` and `audio_depth` when speech stalls. Check the `chat` VM's memory and restart count if several disappear together.
 - **Run Roma's report now instead of waiting:** `python scripts/run_schedule_now.py roma lead-management-kpi-qa`. It takes a few minutes on a large account.

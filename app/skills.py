@@ -11,6 +11,7 @@ import importlib.util
 import json
 import re
 import sys
+import threading
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,7 +20,7 @@ from typing import Callable
 
 import yaml
 
-from . import privacy, state
+from . import config, privacy, state
 from .registry import Agent, load_agents
 
 MAX_RESULT_CHARS = 40_000
@@ -43,11 +44,9 @@ def skill_frontmatter(agent: Agent, skill: str) -> dict:
 
 
 def skill_models(agent: Agent, skill: str) -> list[str]:
-    """Model chain for the rest of a turn once this skill runs: primary, then fallback,
-    then the agent's Anthropic default. Set by A/B test (reference/models.md)."""
+    """The A/B winner, then only the current Sonnet. Never replay a retired fallback."""
     model = (skill_frontmatter(agent, skill).get("model") or {}) if skill else {}
-    chain = [m for m in (model.get("primary"), model.get("fallback"), agent.model_spec) if m]
-    return list(dict.fromkeys(chain))
+    return list(dict.fromkeys((config.model_spec(model.get("primary")), config.model_spec())))
 
 
 def is_routed(agent: Agent, skill: str) -> bool:
@@ -80,6 +79,7 @@ def active_skills(agent: Agent, *, require_routing: bool = True) -> list[str]:
 
 
 _modules: dict[Path, ModuleType] = {}
+_imports = threading.RLock()
 
 
 def _module_name(path: Path) -> str:
@@ -101,6 +101,12 @@ def _park_script_dir(folder: str) -> None:
 
 
 def _load_module(path: Path) -> ModuleType:
+    # Multiple assignments can load adapters concurrently. sys.path is process-wide.
+    with _imports:
+        return _import_script(path)
+
+
+def _import_script(path: Path) -> ModuleType:
     """Load a skill script the way `python script.py` would.
 
     importlib does not put the script's folder on sys.path, so `import helper`
@@ -282,26 +288,35 @@ def _lead_kpi_qa(agent: Agent) -> Tool:
 
 def _account_ops(agent: Agent) -> Tool:
     ops = _load_module(agent.skills_dir / "datasift-account" / "scripts" / "account_ops.py")
-    # Tools are rebuilt for each message, so a code shown here was never seen by the operator yet.
-    shown_this_turn: set[str] = set()
 
     def run(args: dict) -> dict:
         action = (args.get("action") or "").strip()
         if not action:
             return {"ok": False, "exit_code": 1, "error": "Name the action. Use help to see them."}
-        confirm = str(args.get("confirm") or "").strip()
-        if confirm and confirm in shown_this_turn:
-            return {"ok": False, "exit_code": 1,
-                    "error": "Nothing was sent. Show the operator this preview and its code, then stop. "
-                             "They have to reply with the code themselves."}
+        if args.get("commit") or args.get("confirm"):
+            return {"ok": False, "exit_code": 4,
+                    "error": "Nothing was sent. Shared account access can read and preview, never commit a CRM change."}
         values = args.get("args") or {}
         if isinstance(values, str):
             values = json.loads(values)
-        if not isinstance(values, dict) or {"action", "commit", "confirm"} & set(values):
+        if not isinstance(values, dict) or {"action", "commit", "confirm", "detail_opens_per_pull"} & set(values):
             return {"ok": False, "exit_code": 1,
-                    "error": "args is an object of the action's own values. action, commit, and confirm go beside it."}
-        out = ops.run(action, commit=args.get("commit") or False, confirm=confirm, **values)
-        shown_this_turn.update(re.findall(r'(?:confirm_code": "|Code: )([0-9a-f]{6})', json.dumps(out, default=str)))
+                    "error": "Pass only the action's own values in args. Access limits cannot be overridden."}
+        out = ops.run(
+            action,
+            commit=False,
+            detail_opens_per_pull=getattr(agent, "detail_opens_per_pull", 1000),
+            **values,
+        )
+        if out.get("exit_code") == 2:
+            out["error"] = "DataSift rejected account access."
+        elif not out.get("ok") and re.search(r"HTTP \d+|Network error", str(out.get("error"))):
+            out["error"] = "DataSift did not return a usable response. No result verified."
+        plan = out.get("result")
+        if isinstance(plan, dict) and plan.get("commit") is False and "risk" in plan:
+            plan.pop("confirm_code", None)
+            plan["next"] = ("Over the configured usage limit. No detail opened." if action == "map-detail"
+                            else "Preview only. Only an installed specialist skill can perform a write.")
         return out
 
     return Tool(
@@ -310,8 +325,12 @@ def _account_ops(agent: Agent) -> Tool:
         schema={
             "name": "datasift_account",
             "description": (
-                "Read or change the operator's DataSift account. A [write] only previews until commit is true. "
+                "Read the operator's DataSift account. A [write] only previews; this tool cannot commit CRM changes. "
                 "? marks an optional value. Records, lists, tags, presets, and boards can be named by title or address. "
+                f"map-detail: one call may open up to {getattr(agent, 'detail_opens_per_pull', 1000)} properties with no confirm code. "
+                "Pass every id in that pull as property_id. The next call starts over. "
+                "Never split a larger pull to bypass that limit. Out of monthly usage still stops the pull "
+                "unless Auto-use credits is on in Settings, then Credits. "
                 "Actions by area:\n" + ops.menu()
             ),
             "input_schema": {
@@ -319,9 +338,8 @@ def _account_ops(agent: Agent) -> Tool:
                 "properties": {
                     "action": {"type": "string", "description": "One action from the list, or help"},
                     "args": {"type": "object", "description": "The action's values, by name"},
-                    "commit": {"type": "boolean", "description": "Send a write the operator agreed to. Omit it to preview."},
-                    "confirm": {"type": "string", "description": "The code the operator replied with, for a write that needs one"},
                 },
+                "additionalProperties": False,
                 "required": ["action"],
             },
         },
@@ -367,7 +385,7 @@ def _doors_to_deal(agent: Agent) -> Tool:
 
 
 def _posted_block(result: dict) -> dict:
-    """Discord shows the message-board note once. The model adds one sentence, not a second copy."""
+    """Keep the actual evidence for the owner even when Discord shows a compact note."""
     if not isinstance(result, dict) or result.get("ok") is False:
         return result
     note = result.get("board_note") or result.get("_attach_text")
@@ -376,7 +394,7 @@ def _posted_block(result: dict) -> dict:
     posted = bool((result.get("note_write") or {}).get("commit"))
     if posted:
         where = " and it is on the record message board"
-    elif result.get("note_write") is None:
+    elif "note_write" in result and result["note_write"] is None:
         where = ". There is no CRM record, so it was not posted to a message board"
     else:
         where = ". It was not written to the message board"
@@ -384,6 +402,14 @@ def _posted_block(result: dict) -> dict:
         "ok": True,
         "address": result.get("address"),
         "posted_to_message_board": posted,
+        "findings": {k: result[k] for k in (
+            "crm_uuid", "property_id", "subject", "arv", "as_is", "wholesale", "market",
+            "usable_count", "thin_market", "caveats", "charged", "recommended",
+            "recommended_base", "recommended_buffered", "capex", "capex_costs", "capex_sources",
+            "interior_plus_capex_add_on", "scenarios", "flags", "rehab_plan", "arv_source",
+            "listings", "dom", "size_adjustment", "comp_analysis", "disclosure", "signals",
+            "estimate_kind", "custom_sow", "search",
+        ) if k in result},
         "note": (
             "The block under your reply is the message-board note"
             f"{where}. Your whole reply is ONE sentence, under 200 characters. "
@@ -401,18 +427,12 @@ def _real_estate_comping(agent: Agent) -> Tool:
         if not address:
             return {"ok": False, "exit_code": 1, "error": "Pass an address."}
         comps = _load_module(script)
-        # Standalone Discord runs post a note when the operator confirms (--commit paths).
-        # Playbook passes post_note=false so only the underwrite summary hits the board.
-        post_note = args.get("post_note")
-        if post_note is None:
-            post_note = True
-        post_note = bool(post_note)
-        return _posted_block(comps.run_safely(
-            address,
-            post_note=post_note,
-            commit_map=bool(args.get("commit_map")),
-            commit_note=post_note,
-        ))
+        post_note = args.get("post_note") is True and args.get("commit_note") is True
+        commit_map = args.get("commit_map") is True
+        with comps.Account.detail_budget(agent.detail_opens_per_pull if commit_map else 0):
+            return _posted_block(comps.run_safely(
+                address, post_note=post_note, commit_map=commit_map, commit_note=post_note,
+            ))
 
     return Tool(
         name="real_estate_comping",
@@ -423,8 +443,8 @@ def _real_estate_comping(agent: Agent) -> Tool:
                 "Comps for one address via DataSift SiftMap: ARV (flip resales), wholesale buy "
                 "anchor (flip/wholesale/wholetail acquisitions), and classifier tags. Does not "
                 "estimate rehab. Opening SiftMap detail needs commit_map=true (usage). "
-                "A standalone run posts the comps block to the record message board and under the Discord reply. "
-                "For the underwrite playbook, set post_note=false."
+                "Only a direct, explicitly approved board post sets both post_note and commit_note true. "
+                "Otherwise the result stays in this conversation."
             ),
             "input_schema": {
                 "type": "object",
@@ -471,32 +491,31 @@ def _rehab_estimator(agent: Agent) -> Tool:
         capex = args.get("capex")
         if capex is not None and not isinstance(capex, dict):
             return {"ok": False, "exit_code": 1, "error": "capex must be an object of CapEx statuses."}
-        post_note = args.get("post_note")
-        if post_note is None:
-            post_note = True
-        post_note = bool(post_note)
+        post_note = args.get("post_note") is True and args.get("commit_note") is True
         dimensions = args.get("dimensions")
         if dimensions is not None and not isinstance(dimensions, dict):
             return {"ok": False, "exit_code": 1, "error": "dimensions must be an object."}
         scope = args.get("scope")
         if scope is not None and not isinstance(scope, dict):
             return {"ok": False, "exit_code": 1, "error": "scope must be an object."}
-        return _posted_block(rehab.run_safely(
-            address,
-            commit_map=bool(args.get("commit_map")),
-            commit_note=post_note,
-            post_note=post_note,
-            gla=gla_n,
-            arv=arv_n,
-            scenario=(str(args.get("scenario") or "").strip() or None),
-            capex=capex,
-            agent=agent.name,
-            mode=(str(args.get("mode") or "").strip() or None),
-            dimensions=dimensions,
-            photo_notes=(str(args.get("photo_notes") or "").strip() or None),
-            dropbox_url=(str(args.get("dropbox_url") or "").strip() or None),
-            scope=scope,
-        ))
+        commit_map = args.get("commit_map") is True
+        with rehab.Account.detail_budget(agent.detail_opens_per_pull if commit_map else 0):
+            return _posted_block(rehab.run_safely(
+                address,
+                commit_map=commit_map,
+                commit_note=post_note,
+                post_note=post_note,
+                gla=gla_n,
+                arv=arv_n,
+                scenario=(str(args.get("scenario") or "").strip() or None),
+                capex=capex,
+                agent=agent.name,
+                mode=(str(args.get("mode") or "").strip() or None),
+                dimensions=dimensions,
+                photo_notes=(str(args.get("photo_notes") or "").strip() or None),
+                dropbox_url=(str(args.get("dropbox_url") or "").strip() or None),
+                scope=scope,
+            ))
 
     return Tool(
         name="rehab_estimator",
@@ -508,8 +527,8 @@ def _rehab_estimator(agent: Agent) -> Tool:
                 "then what the Default Build fields added and what they left off. "
                 "No interior detail recommends medium. Unknown CapEx adds $0. "
                 "The three prices are interior only. A system dollar is added on every row "
-                "only when a Default Build dropdown says replace. A standalone run posts the block to the message board "
-                "and under the Discord reply. Pass post_note=false to skip the board."
+                "only when a Default Build dropdown says replace. A board post requires a direct, "
+                "explicitly approved request and both post_note and commit_note true."
             ),
             "input_schema": {
                 "type": "object",
@@ -623,8 +642,8 @@ def handoff_tool(agent: Agent, sink: dict) -> Tool:
             "name": "hand_off",
             "description": (
                 "Pass the operator's request to the teammate who owns it. They answer in this same "
-                "channel. Use it when the request needs a skill a teammate has and you don't "
-                f"(see TEAM.md). Teammates: {roster}"
+                "channel. Only for a direct transfer requested by the operator. For a result that "
+                f"must come back to you, use delegate instead. Teammates: {roster}"
             ),
             "input_schema": {
                 "type": "object",
@@ -643,6 +662,73 @@ def handoff_tool(agent: Agent, sink: dict) -> Tool:
     )
 
 
+def delegate_tool(agent: Agent, sink: list[dict], *, ancestors=()) -> Tool:
+    """Collect written branches. Dispatcher commits the whole set with the owner's checkpoint."""
+    roster = {}
+    for name, other in load_agents().items():
+        if name != agent.name and name not in ancestors:
+            roster[name] = [s.replace("-", "_") for s in active_skills(other) if s in _ADAPTERS]
+
+    def run(args: dict) -> dict:
+        from . import jobs
+
+        name = str(args.get("teammate") or "").lower().strip()
+        request = str(args.get("request") or "").strip()
+        expected = str(args.get("expected") or "").strip()
+        tool = str(args.get("tool") or "analysis")
+        inputs = args.get("inputs") or {}
+        if name not in roster or not request or not expected or not isinstance(inputs, dict):
+            raise ValueError("Choose a listed teammate and give the request, resolved inputs and expected finding.")
+        if tool == "analysis":
+            job = jobs.analysis(name, request, inputs, expected)
+        elif tool == "read_objective":
+            if "datasift_account" not in roster[name]:
+                raise ValueError(f"{name} has no installed and routed account access.")
+            if {"commit", "confirm", "commit_map", "post_note", "approvals", "detail_opens_per_pull"} & set(inputs):
+                raise ValueError("Send context, not approvals. An investigation is read-only.")
+            job = jobs.investigation(name, request, inputs, expected)
+        else:
+            other = load_agents()[name]
+            active = next((t for t in tools_for(other) if t.name == tool), None)
+            if active is None:
+                raise ValueError(f"{name} does not have {tool} installed and routed.")
+            job = jobs.branch(other, active, inputs, request, delegated=True, expected=expected)
+        if not any(j["retry_key"] == job["retry_key"] for j in sink):
+            if len(sink) >= jobs.MAX_BRANCHES:
+                raise ValueError("At most eight independent branches. Use one dataset for all pages.")
+            sink.append(job)
+        return {"ok": True, "pending": job["retry_key"]}
+
+    return Tool(
+        name="delegate", skill="", run=run,
+        schema={
+            "name": "delegate",
+            "description": (
+                "Get a written result back from a specialist. You keep ownership. Send independent "
+                "requests in parallel. Use read_objective for a live outcome with multiple reads or unknown "
+                "IDs: give the goal, known context in inputs, and coverage needed in expected. They discover "
+                "the steps and return verified datasets for your calculations. Example: get every address, "
+                "county, ZIP and phase on a named board. Do not assign one job per phase. "
+                "Use a listed tool for real data, e.g. real_estate_comping with inputs {address: ...}, "
+                "datasift_record_lookup with address or uuid, datasift_account with action and args. "
+                "analysis is advice from their brain, never a live pull. No writes, implicit approvals, "
+                "or usage overrides. If missing inputs ask once. Active tools: " + json.dumps(roster)
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "teammate": {"type": "string", "enum": sorted(roster)},
+                    "request": {"type": "string"},
+                    "inputs": {"type": "object"},
+                    "tool": {"type": "string", "enum": sorted({"analysis", "read_objective", *(t for names in roster.values() for t in names)})},
+                    "expected": {"type": "string", "description": "Facts, units, source or gaps to return."},
+                },
+                "required": ["teammate", "request", "inputs", "expected", "tool"],
+            },
+        },
+    )
+
+
 def skill_docs(agent: Agent, *, require_routing: bool = True) -> list[tuple[str, str]]:
     """(skill name, SKILL.md text) for every active skill, so agents never read about a skill they can't use."""
     return [
@@ -651,18 +737,24 @@ def skill_docs(agent: Agent, *, require_routing: bool = True) -> list[tuple[str,
     ]
 
 
-def run_tool(tool: Tool, args: dict, attachments: list[dict] | None = None) -> tuple[str, bool]:
+def run_tool(tool: Tool, args: dict, attachments: list[dict] | None = None, *, private=False) -> tuple[str, bool]:
     """Run a tool; return (JSON text for the model, is_error).
 
     A tool can hand back `_attach_text` (posted verbatim under the agent's reply, so numbers are
     never retyped by a model) and `_attach_files` ([{name, content}]). Both go to `attachments`."""
     try:
         result = tool.run(args or {})
-    except Exception as e:  # noqa: BLE001
-        return json.dumps({"error": f"{type(e).__name__}: {e}"}), True
+    except Exception as e:  # noqa: BLE001 — provider exceptions may include request headers or body
+        local = tool.name in {"delegate", "plan_reads", "read_dataset", "analyze_data"}
+        reason = str(e) if local and isinstance(e, ValueError) else f"{tool.name} failed ({type(e).__name__})."
+        return json.dumps({"ok": False, "error": privacy.mask_text(reason)}), True
     if isinstance(result, dict):
+        result = dict(result)
         text = result.pop("_attach_text", None)
         files = result.pop("_attach_files", None) or []
+        if private and (text or files):
+            # Presentation instructions for a standalone report don't apply to a private finding.
+            result.pop("note", None)
         if attachments is not None:
             if text:
                 attachments.append({"text": privacy.mask_phones(text)})
@@ -672,5 +764,7 @@ def run_tool(tool: Tool, args: dict, attachments: list[dict] | None = None) -> t
     text = json.dumps(result, ensure_ascii=False, default=str)
     if len(text) > MAX_RESULT_CHARS:
         text = text[:MAX_RESULT_CHARS] + " …[truncated]"
-    is_error = int(result.get("exit_code") or 0) in (1, 2) if isinstance(result, dict) else False
+    is_error = isinstance(result, dict) and (
+        result.get("ok") is False or result.get("found") is False or result.get("exit_code") not in (None, 0, "0")
+    )
     return text, is_error

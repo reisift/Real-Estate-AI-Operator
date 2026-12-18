@@ -42,13 +42,11 @@ backward compatibility but new callers should use the three-comp-type schema.
 import sys
 import json
 from datetime import datetime
-from pathlib import Path
 
 try:
     import openpyxl
     from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
     from openpyxl.utils import get_column_letter
-    from openpyxl.chart import BarChart, Reference
 except ImportError:
     print("Error: openpyxl required. Install with: pip install openpyxl")
     sys.exit(1)
@@ -145,7 +143,6 @@ def generate_excel_report(data: dict, output_path: str) -> str:
     
     header_style = create_header_style()
     data_style = create_data_style()
-    currency_style = create_currency_style()
     section_style = create_section_header_style()
     
     # ========== EXECUTIVE SUMMARY SHEET ==========

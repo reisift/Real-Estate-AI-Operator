@@ -27,10 +27,9 @@ python scripts/catalog_doctor.py
 
 | Env var | Used by | Notes |
 |---------|---------|-------|
-| `ANTHROPIC_API_KEY` | Every agent reply; default + fallback model | From [platform.claude.com](https://platform.claude.com) → API Keys |
-| `OPENROUTER_API_KEY` | Skill-level models picked by A/B test ([`reference/models.md`](../reference/models.md)) | Optional for Hello World; create before class cloud / A/B work |
-| `OPENROUTER_DATA_COLLECTION` | OpenRouter provider policy | Default `deny` (only providers that don't store/train on prompts). Set `allow` only if you must. |
-| `DATASIFT_API_KEY` | Diggs `datasift-record-lookup`, Roma `lead-management-kpi-qa` | DataSift Open API key |
+| `ANTHROPIC_API_KEY` | Sonnet 5.5 for agent chat, voice replies, routing, A/B baseline and skill fallback | From [platform.claude.com](https://platform.claude.com) → API Keys |
+| `OPENROUTER_API_KEY` | A/B-selected written skill replies ([model rules](../reference/models.md)) | Skill results and conversation context can go to OpenRouter and the routed provider. Leave blank for Anthropic-only replies. Required for OpenRouter benchmarks. |
+| `DATASIFT_API_KEY` | Shared account reads and authorized specialist operations | One DataSift Open API key. The application restricts which installed skills may write. |
 | `REISIFT_API_KEY` | Some older skill scripts still read this name | Same Open API key. Put it in both names |
 | `DATABASE_URL` | Cloud task bus | Supabase URI. Omit locally |
 | `MEMORY_BUS` | Local vs cloud bus | `1` locally; Fly sets `0` |
@@ -69,12 +68,14 @@ Do not add Smarty, Instantly, ZeroBounce, Ancestry, Dropbox, or a Tennessee noti
 
 ## Settings (not secret)
 
+`AGENT_MODEL` is pinned to `claude-sonnet-5-5` in `app/config.py`. Old `AGENT_MODEL` and `OPENROUTER_DATA_COLLECTION` environment values are ignored. OpenRouter requests require a [Zero Data Retention endpoint](https://openrouter.ai/docs/guides/features/zdr), no provider data collection and support for the requested parameters. Provider safety exceptions and your own logging settings still matter. If no provider qualifies, Sonnet gets the completed tool results.
+
 | Env var | Default | What it does |
 |---------|---------|--------------|
-| `CHAT_DEBOUNCE_SECONDS` | `4` | Quiet period before an agent answers a burst |
-| `CHAT_HISTORY_MESSAGES` | `20` | Earlier channel messages each agent sees |
-| `AGENT_MODEL` | `claude-sonnet-4-6` | Fallback when an `agent.yaml` has no `model` |
-| `CHAT_MAX_TOKENS` | `1200` | Max reply length per Anthropic call |
+| `CHAT_DEBOUNCE_SECONDS` | `4` | Text grouping delay. A pending repeat doesn't push the first question back. |
+| `CHAT_HISTORY_MESSAGES` | `20` | Recent delivered turns per operator and channel or thread. Outstanding assignments are tracked separately. |
+| `CHAT_MAX_TOKENS` | `1200` | Chat reply target. Sonnet shares its output limit between thinking and text, so the app adds 4,096 tokens of headroom (512 for voice). |
+| `OPENROUTER_REASONING_TOKENS` | `1500` | Extra output headroom for skill models that reason before answering |
 | `CHAT_MAX_TOOL_ROUNDS` | `4` | Tool calls allowed per message |
 
 ---

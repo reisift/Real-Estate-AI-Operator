@@ -7,7 +7,7 @@ primary_region = "iad"
 [processes]
   web     = "./start.sh uvicorn app.main:app --host 0.0.0.0 --port 8080"
   worker  = "./start.sh python -m app.dispatcher"
-  chat    = "./start.sh python -m app.gateway"  # Discord or Slack (CHAT_PLATFORM secret)
+  chat    = "./start.sh python -m app.gateway"  # FLY_PROCESS_GROUP=chat: split Postgres-backed Discord only
 
 [http_service]
   internal_port = 8080
@@ -35,5 +35,5 @@ primary_region = "iad"
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "512mb"
+  memory = "1024mb"
   processes = ["chat"]

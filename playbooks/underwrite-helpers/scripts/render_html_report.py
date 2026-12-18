@@ -12,7 +12,6 @@ Usage:
 
 import json
 import sys
-from pathlib import Path
 from datetime import datetime
 
 
@@ -462,7 +461,6 @@ def build_kpi_strip(data: dict) -> str:
     offer = data.get("offer_analysis", {})
     arv   = data.get("arv_calculation", {})
     wes   = data.get("wholesale_exit_summary", {})
-    ladder = data.get("offer_ladder", {})
     signal = offer.get("seller_gap_signal", "")
     gap_cls = {"green": "kpi-value-green", "yellow": "kpi-value-yellow", "red": "kpi-value-red"}.get(signal, "")
 
@@ -733,7 +731,7 @@ def build_property_debts(data: dict) -> str:
 
     has_any = any(v for _, v in fields)
     if not has_any and not notes:
-        return f"""
+        return """
 <div class="section">
   <div class="section-header" style="background:#7f8c8d">3. Property Debts &amp; Encumbrances</div>
   <div class="section-body">
@@ -774,7 +772,6 @@ def build_arv_section(data: dict) -> str:
     arv = data.get("arv_calculation", {})
     ca  = data.get("comp_analysis", data.get("bucket_analysis", {}))
     as_is     = ca.get("as_is",     ca.get("bucket_a",      ca.get("unrenovated", {})))
-    arv_comps = ca.get("arv",       ca.get("bucket_b",      ca.get("renovated",   {})))
     anchor    = ca.get("wholesale", ca.get("wholesale_anchor", {}))
 
     premium = arv.get("market_premium_pct")
@@ -1101,7 +1098,6 @@ def build_rehab_section(data: dict) -> str:
     """
     scenarios = data.get("rehab_scenarios", {})
     capex_breakdown = data.get("capex_breakdown", {})
-    gla = data.get("subject_property",{}).get("gla", 0)
     capex = data.get("capex_assessment",{})
     unknown_systems = [s for s in ["roof","hvac","water_heater","plumbing","electrical"]
                        if capex.get(s,{}).get("condition") == "unknown"]
@@ -1118,7 +1114,6 @@ def build_rehab_section(data: dict) -> str:
         interior_ppsf = sc.get("interior_ppsf")
         interior_buf  = sc.get("interior_buffered")
         capex_buf     = sc.get("capex_buffered")
-        capex_total   = sc.get("capex_total")
         total_buf     = sc.get("total_buffered")
         total_eff     = sc.get("total_ppsf_effective")
         desc          = sc.get("desc","")
@@ -1338,8 +1333,6 @@ def build_flipper_margin_matrix(data: dict) -> str:
 
     # Wholesale Exit summary
     rec_key  = wes.get("recommended_scenario", "worst")
-    rec_exit = wes.get("recommended_exit", {})
-    cap_reason = rec_exit.get("capped_by", "?")
 
     ceiling_cards = ""
     for key, color, label in order:
@@ -1428,8 +1421,8 @@ def build_offer_section(data: dict) -> str:
         max_note = "Most we can offer. Above this, the assignment doesn't clear our minimum."
 
     rows = [
-        ("🟢 Aggressive Open",       aggressive_adj, seller_net.get("aggressive"), f"{fee_label_prefix} = ${fee_tiers.get('aggressive',50000)/1000:.0f}K",  f"Biggest payday for us. Use if the seller hasn't anchored a price. Leaves us room to come up."),
-        ("🟡 Target Offer",           target_adj,    seller_net.get("target"),     f"{fee_label_prefix} = ${fee_tiers.get('target',30000)/1000:.0f}K",      f"Sweet spot. Typical margin we hold on a probate deal."),
+        ("🟢 Aggressive Open",       aggressive_adj, seller_net.get("aggressive"), f"{fee_label_prefix} = ${fee_tiers.get('aggressive',50000)/1000:.0f}K",  "Biggest payday for us. Use if the seller hasn't anchored a price. Leaves us room to come up."),
+        ("🟡 Target Offer",           target_adj,    seller_net.get("target"),     f"{fee_label_prefix} = ${fee_tiers.get('target',30000)/1000:.0f}K",      "Sweet spot. Typical margin we hold on a probate deal."),
         ("🔴 Max Offer (Walk-Away)",  walk_away,     seller_net.get("max"),        f"{fee_label_prefix} = ${fee_tiers.get('min',15000)/1000:.0f}K",         max_note),
     ]
 
@@ -1662,11 +1655,6 @@ def build_buyers_section(data: dict) -> str:
     # with grayed dashes so the buyer name still reaches dispositions — a
     # name alone is actionable (Sunbiz lookup, registered-agent outreach).
     # A visual note in the Notes column flags which rows need evidence.
-    name_only_count = sum(
-        1 for b in buyers
-        if not (b.get("last_purchase_address") or "").strip() or (b.get("last_purchase_address") or "").strip() in ("—", "-")
-    )
-
     rows = ""
     for b in buyers:
         type_cls = f"buyer-type-{(b.get('type') or '').lower()}"

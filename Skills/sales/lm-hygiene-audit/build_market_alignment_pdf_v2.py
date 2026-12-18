@@ -214,7 +214,7 @@ def build():
     s.append(Spacer(1, 0.1*inch))
     s.append(Paragraph("Lead-to-Market<br/>Alignment + AI Score", S_TITLE))
     s.append(Spacer(1, 0.05*inch))
-    s.append(Paragraph(f"Florida Cash Real Estate  ·  April 28, 2026", S_SUBTITLE))
+    s.append(Paragraph("Florida Cash Real Estate  ·  April 28, 2026", S_SUBTITLE))
     s.append(Spacer(1, 0.9*inch))
 
     s.append(Paragraph('<font color="#e67e22"><b>THE TOP-OF-THE-PILE</b></font>', S_KICKER))
@@ -303,7 +303,6 @@ def build():
             in_n_leads.extend(ld.get('leads_by_nbhd',{}).get(n_name, []))
         in_n = len(in_n_leads)
 
-        avg_ai_county = avg_score(ld.get('all_leads_in_county',[]))
         score_dist = Counter()
         for lead in ld.get('all_leads_in_county',[]):
             score_dist[ai_bucket(lead.get('investor_off_market_score'))] += 1
@@ -364,7 +363,6 @@ def build():
         score_rows = [["AI Bucket","Total in County","In Top 5 ZIPs","In Top 20 Nbhds","Top Nbhd + Bucket"]]
         # Need: per bucket — count in county, in top5 zip, in top20 nbhd, in top20 + this bucket
         zips_top5_lookup = top5z_set
-        nbhds_top20_lookup = set(top20n_names)
         for b in ['90+','80-89','60-79','40-59','20-39','0-19','no-score']:
             in_county = score_dist.get(b, 0)
             if in_county == 0: continue

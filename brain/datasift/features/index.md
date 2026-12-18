@@ -3,7 +3,7 @@ type: map
 ---
 # DataSift features
 
-One page for each part of DataSift, with the help articles that go with it. The pages below aren't in your prompt. Open one with brain_read, or find an article with brain_search.
+One page for each part of DataSift, with the help articles that go with it. The pages below aren't in your prompt. Open one with brain_read, or find an article with brain_search. The call for each page is [[datasift/account-actions]].
 
 - [[datasift/features/getting-started/index|Getting started]]: What a new account comes with and what to set up first
 - [[datasift/features/account-and-team/index|Account and team]]: Plans, users, roles, time zone and billing

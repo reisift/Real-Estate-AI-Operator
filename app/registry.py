@@ -15,6 +15,9 @@ class Agent:
     channel: str | None = None  # own chat room; default the agent's name
     icon: str = ""  # Slack emoji the team app posts with, e.g. ":compass:"
     model: str | None = None
+    # One map-detail call may open this many SiftMap properties with no confirm code.
+    # The next call starts over. It is not a balance that runs down.
+    detail_opens_per_pull: int = 1000
     display_name: str | None = None
     role: str = ""
     job_for_operator: str = ""
@@ -29,12 +32,13 @@ class Agent:
 
     @property
     def model_id(self) -> str:
-        return self.model or config.AGENT_MODEL
+        return self.model_spec.partition(":")[2]
 
     @property
     def model_spec(self) -> str:
-        """Agent-level model: always Anthropic (the default + fallback in reference/models.md)."""
-        return self.model_id if ":" in self.model_id else f"anthropic:{self.model_id}"
+        """Old manifests must not send agent chat to an old Claude or a skill provider."""
+        spec = config.model_spec(self.model)
+        return spec if spec.startswith("anthropic:claude-") else config.model_spec()
 
     @property
     def skills_dir(self) -> Path:
@@ -48,6 +52,16 @@ class Agent:
         )
 
 
+def _detail_opens(raw: object) -> int:
+    if raw is None or raw == "":
+        return 1000
+    try:
+        number = int(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 1000
+    return max(0, number)
+
+
 def _load_one(folder: Path) -> Agent | None:
     manifest = folder / "agent.yaml"
     if not manifest.exists():
@@ -59,6 +73,7 @@ def _load_one(folder: Path) -> Agent | None:
         channel=data.get("channel") or data.get("discord_channel"),
         icon=data.get("icon") or "",
         model=data.get("model"),
+        detail_opens_per_pull=_detail_opens(data.get("detail_opens_per_pull")),
         display_name=data.get("display_name"),
         role=data.get("role", ""),
         job_for_operator=data.get("job_for_operator", ""),

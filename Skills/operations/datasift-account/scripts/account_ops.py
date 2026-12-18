@@ -25,12 +25,25 @@ def menu() -> str:
     return _library().menu()
 
 
-def run(action: str, *, commit: bool = False, confirm: str = "", **args: Any) -> dict:
+def run(
+    action: str,
+    *,
+    commit: bool = False,
+    confirm: str = "",
+    detail_opens_per_pull: int | None = None,
+    **args: Any,
+) -> dict:
     lib = _library()
     if isinstance(commit, str):
         commit = commit.strip().lower() in ("1", "true", "yes")
     try:
-        result = lib.Account().run(action, args, commit=bool(commit), confirm=confirm)
+        result = lib.Account().run(
+            action,
+            args,
+            commit=bool(commit),
+            confirm=confirm,
+            detail_opens_per_pull=detail_opens_per_pull,
+        )
     except lib.DataSiftAuthError as exc:
         return {"ok": False, "exit_code": 2, "error": str(exc)}
     except (lib.CRMError, ValueError, TypeError) as exc:

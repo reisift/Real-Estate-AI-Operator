@@ -26,14 +26,13 @@ Step Map:
 """
 
 import json
-import os
 import re
 import sys
 import argparse
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlencode, quote
+from urllib.parse import quote
 
 # Steps 1 and 4 used to be browser-driven — they're now API-first via the REISift
 # internal JWT session (dossier.py + buyer_finder.py). Step 2 (assessor) still reads
@@ -42,7 +41,7 @@ from urllib.parse import urlencode, quote
 
 
 # ─── Pipeline Tunables (update mode + timeouts) ───────────────────────────────
-# Keep these at the top so calibration is obvious. Tyler's rule (April 2026):
+# Keep these at the top so calibration is obvious. Operator rule (April 2026):
 # "if we ran it not within seven days, then we should re-run it."
 COMPS_STALE_DAYS_THRESHOLD = 7        # comps older than this trigger a re-run in update mode
 ASSESSOR_STALE_DAYS_THRESHOLD = 30    # assessor data rarely changes — tolerate stale longer
@@ -94,7 +93,7 @@ DEAL_SCHEMA = {
     # ── Seller Intel (Step 1: DataSift CRM) ──────────────────────────────────
     "seller_intel": {
         "asking_price": None,
-        "target_price": None,           # Tyler's target offer, if known upfront
+        "target_price": None,           # Operator's target offer, if known upfront
         "motivation_level": "unknown",  # high / medium / low / unknown
         "occupancy": "unknown",         # vacant / tenant / owner / unknown
         "call_history_summary": "",
@@ -577,7 +576,7 @@ def step4_siftmap_buyer_sweep(deal: dict) -> dict:
             end_buyer:  Investor End-Buyer | Wholesale Buyer (kept only if
                         the name looks like a business entity)
 
-      2. classify_portfolio() — Tyler's portfolio-buyer filter
+      2. classify_portfolio() — the operator's portfolio-buyer filter
             ACTIVE_PORTFOLIO   → owns >3 properties AND bought in last 6mo
             PORTFOLIO_DORMANT  → owns >3 properties but hasn't bought recently
             None               → regular classification only
@@ -769,11 +768,6 @@ def step6_offer_math(deal: dict) -> dict:
     total_costs  = purchase + mid_rehab + total_fin + total_carry + buying_costs + selling_costs
     flip_profit  = round(arv - total_costs, 0) if arv else None
     flip_roi     = round(flip_profit / arv * 100, 1) if (flip_profit and arv) else None
-
-    # Flipper profit target: 20% of ARV OR ≥ rehab cost (whichever is greater)
-    flipper_target_pct  = deal["offer_analysis"].get("flipper_profit_target_pct", 0.20)
-    flipper_target_arv  = round(arv * flipper_target_pct, 0) if arv else None
-    flipper_target_rehab = mid_rehab  # dollar-for-dollar rehab check
 
     # ── Seller Gap ────────────────────────────────────────────────────────────
     seller_ask    = deal["seller_intel"].get("asking_price")
@@ -1021,7 +1015,7 @@ def step8_deal_snapshot(deal: dict) -> dict:
     REHAB_LIKELY = _rehab(mat.get("medium",   {}))
     REHAB_WORST  = _rehab(mat.get("full_gut", {}))
 
-    # ── Compute deal-cycle costs in 3 BUCKETS (Tyler's mental model) ──────────
+    # ── Compute deal-cycle costs in 3 BUCKETS (the operator's mental model) ──────────
     # Bucket 1: Buy Closing (one-time)
     #   - Title fee on hard-money buy: 1.5% × purchase
     #   - Origination points: 2% × loan amount (purchase + rehab)
@@ -1570,7 +1564,7 @@ def build_step4_urls(deal: dict) -> dict:
     year_built = sp.get("year_built") or 1990
 
     # 6-month lookback date
-    from datetime import date, timedelta
+    from datetime import date
     date_min = (date.today() - timedelta(days=182)).strftime("%Y-%m-%d")
 
     # Sqft ±20%, rounded to nearest 100
@@ -1684,7 +1678,7 @@ def load_or_init_deal(deal_dir: Path, address: str) -> dict:
         deal["meta"]["address"] = address
         deal["meta"]["created_at"] = datetime.now().isoformat()
         deal["subject_property"]["address"] = address
-        print(f"  ✦ Initialized new deal")
+        print("  ✦ Initialized new deal")
     return deal
 
 
@@ -1697,7 +1691,7 @@ def save_deal(deal: dict, deal_dir: Path):
 
 # ─── Update-mode helpers ──────────────────────────────────────────────────────
 # "Underwriting update" mode: the deal already exists, and we want to refresh it
-# without re-running slow steps unnecessarily. Tyler's rule:
+# without re-running slow steps unnecessarily. Operator rule:
 #   - DataSift (Step 1) is ALWAYS re-pulled — CRM state moves daily
 #   - Comps (Steps 2.5/3/3.5) are re-pulled only if older than
 #     COMPS_STALE_DAYS_THRESHOLD (default 7 days)
@@ -1905,10 +1899,10 @@ def print_preflight(step_num: int):
     checklist = STEP_PREFLIGHT.get(step_num)
     if not checklist:
         return
-    print(f"\n  ┌─ PRE-FLIGHT CHECKLIST — verify before touching browser ───")
+    print("\n  ┌─ PRE-FLIGHT CHECKLIST — verify before touching browser ───")
     for i, item in enumerate(checklist, 1):
         print(f"  │  {i}. {item}")
-    print(f"  └────────────────────────────────────────────────────────\n")
+    print("  └────────────────────────────────────────────────────────\n")
 
 
 STEP_REGISTRY = {
@@ -1956,15 +1950,15 @@ def run_pipeline(address: str, deal_dir: Path,
 
     bar = "═" * 60
     print(f"\n{bar}")
-    print(f"  FLORIDA CASH REAL ESTATE — UNDERWRITING PIPELINE")
+    print("  FLORIDA CASH REAL ESTATE — UNDERWRITING PIPELINE")
     print(f"  {address}")
     print(f"  {datetime.now().strftime('%Y-%m-%d %H:%M')}")
     print(f"  Mode: {deal['meta']['run_mode']}   Steps: {steps_to_run}")
     if update_mode:
         age_c = _age_days((deal.get("meta") or {}).get("comps_pulled_at"))
         age_a = _age_days((deal.get("meta") or {}).get("assessor_pulled_at"))
-        print(f"  Staleness — comps: {age_c:.1f}d ago" if age_c else f"  Staleness — comps: never pulled")
-        print(f"              assessor: {age_a:.1f}d ago" if age_a else f"              assessor: never pulled")
+        print(f"  Staleness — comps: {age_c:.1f}d ago" if age_c else "  Staleness — comps: never pulled")
+        print(f"              assessor: {age_a:.1f}d ago" if age_a else "              assessor: never pulled")
     print(f"{bar}\n")
 
     for step_num in sorted(steps_to_run):
@@ -2096,7 +2090,7 @@ def run_pipeline(address: str, deal_dir: Path,
                 print(f"  ⚠ Manual Review doc generation failed: {ge}")
 
             print(f"\n{bar}")
-            print(f"  Pipeline halted — manual underwriting required")
+            print("  Pipeline halted — manual underwriting required")
             print(f"  Deal folder: {deal_dir}")
             print(f"{bar}\n")
             return deal
@@ -2107,7 +2101,7 @@ def run_pipeline(address: str, deal_dir: Path,
             raise
 
     print(f"{bar}")
-    print(f"  Pipeline complete")
+    print("  Pipeline complete")
     print(f"  Deal folder: {deal_dir}")
     if output_html:
         print(f"  Report:      {output_html}")

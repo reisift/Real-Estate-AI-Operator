@@ -98,30 +98,31 @@ def named_members(room: Room, text: str) -> list[str]:
 
     `@diggs` anywhere, or a name leading the message ("diggs, …" / "hey roma and quinn").
     A name later in the sentence is about them, not to them: "what did Atlas say?" names nobody.
-    Empty means the team room speaks as a group."""
+    A request to have a colleague do work isn't a change of speaker."""
     lowered = MENTION_TOKEN.sub(" ", (text or "").lower())
     aliases = _aliases(room)
     called: list[str] = []
-    for match in re.finditer(r"@([a-z0-9_-]+)", lowered):
+    # "Atlas, have @Roma ... and @Diggs ..." still belongs to Atlas.
+    direct = re.split(r"\b(?:have|ask|get|let|delegate to|send (?:this|it) to)\s+@?(?="
+                      + "|".join(re.escape(n) + r"\b" for n in room.members) + ")", lowered, maxsplit=1)[0]
+    for match in re.finditer(r"@([a-z0-9_-]+)", direct):
         name = _member_named(aliases, match.group(1))
         if name and name not in called:
             called.append(name)
-    words = re.findall(r"[a-z0-9_-]+", re.sub(r"@[a-z0-9_-]+", " ", lowered))
+    words = re.findall(r"[a-z0-9_-]+", direct)
+    leading = []
     for word in words:
         if word in _ADDRESS_SKIP:
             continue
         name = _member_named(aliases, word)
-        if name and name not in called:
-            called.append(name)
+        if name:
+            leading.append(name)
             continue
         break
-    return called
+    return list(dict.fromkeys(leading + called))
 
 
 def addressed(room: Room, text: str) -> str | None:
-    """The room member the message names, else the room's lead.
-
-    Team rooms don't use the fallback: an unnamed message is for everyone (app/inbox.py).
-    Shared rooms still fall back to the first member."""
+    """The room member the message names, else the configured lead."""
     named = named_members(room, text)
     return named[0] if named else room.lead

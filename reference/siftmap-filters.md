@@ -259,7 +259,7 @@ Narrow the area chosen in `addresses`. The list values are a JSON-encoded **stri
 | `zip_codes_mode` | string | Include or exclude the listed ZIP codes. Values: `include`, `exclude`. |
 | `cities` | string | JSON-encoded list of `"City, ST"` strings. |
 | `cities_mode` | string | Values: `include`, `exclude`. |
-| `neighborhoods` | string | JSON-encoded list of `"Neighborhood, ST"` strings. |
+| `neighborhoods` | string | JSON-encoded list of neighborhood names. The name is the county's own string from `GET /api/internal/market-finder/counties/neighborhoods/?fips=`, the same string Sold Properties sends. The search area has to be that county first. `"Name, ST"` also narrows, and the county list name is the one to store. |
 | `neighborhoods_mode` | string | Values: `include`, `exclude`. |
 | `has_neighborhood` | boolean | Only properties with a known neighborhood. |
 | `municipalities` | string | JSON-encoded list of `"Municipality, ST"` strings. |

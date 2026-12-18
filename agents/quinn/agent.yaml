@@ -15,4 +15,8 @@ introduction: >
   skills aren't in yet; I still keep Atlas, Diggs, and Roma from turning into
   beautiful chaos. That's the team.
 next_teammate: null
-model: claude-sonnet-4-6
+model: claude-sonnet-5-5
+# One SiftMap detail pull may open this many properties with no confirm code.
+# The next pull starts over. Past this, that pull asks first.
+# Out of monthly usage still stops the pull unless Auto-use credits is on.
+detail_opens_per_pull: 1000

@@ -1,0 +1,559 @@
+"""Durable intake and context. The same operator can use linked voice and text.
+
+Only high-confidence paraphrases collapse. No embeddings, age window or
+substring test: changing one input must not quietly discard the new request.
+"""
+from __future__ import annotations
+
+import re
+import time
+import uuid
+
+from . import bus, config, datasets, objectives, privacy, rooms
+from .scope import neighborhood_search
+from .talk import conversation_mode
+
+_ACTION = re.compile(
+    r"\b(?:run|look ?up|search|pull|execute|analy[sz]e|check|open|post|assign|delegate|"
+    r"ask|compare|audit|show me|find|build|estimate|calculate|send|update|create|rank|retrieve|"
+    r"list (?:all|every|the)|give me|group|break down|count|export|"
+    r"get me|transfer|hand (?:it |this |me )?(?:off|to)|pass (?:it|this|me) to|talk to|speak to|take over|"
+    r"how many|how much|what(?:'s| is) (?:on|in)|our account|record count|"
+    r"siftmap|sold properties|message board|activity log|arv|comps?|rehab|kpi)\b", re.I
+)
+_DISCUSS = re.compile(r"\b(?:brainstorm|discuss|opinions?|thoughts|what do (?:you|y'all|we) think|what if)\b", re.I)
+_QUESTION = re.compile(
+    r"^(?:wait |so |and |but )*(?:how|when|what|who|which|why|where|is|are|did|does|do|was|were|has|have you)\b"
+)
+_WINDOW = re.compile(
+    r"(?:how far back (?:are|did|do|will) (?:you|we) (?:look(?:ing)?|go(?:ing)?|pull(?:ing)?|search(?:ing)?)|"
+    r"(?:which|what)(?: s| is| was)? (?:the |your )?(?:date range|time (?:frame|period|window|range)|timeframe|lookback)"
+    r"(?: (?:are|did|do|were|will) (?:you|we) (?:us(?:e|ing)|search(?:ing)?|look(?:ing)? at|pull(?:ing)?))?)"
+    r"(?: (?:for|in|on) (.+))?"
+)
+_AGAIN = re.compile(r"^(?:please )?(?:run|pull|do|check|execute) (?:that|it|this) (?:again|once more)$|^rerun(?: it| that)?$")
+_REPLAY = re.compile(r"^(?:please )?(?:say (?:that|it) again|repeat(?: that| it| your answer)?|what did you (?:just )?say)$")
+_ADD = re.compile(r"^(?:(?:and|also|please|then|can you|could you) )*(?:have|ask|get|let|delegate to) (\w+)\b")
+_CORRECT = re.compile(r"^(?:(?:no|wait) )?(?:actually|i meant|use|make (?:it|that)|change (?:that|it) to|instead|not)\b")
+_FEEDBACK = re.compile(
+    r"\b(?:feedback|i prefer|i d prefer|pronounce|pronunciation|say (?:the |those )?(?:zips?|numbers?)|"
+    r"digit by digit|one digit at a time|each digit|individual digits|you re (?:repeating|going in circles)|"
+    r"you already (?:said|told)|you keep saying)\b"
+)
+_PROGRESS = re.compile(
+    r"^(?:so |wait |and |but |actually )*(?:how s (?:that|it) going|any (?:progress|update)|"
+    r"what (?:did|has) \w+ (?:say|said|report|reported)|"
+    r"(?:what|which) (?:are|were) you (?:checking|doing|looking at|using)|"
+    r"(?:explain )?how (?:are|did|will) you (?:get|getting|find|finding|read|reading|pull|pulling|check|checking)|"
+    r"(?:are|were|did|have) (?:you|\w+) (?:still |already )?(?:checking|using|working|looking|"
+    r"checked|finished|asked|started|gotten|found|heard back)|"
+    r"(?:what|which|how many) .* (?:have|did|are) (?:you|\w+) (?:check|read|use|cover|pull|finish)|"
+    r"why (?:are|did|were) you (?:using|use|pull|checking|check))\b"
+)
+_STATUS = re.compile(
+    r"^(?:(?:so|and|wait) )*(?:are you (?:still )?(?:working on|running|pulling|looking (?:at|up)|checking) "
+    r"(?:it|that|this)(?: .*)?|what (?:are|were) you (?:pulling|checking|using|looking at)|"
+    r"(?:which|what) (?:county|state|filters?|market|neighborhood|zip(?: code)?|address|dates?) "
+    r"(?:are|did|do|were) (?:you|we) (?:in|use|using|checking|searching|pulling|looking at))$"
+)
+_NEEDS_RESULT = re.compile(
+    r"^(?:so |and )?(?:what (?:did|have) (?:you|they|it|\w+) (?:find|found|get|return|come back with)|"
+    r"how many (?:did (?:you|it|they) (?:get|find|return|pull)|were there|came back)|"
+    r"what(?: s| is| was) (?:the |that |our )?(?:result|total|answer|arv|count|rehab estimate)|"
+    r"what (?:are|were) (?:the |those )?(?:results|numbers|comps))$"
+)
+
+
+def words(text: str, target: str = "") -> str:
+    line = " ".join(re.findall(r"[^\W_]+", text.casefold()))
+    line = re.sub(r"^(?:(?:please|hey|okay|ok|uh|um) )+", "", line)
+    if target:
+        line = line.removeprefix(f"{target.casefold()} ")
+    return re.sub(r"^(?:(?:can|could|would) you )?(?:please |tell me |remind me )*", "", line).removesuffix(" please")
+
+
+def intent(text: str, target: str = "") -> str:
+    line = words(text, target)
+    match = _WINDOW.fullmatch(line)
+    if match and not re.search(r"[\d<>+=$#%/]", text):
+        return "window:" + (match[1] or "")
+    # Preserve amounts, dates, negations and all filter values, including punctuation.
+    normalized = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text.casefold().strip())
+    if target:
+        normalized = re.sub(rf"^(?:(?:hey|hi|please)[,\s]+)*@?{re.escape(target.casefold())}\b[,\s:]*", "", normalized)
+    normalized = re.sub(r"^(?:(?:can|could|would) you )?(?:please |tell me |remind me )*", "", normalized)
+    exact = bool(re.search(r"[\d<>+=$#%/-]", normalized))
+    if exact:
+        line = " ".join(normalized.split()).strip(" ?.!")
+    line = re.sub(r"^(?:look up|lookup|pull up|find) (?:the )?record (?:for |at )?", "record ", line)
+    line = re.sub(r"^(?:how many|what s the count of|what is the count of) ", "count ", line)
+    return ("exact:" if exact else "ask:") + line
+
+
+def scope_id(source: str, channel: str, thread: str | None, operator: str) -> str:
+    platform = "discord" if source in ("discord", "voice") else source
+    return f"{platform}:{channel}:{thread or '-'}:{operator}"
+
+
+def _cancel(tx, row):
+    for child in tx.children(row["id"]):
+        if child["status"] in bus.OPEN:
+            _cancel(tx, child)
+    row["payload"].pop("checkpoint", None)
+    row.update(status="superseded", claimed_by=None, claimed_at=None, finished_at=bus._now())
+    tx.save(row)
+    tx.event(row["id"], row["target_agent"], "superseded", {})
+
+
+def _unsafe(tx, row):
+    return (row["task_type"] == "skill_job" and not row["payload"].get("safe_retry")) or any(
+        _unsafe(tx, child) for child in tx.children(row["id"])
+    )
+
+
+def _request(data):
+    """Retain context across successive corrections, an added branch and an intentional rerun."""
+    parts = [data["text"]]
+    for extra in data.get("additions", []):
+        if extra not in data["text"].splitlines():
+            parts.append(extra)
+    return "\n".join(parts)
+
+
+def _resolve(candidates, line, ref):
+    """An explicit reply wins; otherwise require one matching address or county."""
+    if ref:
+        for row in candidates:
+            if row["payload"].get("first_message_id") == ref:
+                return row
+    tokens = set(line.split())
+    matches = []
+    for row in candidates:
+        data = row["payload"]
+        request = words(data.get("original", "") + " " + data["text"])
+        if tokens.intersection(re.findall(r"\b(?:\d{2,}|[a-z]+(?= county\b))", request)):
+            matches.append(row)
+    return matches[0] if len(matches) == 1 else None
+
+
+def _unanswered(tx, scope, voice, opened, history, practice):
+    """A delivered text may be queued for speech even beyond the current history window."""
+    yield from opened
+    awaiting = rooms.awaiting_speech(tx, scope, voice)
+    for row in history:
+        if str(row["id"]) in awaiting:
+            awaiting.remove(str(row["id"]))
+            yield row
+    for task_id in awaiting:
+        older = tx.task(task_id, lock=False)
+        if older and older["conversation_id"] == scope and older["payload"].get("practice_id") == practice:
+            yield older
+
+
+def _pending_picker(history, target):
+    """A question about the filters doesn't close a picker. A new subject or owner does."""
+    for row in history:
+        if row["target_agent"] != target or row["thread_id"] != history[0]["thread_id"]:
+            return None
+        if not row["payload"].get("status_only"):
+            return row if (row.get("result") or {}).get("neighborhood_pick") else None
+    return None
+
+
+def _pick_search(previous, line):
+    """Only an exact offered name can continue a saved, free SiftMap search."""
+    picker = previous["result"]["neighborhood_pick"]
+    name = line.removeprefix("use ").removesuffix(" instead")
+    matches = [choice for choice in picker["choices"] if words(choice) == name]
+    if len(matches) == 1:
+        args = picker["args"]
+        return {**args, "query": {**args["query"], "neighborhood": matches[0]}}
+    return None
+
+
+def _link_replies(data, payload):
+    """A typed and spoken request can share one job but still need both replies."""
+    if payload.get("voice") and not data.get("voice"):
+        data["voice"] = payload["voice"]
+    elif data.get("voice") and not payload.get("voice"):
+        data["also_typed"] = True
+
+
+def _reusable(child, keep):
+    """Only complete, scope-independent datasets or their read-only controllers."""
+    info = child["payload"]
+    if child["task_type"] == "dataset_read":
+        sources = {info["args"]["source"]}
+    elif child["task_type"] == "read_objective":
+        sources = set((info.get("objective") or {}).get("required_data", [])) & set(datasets.SOURCES)
+    else:
+        return False
+    if not sources or not sources <= keep:
+        return False
+    proof = (child.get("result") or {}).get("evidence") or {}
+    return child["status"] in bus.OPEN or child["status"] == "done" and proof.get("ok")
+
+
+def dependencies(tx, row):
+    """A clarification gets a fresh delivery ID while retaining compatible evidence, never approvals."""
+    children = [c for c in tx.children(row["id"]) if c["status"] != "superseded"]
+    data = row["payload"]
+    if not data.get("clarification_of") or not data.get("carry_sources"):
+        return children
+    previous = tx.task(data["clarification_of"], lock=False)
+    if (not previous or previous["status"] != "done" or previous["parent_task_id"]
+            or previous["target_agent"] != row["target_agent"]
+            or previous["conversation_id"] != row["conversation_id"]
+            or str(previous["thread_id"]) != str(row["thread_id"])
+            or previous["payload"].get("operator_id") != data.get("operator_id")
+            or not (previous["payload"].get("objective") or {}).get("awaiting")):
+        return children
+    keep = set(data["carry_sources"])
+    keys = {bus.dependency_key(c) for c in children}
+    return children + [c for c in tx.children(previous["id"])
+                       if c["status"] == "done" and bus.dependency_key(c) not in keys and _reusable(c, keep)]
+
+
+def _revise(tx, row, payload, fingerprint):
+    """A scope change fences the old controller, not independent verified work."""
+    data = row["payload"]
+    correction = payload["text"]
+    original = (data.get("original", "") + "\n" + _request(data)).strip()
+    previous = data["objective"]
+    goal = objectives.contract(original + "\nCorrection: " + correction)
+    if not goal["required_data"]:
+        goal.update(required_data=previous["required_data"], operations=previous.get("operations", []))
+    # Full board data has no market/date filter. A time or county correction
+    # cannot invalidate it, just as changing a board cannot change county sales.
+    market = re.search(r"\b(?:months?|dates?|year|county|market|sold properties|timeframe)\b", correction, re.I)
+    pipeline = re.search(r"\b(?:board|preset|list)\b", correction, re.I)
+    keep = {"board"} if market and not pipeline else datasets.ZIP_SETS if pipeline and not market else set()
+    if re.search(r"\b(?:order|sort|rank by|group by|phase|column)\b", correction, re.I) and not (market or pipeline):
+        keep = set(datasets.SOURCES)
+    if data.get("carry_sources"):
+        data["carry_sources"] = sorted(keep.intersection(data["carry_sources"]))
+    if "board" in keep and previous.get("board"):
+        goal.setdefault("board", previous["board"])
+    for child in tx.children(row["id"]):
+        if child["status"] == "superseded" or _reusable(child, keep):
+            continue
+        _cancel(tx, child)
+    _link_replies(data, payload)
+    data.update(text=correction, original=original, correction=True, objective=goal,
+                scope_version=data.get("scope_version", 0) + 1, revision=data.get("revision", 0) + 1,
+                intents=[fingerprint], resume=True, asked_at=time.time())
+    for field in ("checkpoint", "progress", "receipt", "additions"):
+        data.pop(field, None)
+    row["result"] = {k: v for k, v in (row.get("result") or {}).items() if k in ("calls", "turns")}
+    if row["status"] not in ("claimed", "running"):
+        row.update(status="waiting", available_at=bus._now())
+    tx.save(row)
+    tx.event(row["id"], row["target_agent"], "corrected", {"version": data["scope_version"]})
+    bus.wake(tx, row["id"])
+
+
+def _extend(tx, row, payload, fingerprint, *, question):
+    """Adding an independent branch must not wait for, or restart, existing pulls."""
+    data = row["payload"]
+    data.setdefault("intents", []).append(fingerprint)
+    data.setdefault("questions" if question else "additions", []).append(payload["text"])
+    data["revision"] = data.get("revision", 0) + 1
+    _link_replies(data, payload)
+    if question:
+        data.pop("receipt", None)
+        data["asked_at"] = time.time()
+        row["priority"] = bus.LIVE
+        if row["status"] == "ready":
+            data["resume"] = True
+            row.update(status="pending", priority=bus.LIVE, available_at=bus._now(), attempts=0)
+    elif row["status"] == "pending" and not data.get("resume"):
+        data["text"] += "\n" + payload["text"]
+        data["objective"] = objectives.contract(data["text"])
+    else:
+        bus.insert_child(tx, row, {
+            "target_agent": row["target_agent"], "task_type": "assignment_add",
+            "retry_key": str(uuid.uuid5(uuid.NAMESPACE_URL, fingerprint)),
+            "payload": {"text": payload["text"], "original": (data.get("original", "") + "\n" + data["text"]).strip(),
+                        "safe_retry": True, "delegated": True},
+        })
+        if row["status"] in ("pending", "ready"):
+            row.update(status="waiting", claimed_at=None, claimed_by=None, available_at=bus._now())
+    tx.save(row)
+    tx.event(row["id"], row["target_agent"], "question" if question else "extended", {})
+
+
+def register(room, payload, *, called, source, message_id, reply_to, delay=0, task_type="operator_message"):
+    """Reserve a whole turn atomically, including retries and the debounce period."""
+    text = payload["text"] = privacy.mask_text(payload["text"])
+    channel = payload["channel_id"]
+    operator = payload["operator_id"]
+    scope = scope_id(source, channel, payload.get("thread"), operator)
+    source_id = f"{scope}:{source}:{message_id}" if message_id else ""
+    with bus.transaction(scope) as tx:
+        if tx.received(source_id):
+            return None
+        voice = payload.get("voice")
+        if voice:
+            if not rooms.valid(tx, voice, operator, channel):
+                return None
+            voice = payload["voice"] = {k: v for k, v in voice.items() if k != "listener"}
+        key = f"practice:{voice['session']}:{operator}" if voice else f"practice:text:{scope}"
+        current = tx.get(key)
+        training, mode = conversation_mode(text, bool(current), operator_place=True)
+        if training or current:
+            task_type = "practice"
+            speaker = called[0] if called else payload.get("speaker") or room.lead
+            practice = current or {"id": str(uuid.uuid4()), "agent": speaker}
+            called = [practice["agent"]]
+            payload.pop("chain_full", None)
+            payload.update(practice_id=practice["id"], called=called)
+            if mode != "training":
+                tx.put(key, practice if training else None)
+                payload["direct_reply"] = "Training mode is on." if training else "Training mode is off."
+        rows = [r for r in tx.conversation(scope) if r["payload"].get("practice_id") == payload.get("practice_id")]
+        opened = [r for r in rows if r["status"] in bus.OPEN]
+        history = [r for r in rows if r["status"] == "done"]
+        relevant = [r for r in rows if r["task_type"] == "operator_message" and r["target_agent"] in room.members]
+        recent = max(relevant, key=lambda r: bus.timestamp(r["created_at"]), default=None)
+        target = called[0] if called else payload.get("speaker") or room.lead
+        line = words(text, target)
+        active = [r for r in opened if r["payload"].get("assignment") and r["target_agent"] in room.members
+                  and r["status"] != "sending" and not (r.get("result") or {}).get("sent")]
+        ref = str(payload.get("reply_ref") or "")
+        if (recent and recent["status"] == "done" and recent["payload"].get("clarify")
+                and (not (called or voice) or target == recent["target_agent"]) and "?" not in text
+                and not _ACTION.search(text) and not _CORRECT.search(line)):
+            choices = [r for r in active if str(r["id"]) in recent["payload"]["clarify"]]
+            chosen = _resolve(choices, line, ref)
+            if chosen:
+                # "Wake County" answers our own clarification. Apply the held request only there.
+                ref = chosen["payload"]["first_message_id"]
+                target = chosen["target_agent"]
+                text = payload["text"] = recent["payload"]["text"]
+                line = words(text, target)
+        helper = _ADD.search(line)
+        add = bool(helper and helper[1] in config.DISCORD_AGENTS)
+        feedback = bool(active and _FEEDBACK.search(line) and not re.search(r"\b(?:search|pull|run|rank|retrieve)\b", line))
+        replay, rerun = bool(_REPLAY.fullmatch(line)), bool(_AGAIN.fullmatch(line))
+        status = not replay and bool(_WINDOW.fullmatch(line) or _STATUS.fullmatch(line) or active and _PROGRESS.search(line))
+        correction = not (feedback or status) and bool(_CORRECT.search(line) or line.endswith(" instead"))
+        question = bool(_QUESTION.search(line) or text.endswith("?") or status)
+        goal = objectives.contract(text)
+        action = (bool(_ACTION.search(text)) or neighborhood_search(text) or bool(goal["required_data"])) and not (
+            _DISCUSS.search(text) or status or feedback or objectives.held(text)
+        )
+        if not called and not payload.get("speaker") and recent and (not action or correction or add or question):
+            target = recent["target_agent"]
+        if (replay or rerun) and not called and not payload.get("speaker"):
+            last = next((r for r in history if r["target_agent"] in room.members
+                         and (replay or r["payload"].get("assignment"))), None)
+            if last:
+                target = last["target_agent"]
+        if not called and (add or status or feedback or _NEEDS_RESULT.fullmatch(line)) and len(active) == 1 and not voice:
+            target = active[0]["target_agent"]
+        picker = _pending_picker(history, target) if task_type == "operator_message" else None
+        selection = _pick_search(picker, line) if picker else None
+        if selection:
+            payload.update(map_selection=selection, original=picker["payload"]["text"])
+            action, correction = True, False
+        possible = [r for r in active if r["target_agent"] == target]
+        assignment = possible[0] if len(possible) == 1 else _resolve(possible, line, ref)
+        needs_result = not status and bool(_NEEDS_RESULT.fullmatch(line))
+        fingerprint = intent(text, target)
+
+        def record(row):
+            if source_id:
+                tx.event(row["id"], row["target_agent"], "received", {"source_id": source_id})
+            return row
+
+        if task_type != "operator_message":
+            assignment = None
+            possible = []
+            replay = rerun = correction = add = needs_result = status = False
+        if not rerun and not replay:
+            for row in _unanswered(tx, scope, voice, opened, history, payload.get("practice_id")):
+                if row["target_agent"] != target or fingerprint not in row["payload"].get("intents", []):
+                    continue
+                if (assignment and (row["payload"].get("assignment_ref") or add or needs_result)
+                        and str(row["thread_id"]) != str(assignment["thread_id"])):
+                    continue
+                if row["status"] in bus.OPEN and bool(voice) != bool(row["payload"].get("voice")):
+                    _link_replies(row["payload"], payload)
+                    tx.save(row)
+                tx.event(row["id"], target, "repeat", {})
+                record(row)
+                return None
+        if voice:
+            rooms.interrupt(tx, voice, scope)
+
+        # The answer to a missing input is often just "Florida" or a board title.
+        # Only the immediately preceding, addressed question can bind a bare answer.
+        continuation = None
+        if (task_type == "operator_message" and history and not (possible or question or action or add or replay or rerun)
+                and history[0]["target_agent"] == target and (not ref or ref in {
+                    history[0]["payload"].get("first_message_id"), (history[0]["result"] or {}).get("last_post")
+                })):
+            previous = history[0]
+            prior_goal = previous["payload"].get("objective") or {}
+            resumed = objectives.answer_input(prior_goal, text)
+            if resumed and not _unsafe(tx, previous):
+                continuation = previous["thread_id"]
+                goal, action = resumed, True
+                keep = datasets.ZIP_SETS if prior_goal["awaiting"] == "board" else {"board"}
+                payload.update(clarification_of=str(previous["id"]), original=prior_goal["objective"],
+                               correction=True, resume=True, carry_sources=sorted(keep))
+                if previous["payload"].get("feedback"):
+                    payload["feedback"] = list(previous["payload"]["feedback"])
+
+        if not assignment and len(possible) > 1 and (needs_result or correction or add or status):
+            payload["direct_reply"] = "Which assignment do you mean? Give me the address or market."
+            payload["clarify"] = [str(r["id"]) for r in possible]
+        elif assignment and feedback:
+            payload["feedback_only"] = True
+            assignment["payload"].setdefault("feedback", []).append(text)
+            tx.save(assignment)
+        elif assignment and correction:
+            if _unsafe(tx, assignment) or len(line.split()) < 2:
+                payload["direct_reply"] = "Which input should I change? I won't repeat a charge or a write."
+            elif (assignment["payload"].get("objective") or {}).get("required_data"):
+                _revise(tx, assignment, payload, fingerprint)
+                return record(assignment)
+            else:
+                _cancel(tx, assignment)
+                previous = assignment["payload"]
+                payload["original"] = (previous.get("original", "") + "\n" + _request(previous)).strip()
+                payload["correction"] = True
+                action = True
+        elif assignment and (add or needs_result):
+            _extend(tx, assignment, payload, fingerprint, question=needs_result)
+            return record(assignment)
+        elif status and (assignment or picker):
+            # A question about a pull uses its inputs. It is never a second pull.
+            payload["status_only"] = True
+        elif replay:
+            last = next((r for r in history if r["target_agent"] == target and r.get("result")), None)
+            result = (last or {}).get("result") or {}
+            payload["direct_reply"] = result.get("reply") or result.get("text") or "Which answer should I repeat?"
+            if last and last["payload"].get("feedback"):
+                payload["feedback"] = list(last["payload"]["feedback"])
+        elif rerun:
+            prior = next((r for r in history if r["target_agent"] == target and r["payload"].get("assignment")), assignment)
+            if prior and not _unsafe(tx, prior):
+                previous = prior["payload"]
+                payload["text"] = _request(previous)
+                if previous.get("correction"):
+                    payload.update(original=previous["original"], correction=True)
+                if previous.get("map_selection"):
+                    payload.update(original=previous["original"], map_selection=previous["map_selection"])
+                payload["rerun"] = True
+                action = True
+            else:
+                payload["direct_reply"] = "What should I run again? I need a fresh approval for any charge or write."
+        elif room.kind == "team" and len(called) != 1 and not payload.get("voice") and task_type == "operator_message":
+            if not action and not add and (not recent or _DISCUSS.search(text) or len(called) > 1):
+                task_type = "team_chat"
+                payload["present"] = called or list(room.members)
+
+        if task_type != "operator_message":
+            target = payload.get("chain_full", [target])[0]
+        owner_work = task_type == "operator_message" and (action or add) and not payload.get("direct_reply")
+        if not question and not owner_work and not feedback and not replay and not rerun and delay and not called and opened:
+            last = opened[0]
+            if (last["status"] == "pending" and last["target_agent"] == target
+                    and last["task_type"] == task_type == "operator_message" and not last["payload"].get("resume")
+                    and not bus.is_available(last["available_at"]) and not payload.get("direct_reply")):
+                last["payload"]["text"] += "\n" + text
+                if last["payload"].get("assignment"):
+                    last["payload"]["objective"] = objectives.contract(last["payload"]["text"])
+                last["payload"]["intents"].append(fingerprint)
+                _link_replies(last["payload"], payload)
+                last["available_at"] = bus._now(delay)
+                tx.save(last)
+                return record(last)
+
+        payload.update(intents=[fingerprint], assignment=bool(owner_work), owner=target,
+                       safe_retry=task_type == "operator_message", origin=source)
+        if owner_work:
+            if not continuation and (payload.get("original") or payload["text"] != text):
+                goal = objectives.contract((payload.get("original", "") + "\n" + payload["text"]).strip())
+            payload["objective"] = goal
+        if question and not correction and not add and not rerun:
+            payload["question"] = True
+        thread_id = assignment["thread_id"] if assignment and not rerun and (not owner_work or correction) else continuation
+        if picker and (selection or (status and not possible)):
+            thread_id = picker["thread_id"]
+        if thread_id:
+            payload["assignment_ref"] = str(thread_id)
+        task = tx.insert(
+            target, task_type, payload, source,
+            conversation_id=scope, thread_id=thread_id, slack_channel=channel, slack_thread=reply_to,
+            priority=bus.LIVE if task_type != "team_chat" else bus.WORK, delay=delay,
+        )
+        return record(task)
+
+
+def _progress(tx, row):
+    for child in dependencies(tx, row):
+        data = child["payload"]
+        item = {"agent": child["target_agent"], "request": data.get("text"), "status": child["status"],
+                "tool": data.get("tool") or child["task_type"], "inputs": data.get("args") or data.get("inputs")}
+        result = child.get("result") or {}
+        proof = result.get("evidence") or {}
+        if child["status"] == "done" and proof.get("ok"):
+            item["verified"] = objectives.compact(proof.get("facts"))
+        elif child.get("error") or proof.get("error"):
+            item["gap"] = child.get("error") or proof["error"]
+        elif child["task_type"] == "read_objective":
+            item["work"] = list(_progress(tx, child))
+        yield item
+
+
+def context(tx, row, *, verified=None):
+    """Only this operator's turns, across the explicitly linked text and voice room."""
+    scope = row.get("conversation_id")
+    if not scope or row.get("parent_task_id"):
+        return [], []
+    history, active = [], []
+    practice = row["task_type"] == "practice"
+    kinds = ("practice",) if practice else ("operator_message", "team_chat")
+    for other in reversed(tx.conversation(scope)):
+        if str(other["id"]) == str(row["id"]) or other["task_type"] not in kinds:
+            continue
+        data = other["payload"]
+        if practice and data.get("practice_id") != row["payload"].get("practice_id"):
+            continue
+        if other["status"] == "done":
+            result = other.get("result") or {}
+            if (verified is not None and not practice and other["target_agent"] == row["target_agent"]
+                    and (not row["payload"].get("assignment_ref") or str(row["thread_id"]) == str(other["thread_id"]))
+                    and result.get("evidence")):
+                verified.append(objectives.snapshot(other))
+                del verified[:-3]
+            if (row["payload"].get("status_only") and result.get("neighborhood_pick")
+                    and other["thread_id"] == row["thread_id"]):
+                active.append({"owner": other["target_agent"], "pending_neighborhood": result["neighborhood_pick"]})
+            request = "\n".join([data.get("original", ""), _request(data), *data.get("questions", [])]).strip()
+            history.append({"role": "user", "content": "Operator: " + request})
+            if result.get("posts"):
+                for name, text in result["posts"]:
+                    mine = name == row["target_agent"]
+                    history.append({"role": "assistant" if mine else "user",
+                                    "content": text[:2200] if mine else f"{name} (teammate): {text[:2200]}"})
+                continue
+            spoken = result.get("spoken")
+            body = result.get("reply") or result.get("text", "")
+            if spoken is not None and result.get("unfinished"):
+                body = f"Delivered aloud: {spoken}\nInterrupted before: {result['unfinished']}"
+            if body:
+                mine = other["target_agent"] == row["target_agent"]
+                history.append({"role": "assistant" if mine else "user",
+                                "content": body[:2200] if mine else f"{other['target_agent']} (teammate): {body[:2200]}"})
+        elif data.get("assignment") and (
+            not row["payload"].get("assignment_ref") or str(other["thread_id"]) == row["payload"]["assignment_ref"]
+        ):
+            running = list(_progress(tx, other))
+            active.append({"owner": other["target_agent"], "request": data["text"], "work": running,
+                           "objective": data.get("objective"),
+                           "original": data.get("original"),
+                           "additional_requests": data.get("additions", [])})
+    return history, active

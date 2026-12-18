@@ -23,9 +23,8 @@ Each comp row needs:
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
-from typing import Any
 from urllib.parse import quote_plus
 
 
@@ -289,10 +288,10 @@ def generate_buyers_xlsx(
         from openpyxl import Workbook
         from openpyxl.styles import Font, PatternFill, Alignment
         from openpyxl.utils import get_column_letter
-    except ImportError:
+    except ImportError as exc:
         raise ImportError(
             "openpyxl required: pip install openpyxl --break-system-packages"
-        )
+        ) from exc
 
     output_path = Path(output_path)
     sub_norm = (subject_subdivision or "").upper().strip()

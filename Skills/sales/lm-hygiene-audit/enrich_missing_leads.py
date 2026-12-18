@@ -9,7 +9,7 @@ Adds:
   - List/Problem: most recent `property.lists.added` event BEFORE the latest
     `new_lead` transition. Picks one list name from that event using a
     distressor-priority ladder.
-  - Re-verifies LM board membership (Tyler cleaned up 7 records since last scan)
+  - Re-verifies LM board membership (the operator cleaned up 7 records since last scan)
 
 Output: /tmp/missing_leads_to_insert_enriched.json
 """
@@ -142,7 +142,7 @@ def main():
     still_on_lm = [r for r in missing if r["uuid"] in current_lm]
     dropped = [r for r in missing if r["uuid"] not in current_lm]
     print(f"  Still on LM board: {len(still_on_lm)}")
-    print(f"  Dropped (Tyler cleaned up or moved off): {len(dropped)}")
+    print(f"  Dropped (cleaned up or moved off by the operator): {len(dropped)}")
 
     # Enrich
     enriched_cache = Path("/tmp/missing_leads_enrich_progress.json")
@@ -176,7 +176,7 @@ def main():
     from collections import Counter
     list_count = Counter(r.get("list_problem") or "(blank)" for r in final)
     print(f"\nEnriched {len(final)} records.")
-    print(f"\nTop List/Problem values picked:")
+    print("\nTop List/Problem values picked:")
     for lst, n in list_count.most_common(15):
         print(f"  {n:4}  {lst}")
     print(f"\nOutput: {out_path}")

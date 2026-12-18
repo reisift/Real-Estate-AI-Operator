@@ -15,7 +15,6 @@ Output:
 """
 from __future__ import annotations
 import json
-from datetime import date
 from pathlib import Path
 
 from reportlab.lib.pagesizes import LETTER
@@ -214,7 +213,7 @@ def build():
     s.append(Spacer(1, 0.1*inch))
     s.append(Paragraph("Lead-to-Market<br/>Alignment", S_TITLE))
     s.append(Spacer(1, 0.05*inch))
-    s.append(Paragraph(f"Florida Cash Real Estate  ·  April 28, 2026", S_SUBTITLE))
+    s.append(Paragraph("Florida Cash Real Estate  ·  April 28, 2026", S_SUBTITLE))
     s.append(Spacer(1, 1.1*inch))
 
     s.append(Paragraph('<font color="#e67e22"><b>THE HIGH-LEVERAGE SUBSET</b></font>', S_KICKER))
@@ -382,15 +381,15 @@ def build():
         "and Jay should treat these as the priority queue for next-call, next-mailer, and next-offer.",
         S_BODY))
     s.append(Paragraph(
-        f"<b>2. Audit marketing focus in low-aligned counties.</b> Orange shows the lowest top-3-ZIP "
-        f"alignment. Investigate whether the marketing team is sourcing data from outside the priority "
-        f"ZIPs identified in the market analysis, and re-aim if needed.",
+        "<b>2. Audit marketing focus in low-aligned counties.</b> Orange shows the lowest top-3-ZIP "
+        "alignment. Investigate whether the marketing team is sourcing data from outside the priority "
+        "ZIPs identified in the market analysis, and re-aim if needed.",
         S_BODY))
     s.append(Paragraph(
-        f"<b>3. Combine with the AI-score routing rule.</b> The Layer 2 temperature audit (parked work) "
-        f"will use the same AI score + distressor + equity rule we applied to LM Needs Review and Acq "
-        f"Offer Follow-Up. Records in priority neighborhoods AND meeting the Hot bar (AI ≥ 90 + real "
-        f"distressor + equity ≥ 50%) are the absolute top of the pile.",
+        "<b>3. Combine with the AI-score routing rule.</b> The Layer 2 temperature audit (parked work) "
+        "will use the same AI score + distressor + equity rule we applied to LM Needs Review and Acq "
+        "Offer Follow-Up. Records in priority neighborhoods AND meeting the Hot bar (AI ≥ 90 + real "
+        "distressor + equity ≥ 50%) are the absolute top of the pile.",
         S_BODY))
 
     s.append(Spacer(1, 14))

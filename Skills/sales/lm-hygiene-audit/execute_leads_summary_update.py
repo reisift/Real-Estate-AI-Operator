@@ -9,7 +9,6 @@ KPIs Leads Summary tab:
 """
 from __future__ import annotations
 import json
-import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -77,7 +76,7 @@ def main():
     print(f"Connected to sheet: {ws.title}  rows={ws.row_count}")
 
     # ─── Special case: R248 address typo fix (11464 Jasmine St → 1464 Jasmine St) ───
-    # Tyler confirmed earlier. We'll write this as part of the cell-update batch.
+    # The operator confirmed earlier. We'll write this as part of the cell-update batch.
 
     # ─── STEP 1: 424 cell updates ───
     updates = json.loads(UPDATES_JSON.read_text())
@@ -95,7 +94,7 @@ def main():
     # batch_update accepts up to ~10,000 ranges per call
     print(f"  Issuing batch_update with {len(batch_data)} ranges…")
     ws.batch_update(batch_data, value_input_option="USER_ENTERED")
-    print(f"  ✓ Step 1 complete.")
+    print("  ✓ Step 1 complete.")
 
     # ─── STEP 2: Append 850 new rows ───
     new_records = json.loads(NEW_ROWS_JSON.read_text())
@@ -128,10 +127,10 @@ def main():
         ws.append_rows(batch, value_input_option="USER_ENTERED")
         appended += len(batch)
         print(f"    …{appended}/{len(new_rows)} appended", flush=True)
-    print(f"  ✓ Step 2 complete.")
+    print("  ✓ Step 2 complete.")
 
     # ─── STEP 3: Sort sheet by Date New Lead desc ───
-    print(f"\n[STEP 3] Sorting sheet by Date New Lead descending…")
+    print("\n[STEP 3] Sorting sheet by Date New Lead descending…")
     # gspread's sort: ws.sort((column_index_1based, 'asc'|'des'), range='A2:W')
     # The Sheets API treats dates as serial numbers when value_input_option=USER_ENTERED
     # so date sort works if the cells parsed as dates.
@@ -141,9 +140,9 @@ def main():
     range_str = f"A2:{col_letter(TOTAL_COLS-1)}{final_rows}"
     print(f"  Sort range: {range_str}")
     ws.sort((1, "des"), range=range_str)  # column 1 = Date New Lead
-    print(f"  ✓ Step 3 complete.")
+    print("  ✓ Step 3 complete.")
 
-    print(f"\n=== ALL THREE STEPS COMPLETE ===")
+    print("\n=== ALL THREE STEPS COMPLETE ===")
     print(f"Sheet now has {ws.row_count} rows.")
 
 

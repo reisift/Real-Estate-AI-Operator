@@ -1,8 +1,7 @@
-"""Live speech-to-text. Audio in, words out, while the person is still talking.
+"""One live Scribe session per bounded piece of a single speaker's turn.
 
-Discord and a later phone call both push PCM here. A commit waits the same
-length of quiet as the ear, so a breath does not become a reply. A batch file
-is the fallback when this socket is down.
+Committed events have no client utterance ID. A manual commit and a fresh
+socket per piece keep delayed events out of the next question, even on retry.
 """
 
 from __future__ import annotations
@@ -10,84 +9,155 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
+from collections.abc import AsyncIterable
+from urllib.parse import urlencode
 
-from .ear import TURN_SILENCE
+from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed
 
-URL = (
-    "wss://api.elevenlabs.io/v1/speech-to-text/realtime"
-    "?model_id=scribe_v3_live"
-    "&audio_format=pcm_48000"
-    "&commit_strategy=vad"
-    f"&vad_silence_threshold_secs={TURN_SILENCE}"
-    "&num_channels=2"
+from .ear import BYTES_PER_SECOND, RATE
+
+log = logging.getLogger(__name__)
+COMMIT_TIMEOUT = 0.9
+
+# Bias the ear toward the product. Without this it has written "soul wheelchair" for Sold Properties.
+_KEYTERMS = (
+    "DataSift",
+    "SiftMap",
+    "SiftLine",
+    "Sold Properties",
+    "Market Finder",
+    "Doors to Deal",
+    "skip trace",
+    "investor transactions",
+    "Atlas",
+    "Roma",
+    "Diggs",
+    "Reed",
+    "Quinn",
 )
+
+
+def scribe_url() -> str:
+    params = [
+        ("model_id", "scribe_v3_live"),
+        ("audio_format", "pcm_48000"),
+        ("commit_strategy", "manual"),
+        ("num_channels", "2"),
+    ]
+    params.extend(("keyterms", term) for term in _KEYTERMS)
+    return "wss://api.elevenlabs.io/v1/speech-to-text/realtime?" + urlencode(params)
+
+
+URL = scribe_url()
 
 
 class Scribe:
     def __init__(self) -> None:
         self.partial = ""
         self.turn_p = 0.0
-        self.turns: asyncio.Queue[str] = asyncio.Queue()
         self._ws = None
-        self._task: asyncio.Task | None = None
+        self._reader: asyncio.Task[str] | None = None
+        self._committing = False
 
-    async def open(self) -> None:
+    async def _connect(self):
         key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
-        if not key or self._ws is not None:
-            return
-        import websockets
+        if not key:
+            return None
+        return await connect(
+            URL,
+            additional_headers={"xi-api-key": key},
+            open_timeout=2,
+            close_timeout=0.5,
+            max_size=2**17,
+            max_queue=8,
+            compression=None,
+        )
 
-        try:
-            self._ws = await websockets.connect(
-                URL, additional_headers={"xi-api-key": key}, open_timeout=10, max_size=2**22
-            )
-        except TypeError:
-            self._ws = await websockets.connect(
-                URL, extra_headers={"xi-api-key": key}, open_timeout=10, max_size=2**22
-            )
-        self._task = asyncio.create_task(self._read())
-        print("[scribe] live ear connected", flush=True)
+    async def transcribe(self, audio: AsyncIterable[bytes]) -> str:
+        """Stream a replayable piece. Retry a dropped socket once, before commit only."""
+        for attempt in range(2):
+            self._committing = False
+            try:
+                self._ws = await self._connect()
+                if self._ws is None:
+                    return ""
+                self._reader = asyncio.create_task(self._read())
+                sent = 0
+                async for pcm in audio:
+                    if self._reader.done():
+                        return self._reader.result()
+                    await self._send(pcm)
+                    sent += len(pcm)
+                    # A backlog may be ready all at once; send() needn't yield.
+                    await asyncio.sleep(0)
+                # The first two seconds start Scribe processing, even for "stop".
+                if sent < 2 * BYTES_PER_SECOND:
+                    await self._send(bytes(2 * BYTES_PER_SECOND - sent))
+                if self._reader.done():
+                    return self._reader.result()
+                self._committing = True
+                await self._send(b"", commit=True)
+                async with asyncio.timeout(COMMIT_TIMEOUT):
+                    return await self._reader
+            except (ConnectionClosed, OSError):
+                if attempt or self._committing or self._ws is None:
+                    raise
+                log.info("Scribe disconnected before commit; reconnecting")
+            finally:
+                await self.close()
+            await asyncio.sleep(0.2)
+        return ""
 
-    async def send(self, pcm: bytes) -> None:
-        if self._ws is None or not pcm:
-            return
+    async def _send(self, pcm: bytes, *, commit: bool = False) -> None:
         message = {
             "message_type": "input_audio_chunk",
             "audio_base_64": base64.b64encode(pcm).decode(),
-            "commit": False,
-            "sample_rate": 48000,
+            "commit": commit,
+            "sample_rate": RATE,
         }
-        try:
+        async with asyncio.timeout(1):
             await self._ws.send(json.dumps(message))
-        except Exception as exc:
-            print(f"[scribe] send failed: {type(exc).__name__}", flush=True)
-            self._ws = None
 
-    async def _read(self) -> None:
-        try:
-            async for raw in self._ws:
+    async def _read(self) -> str:
+        async for raw in self._ws:
+            msg = json.loads(raw)
+            kind = msg.get("message_type") or ""
+            if kind == "partial_transcript":
+                self.partial = str(msg.get("text") or "")
                 try:
-                    msg = json.loads(raw)
-                except json.JSONDecodeError:
-                    continue
-                kind = msg.get("message_type") or ""
-                if kind == "partial_transcript":
-                    self.partial = str(msg.get("text") or "")
-                    try:
-                        self.turn_p = float(msg.get("turn_probability") or 0)
-                    except (TypeError, ValueError):
-                        self.turn_p = 0.0
-                elif kind == "committed_transcript":
-                    text = str(msg.get("text") or "").strip()
-                    self.partial = ""
+                    self.turn_p = float(msg.get("turn_probability") or 0)
+                except (TypeError, ValueError):
                     self.turn_p = 0.0
-                    if text:
-                        await self.turns.put(text)
-                elif "error" in kind:
-                    detail = msg.get("error") or msg.get("message") or ""
-                    print(f"[scribe] {kind}: {str(detail)[:180]}", flush=True)
-        except Exception as exc:
-            print(f"[scribe] closed: {type(exc).__name__}", flush=True)
-        finally:
+            elif kind == "committed_transcript":
+                if not self._committing:
+                    # An unexpected early commit cannot cover the full piece.
+                    raise ValueError("Unexpected Scribe commit")
+                return str(msg.get("text") or "").strip()
+            elif kind == "keyterms_update_rejected":
+                log.warning("Scribe rejected keyterms")
+            elif "error" in msg or kind.endswith("error"):
+                raise ValueError("Scribe rejected the stream")
+        raise ConnectionError("Scribe stream ended before commit")
+
+    async def close(self) -> None:
+        self.partial = ""
+        self.turn_p = 0.0
+        pending = []
+        if self._reader is not None:
+            self._reader.cancel()
+            pending.append(self._reader)
+            self._reader = None
+        if self._ws is not None:
+            pending.append(self._ws.close())
             self._ws = None
+        if pending:
+            # Leaving the room can race the post-commit close handshake.
+            closing = asyncio.gather(*pending, return_exceptions=True)
+            try:
+                await asyncio.shield(closing)
+            except asyncio.CancelledError:
+                await closing
+                raise

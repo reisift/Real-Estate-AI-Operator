@@ -28,6 +28,11 @@ Scores from 0 to 100 that help you decide who to contact first. They sort your l
 - Check it yourself: Sold Properties shows the score a house had **before** it sold.
 - Visual Distress can't score condos, land, or a house with no usable picture. You see the cost before you confirm.
 
+## For the AI team
+Companies use the score to order a list they already built, and Sold Properties to check the score houses had before they sold. Teach "buy box first, then the score."
+
+On a sale, `sold-properties` returns `investor_score` on each address and the `investor_score` bands from `insights/`. That is the Predictive AI column's family. Say the number the tool returned. Do not send a score as a Sold Properties filter. The names we tried did not change the sales total. On SiftMap, the off-market score is `investor_off_market_score_min` / `_max` inside `map-search`, and only on the AI plan. `visual-distress` is `POST /api/internal/property/visual-distress/` and spends credits. Preview the price.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 

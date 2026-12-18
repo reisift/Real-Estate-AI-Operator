@@ -168,9 +168,9 @@ def fmt_slack(today_iso: str, lm_data: dict, acq_data: dict) -> str:
 
 def main() -> int:
     today_iso = date.today().isoformat()
-    print(f"[weekly_qc_summary] Scanning LM board…", file=sys.stderr)
+    print("[weekly_qc_summary] Scanning LM board…", file=sys.stderr)
     lm_data = scan_board(LM, LM_COLS, classify_lm)
-    print(f"[weekly_qc_summary] Scanning Acq board…", file=sys.stderr)
+    print("[weekly_qc_summary] Scanning Acq board…", file=sys.stderr)
     acq_data = scan_board(ACQ, ACQ_COLS, classify_acq)
     print(fmt_slack(today_iso, lm_data, acq_data))
     return 0

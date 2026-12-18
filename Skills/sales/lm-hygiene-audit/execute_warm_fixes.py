@@ -6,7 +6,7 @@ This script applied four hand-coded fixes for the original Warm audit run.
 It is preserved for the audit trail only. For any future Warm cleanup,
 use the generic CSV-driven executor: execute.py --csv <warm-audit.csv>.
 
-Hard-coded actions Tyler approved:
+Hard-coded actions the operator approved:
   1. 5631 Obrien Ln       — complete COLD task, add WARM task
   2. 2114 53Rd St S       — update status → Warm Lead, complete COLD task, add WARM task
   3. 1711 San Mateo Dr    — delete duplicate WARM task
@@ -111,14 +111,14 @@ def run(execute: bool) -> int:
 
         # Step 4: create WARM Follow-Up task if needed
         if action["create_warm_task"]:
-            print(f"  POST create-by-preset (WARM Follow-Up)")
+            print("  POST create-by-preset (WARM Follow-Up)")
             r = crm.create_task_by_preset(
                 puuid, preset_uuid=WARM_PRESET_UUID, dry_run=not execute,
             )
             if execute:
                 print(f"    response: {r}")
 
-        # Step 5: re-fetch state so Tyler can verify
+        # Step 5: re-fetch state so the operator can verify
         if execute:
             rec = crm.get_record(puuid)
             tasks = crm.get_tasks(puuid, completed=False)

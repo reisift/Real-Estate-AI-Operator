@@ -1,0 +1,630 @@
+"""Offline data, calculation and authorization checks. Only the HTTP transport is simulated here."""
+from __future__ import annotations
+
+import csv
+import io
+import sys
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+with patch("dotenv.load_dotenv", return_value=False):
+    from app import calculations, config, datasets, jobs, objectives, runner, skills, speech
+    from app.registry import load_agents
+
+
+DUVAL = (
+    "Um, so yeah, just ask Roma for a list of addresses across the whole lead management board on any phase. "
+    "And once you get back those addresses, if an address is in Duval County, which would be like Jacksonville, "
+    "Florida, I want you to get the ZIP code from it, and then I want you to search the ZIP codes In, uh, "
+    "Duval County, uh, from sold properties, once... So search the sold properties in Duval County, look at "
+    "the investor transactions over the last six months, and see, uh, if you rank them by the total amount "
+    "of investor transactions, w- where does the ZIP code in the records on our leads fall, at which number "
+    "of- Of, of, uh, which ranking do they fall?"
+)
+BOARD = {"source": "board", "args": {"board": "Lead Management"}}
+SOLD = {"source": "sold-zips", "args": {"county": "Duval", "state": "FL", "last_months": 6}}
+JOIN = {"dataset": "board", "join": "sold-zips", "on": "zip", "rank_by": "investor_transactions"}
+PRIVATE = {"teammate": "roma", "tool": "read_objective",
+           "request": "Retrieve all addresses and ZIPs across every phase of the Lead Management board.",
+           "inputs": BOARD["args"], "expected": "One row per property with address, county, state, ZIP, phases and gaps."}
+
+
+def ident(n):
+    return str(uuid.UUID(int=n))
+
+
+def property_row(n, code="32201", county="Duval County", state="FL"):
+    return {"uuid": ident(n), "status": {"title": "New"},
+            "address": {"street": f"{n} Fixture Lane", "city": "Jacksonville",
+                        "county": county, "state": state, "postal_code": code},
+            "owner": {"first_name": "PRIVATE-OWNER", "address": {"county": "Duval", "postal_code": "32201"}}}
+
+
+def library(agent):
+    return skills._load_module(agent.skills_dir / "datasift-account" / "scripts" / "account_ops.py")._library()
+
+
+class AccountFixture:
+    """Different rankings in each product. 39 ZIPs; first page of 7; tied second place."""
+
+    def __init__(self):
+        self.counts = {str(32200 + n): 40 - n for n in range(1, 40)}
+        self.counts["32203"] = self.counts["32202"]
+        self.dates = [f"2026-{m:02d}-01" for m in range(3, 11)]
+        self.phases = [{"uuid": ident(100 + i), "title": f"Phase {i}"} for i in range(10)]
+        self.board = {"title": "Lead Management", "uuid": ident(99)}
+        self.properties = [
+            property_row(1, "32239"), property_row(2, "32202-1111"), property_row(3, "32203"),
+            property_row(4, "32201", "Clay"), property_row(5, "32201", "Duval", "TX"),
+        ]
+        self.cards = {0: [{"uuid": ident(1000 + i), "prop": p} for i, p in enumerate(self.properties)],
+                      1: [{"uuid": ident(2000), "prop": self.properties[1]}],
+                      9: [{"uuid": ident(3000), "prop_uuid": ident(777)}]}
+        self.calls = []
+        self.conversions = []
+        self.discrepancy = 0
+        self.omit_page = False
+        self.extra = {}  # path suffix → response or callable(path, params)
+        self.tasks = [
+            {"uuid": ident(i), "title": title, "completed": done, "due_date": "2026-12-18"}
+            for i, (title, done) in enumerate([("Visit", False), ("Call", True), ("Visit", False),
+                                               ("Email", False), ("Call", False)], 1)
+        ]
+
+    def request(self, path, *, method="GET", params=None, body=None, method_override=None, **_):
+        self.calls.append((path, params, body))
+        for suffix, answer in self.extra.items():
+            if path.split("?")[0].endswith(suffix):
+                return answer(path, params) if callable(answer) else answer
+        if path.endswith("/compile/"):
+            return {"query": body["filters"]}
+        if path.endswith("/property/") and method == "POST" and method_override == "GET":
+            rows = self.properties[body["offset"]:body["offset"] + 2]
+            return {"count": len(self.properties), "results": rows}
+        if method != "GET":
+            raise AssertionError(f"Unexpected request: {method} {path}")
+        if path.endswith("/task/"):
+            rows = self.tasks[params["offset"]:params["offset"] + 2]
+            return {"count": len(self.tasks), "results": rows}
+        if path.endswith(f"/filter-preset/{ident(888)}/"):
+            return {"title": "Open", "uuid": ident(888), "filters": {"must": {"property_type": "clean"}}}
+        if path.endswith("/siftline/board/"):
+            return {"count": 1, "results": [self.board]}
+        if path.endswith(f"/siftline/board/{ident(99)}/"):
+            return {**self.board, "columns": self.phases}
+        if path.endswith("/card/"):
+            phase = uuid.UUID(path.split("/")[-3]).int - 100
+            data = self.cards.get(phase, [])
+            offset = params["offset"]
+            rows = [] if self.omit_page and offset == 2 else data[offset:offset + 2]
+            return {"count": len(data), "results": rows}
+        if path.endswith(f"/property/{ident(777)}/"):
+            return property_row(777)
+        if path.endswith("/counties/"):
+            return {"items": [{"name": "Duval", "code": "12031", "state": "FL"}]}
+        if path.endswith("/paginated/"):
+            start = params["offset"]
+            rows = [{"property_fields": {"zip": z}, "metrics": {"num_investor_transactions": 200 - n}}
+                    for z, n in self.counts.items()]
+            return {"data": rows[start:start + 7], "total": len(rows)}
+        if path.endswith("/back-testing/filters/"):
+            return {"dates": self.dates[::-1]}
+        if path.endswith("/back-testing/conversion/"):
+            self.conversions.append(params)
+            code = dict(params).get("zip_codes")
+            value = self.counts[code] if code else sum(self.counts.values()) + self.discrepancy
+            return {"selectedTotals": {"investorTransactions": value, "totalTransactions": value + 1000}}
+        raise AssertionError(f"Not a fixture read: {method} {path}")
+
+
+class ObjectiveTests(unittest.TestCase):
+    def setUp(self):
+        self.agent = load_agents()["atlas"]
+        self.lib = library(self.agent)
+        self.fixture = AccountFixture()
+        self.enterContext(patch.object(self.lib.Account, "request", side_effect=self.fixture.request))
+        self.enterContext(patch("urllib.request.urlopen", side_effect=AssertionError("unexpected network")))
+        self.enterContext(patch("httpx.Client.send", side_effect=AssertionError("unexpected network")))
+
+    def read(self, request):
+        job = datasets.branch(self.agent, request, "Read the account.")
+        return datasets.read(self.agent, job["payload"])
+
+    def test_mixed_voice_ask_and_guards(self):
+        first = ('Yeah. Well, I asked you earlier. I said, "Can you, can you ask Roma to give you some '
+                 'addresses, uh, gi- give you-- ask Roma to give you the list of addresses that are underneath '
+                 'of our lead management board right now?" And then, um, I\'m curious if you can use those. '
+                 'If the address is in Duval County I want you to check to see if the ZIP code is inside of '
+                 'the top ZIP code that investor transactions are happening in from sold properties')
+        delegate = skills.delegate_tool(self.agent, [])
+        for text in (first, DUVAL):
+            goal = objectives.contract(text)
+            self.assertEqual(goal["required_data"], ["board", "sold-zips"])
+            self.assertEqual(goal["helper"], "roma")
+            self.assertEqual(goal["board"], "lead management")
+            self.assertFalse(runner._permission(delegate, PRIVATE, {"voice": True}, text, ""))
+        self.assertEqual(objectives.contract(DUVAL)["last_months"], 6)
+        for text in ("Don't ask Roma to get addresses.", "What if I ask Roma to pull the board?",
+                     "I have feedback", "How would you get all the cards?", "I'm curious about the board.",
+                     "I have Roma on this board.", "Don't export addresses on the Intake board."):
+            self.assertFalse(objectives.clear_request(text))
+            self.assertTrue(runner._permission(delegate, PRIVATE, {}, text, ""))
+        for text in ("Read every address on the Intake board.", "What are the addresses on our Intake board?",
+                     "Get every address in every phase without opening details."):
+            self.assertEqual(objectives.contract(text)["required_data"], ["board"])
+        self.assertNotIn("board", objectives.contract("Check all cards on that board."))
+        self.assertFalse(objectives.contract("Get the leads in the Hot phase of the Intake board.")["required_data"])
+        self.assertIn("three twenty-two oh nine", speech.for_mouth("ZIP 32209 ranked 2."))
+        self.assertIn("one hundred sixty-two thousand", speech.for_mouth("$162,000"))
+        digit_request = ["Read ZIP codes one digit at a time."]
+        self.assertEqual(speech.apply_feedback("ZIP 02108, $162,000.", digit_request), "ZIP zero two one zero eight, $162,000.")
+        self.assertEqual(speech.apply_feedback("ZIP 02108", [*digit_request, "Group ZIPs."]), "ZIP 02108")
+
+    def test_scoped_board_count_does_not_export_or_accept_extra_filters(self):
+        self.fixture.properties[2]["address"]["state"] = "Florida"
+        _, table = self.read(BOARD)
+        text = "How many addresses on the Lead Management board are in Duval County, Florida?"
+        goal = objectives.contract(text)
+        assignment = objectives.Assignment({"text": text, "objective": goal, "datasets": [table]})
+        self.assertIn("analyze_data: filter", assignment.gaps())
+        where = {"county": "Duval County", "state": "Florida"}
+        assignment.calculate({"dataset": "board", "where": {**where, "zip": "32201"}})
+        self.assertTrue(assignment.gaps())
+        assignment.calculate({"dataset": "board", "where": where, "include_rows": True})
+        self.assertFalse(assignment.gaps())
+        answer, proof, files = assignment.finish("There are 300.", assignment.gaps())
+        self.assertTrue(proof["ok"])
+        self.assertIn("4 matching unique properties", answer)
+        self.assertFalse(files)
+        table["scope"]["board"] = "Lead Management East"
+        self.assertTrue(assignment.gaps())
+
+    def test_only_a_matching_helper_and_requested_comparison_can_finish(self):
+        proof, board = self.read(BOARD)
+        _, sold = self.read(SOLD)
+        _, market = self.read({"source": "market-zips", "args": {"county": "Duval", "state": "FL"}})
+        received = {"kind": "read_objective", "agent": "roma", "request": "Check the board.", "ok": True,
+                    "facts": {"datasets": [proof["facts"]]}}
+        findings = {"board": received, "other": {**received, "request": "Check a preset.", "ok": False}}
+        assignment = objectives.Assignment({"text": DUVAL, "objective": objectives.contract(DUVAL),
+                                             "datasets": [board, sold, market], "findings": findings})
+        assignment.plan(dict(objective="Compare with market context", required_data=["market-zips"],
+                             completion_criteria="Also consult Market Finder."))
+        assignment.calculate(JOIN)
+        self.assertIn("the delegated finding", assignment.gaps())
+        findings.pop("other")
+        self.assertFalse(assignment.gaps())  # A third source needn't be a column in the join.
+        assignment.calculate({**JOIN, "join": "market-zips"})
+        self.assertTrue(assignment.gaps())
+        assignment.calculate(JOIN)
+        findings.clear()
+        self.assertIn("verified findings from Roma", assignment.gaps())
+
+    def test_grouping_and_rank_require_the_requested_subject(self):
+        text = "Group all open tasks by title and rank by count."
+        _, tasks = self.read({"source": "tasks", "args": {}})
+        assignment = objectives.Assignment({"text": text, "objective": objectives.contract(text), "datasets": [tasks]})
+        spec = {"dataset": "tasks", "where": {"completed": False}, "rank_by": "count"}
+        assignment.calculate({**spec, "group_by": "due_date"})
+        self.assertIn("group by title", assignment.gaps())
+        assignment.calculate({**spec, "group_by": "title"})
+        self.assertFalse(assignment.gaps())
+        self.assertEqual(objectives.contract("Give me a breakdown by ZIP of our absentee list.")["base"], "records")
+        text = "Rank our leads from a preset by ZIP against Duval County, FL investor activity from Sold Properties."
+        goal = objectives.contract(text)
+        self.assertEqual(goal["required_data"], ["preset-records", "sold-zips"])
+        self.assertIn("join", goal["operations"])
+
+    def test_county_totals_distinct_sources_and_same_month_window(self):
+        evidence, sold = self.read(SOLD)
+        self.assertTrue(evidence["ok"], evidence)
+        self.assertEqual(sold["scope"]["investor_transactions"], 781)
+        self.assertEqual(len(self.fixture.conversions), 40)
+        self.assertEqual(sold["scope"]["last_months"], 6)
+        for query in self.fixture.conversions:
+            self.assertEqual([v for k, v in query if k == "dates"], self.fixture.dates[-6:])
+            self.assertIn(("counties", "12031"), query)
+            self.assertIn(("product_type", "INVESTOR"), query)
+        _, market = self.read({"source": "market-zips", "args": {"county": "Duval County", "state": "fl"}})
+        by = {"rank_by": "investor_transactions"}
+        a, sold_rows = calculations.analyze([sold], dict(dataset="sold-zips", **by))
+        b, market_rows = calculations.analyze([market], dict(dataset="market-zips", **by))
+        self.assertEqual(a["ranked_against"], b["ranked_against"])
+        self.assertEqual(b["ranked_against"], 39)
+        self.assertEqual([r["rank"] for r in sold_rows[:4]], [1, 2, 2, 4])
+        self.assertEqual((sold_rows[0]["zip"], market_rows[0]["zip"]), ("32201", "32239"))
+        self.assertNotIn("rows", evidence["facts"])
+        self.assertEqual(len(evidence["facts"]["preview_only"]), 3)
+
+    def test_no_rank_for_disagreeing_totals_or_missing_month(self):
+        self.fixture.discrepancy = 1
+        result, table = self.read(SOLD)
+        self.assertIsNone(table)
+        self.assertIn("do not match", result["error"])
+        self.fixture.dates.remove("2026-08-01")
+        self.fixture.conversions.clear()
+        result, table = self.read(SOLD)
+        self.assertIn("missing a month", result["error"])
+        self.assertFalse(self.fixture.conversions)
+        with patch.object(self.lib.Account, "_finder_places", return_value=([{"name": "32201"}] * 2, 2)):
+            result, _ = self.read(SOLD)
+            self.assertIn("unique", result["error"])
+
+    def test_board_sparse_cards_and_per_record_exceptions(self):
+        self.fixture.cards[4] = [
+            {"uuid": ident(4100), "prop": property_row(11, "32209", None)},
+            {"uuid": ident(4101), "prop": property_row(12, "")},
+            {"uuid": ident(4102), "prop": property_row(13, "99999")},
+            {"uuid": ident(4103), "prop": {"uuid": ident(14), "address": "14 String Lane"}},
+        ]
+        real_read = self.lib.Account.record
+
+        def record(account, key):
+            if key == ident(777):
+                return real_read(account, key)
+            return {"uuid": key}
+
+        with patch.object(self.lib.Account, "record", record):
+            proof, board = self.read(BOARD)
+        self.assertTrue(proof["ok"], proof)
+        self.assertNotIn("PRIVATE-OWNER", str(board))
+        self.assertIn("14 String Lane", str(board))
+        self.assertEqual(board["coverage"]["duplicates"], 1)
+        self.assertEqual(board["coverage"]["phases_checked"], 10)
+        self.assertEqual(board["coverage"]["pages"], 13)
+        self.assertEqual(board["coverage"]["missing"]["county"], 2)
+        _, sold = self.read(SOLD)
+        goal = objectives.contract(DUVAL.replace("ask Roma for", "get"))
+        assignment = objectives.Assignment({"text": goal["objective"], "objective": goal, "datasets": [board, sold]})
+        facts = assignment.calculate(dict(JOIN, where={"county": "Duval County"}))["verified"]
+        self.assertEqual(facts["matched"], 4)
+        self.assertEqual(facts["unknown"], 2)
+        self.assertEqual(facts["excluded"], 2)
+        self.assertEqual(sum(facts["reasons"].values()), 4)
+        self.assertFalse(assignment.gaps())
+        answer, evidence, files = assignment.finish("All rows in the top three.", assignment.gaps())
+        self.assertTrue(evidence["ok"])
+        self.assertEqual(assignment.goal["status"], "partial")
+        self.assertNotIn("All rows", answer)
+        self.assertIn("Exceptions", answer)
+        rows = list(csv.DictReader(io.StringIO(files[0]["content"])))
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(sum(bool(r["reason"]) for r in rows), 4)
+        self.assertFalse(any(r["rank"] for r in rows if r["reason"]))
+        self.assertIn("Phase 0; Phase 1", files[0]["content"])
+        self.assertNotIn("Clay", files[0]["content"])
+
+    def test_missing_page_limits_and_ambiguous_titles_stop_completion(self):
+        self.fixture.omit_page = True
+        proof, board = self.read(BOARD)
+        self.assertFalse(proof["ok"])
+        self.assertEqual(board["coverage"]["phases_checked"], 9)
+        self.assertIn("missing page", proof["error"])
+        self.assertFalse(proof["facts"]["preview_only"])
+        self.assertEqual(sum(p.endswith("/card/") and a["offset"] == 2 for p, a, _ in self.fixture.calls), 2)
+        with self.assertRaises(ValueError):
+            calculations.analyze([board, self.read(SOLD)[1]], JOIN)
+        with patch.object(datasets, "MAX_ROWS", 2):
+            proof, _ = self.read(BOARD)
+            self.assertFalse(proof["ok"])
+            self.assertIn("limit", proof["error"])
+        with patch.object(self.lib.Account, "_all", return_value=[
+            {"uuid": ident(81), "title": "Lead Management East"}, {"uuid": ident(82), "title": "Lead Management West"}
+        ]):
+            proof, _ = self.read(BOARD)
+            self.assertIn("Which board", proof["error"])
+        with patch.object(self.lib.Account, "_all", return_value=[self.fixture.board, self.fixture.board]):
+            proof, _ = self.read(BOARD)
+            self.assertIn("repeated board IDs", proof["error"])
+        self.fixture.phases[3] = self.fixture.phases[0]
+        proof, _ = self.read(BOARD)
+        self.assertIn("phase list", proof["error"])
+
+    def test_repeated_or_moving_pages_and_ignored_filters(self):
+        first = (2, [{"uuid": "r", "address": {"street": "1 Test"}}])
+        records = {"source": "records", "args": {"filters": {"property_type": "clean"}}}
+        for last in (first, (3, first[1]), (2, []), (2, [{"address": "no id"}])):
+            with patch.object(self.lib.Account, "_search", side_effect=[first, last, last]):
+                proof, _ = self.read(records)
+                self.assertFalse(proof["ok"], last)
+        with patch.object(self.lib.Account, "_filtered", return_value=({"x": 1}, {"warning": "Dropped condition."})):
+            proof, _ = self.read(records)
+            self.assertFalse(proof["ok"])
+        with patch.object(self.lib.Account, "request", side_effect=self.lib.CRMError("HTTP 403: PRIVATE-BODY")):
+            proof, table = self.read(BOARD)
+            self.assertIsNone(table)
+            self.assertNotIn("PRIVATE-BODY", str(proof))
+
+    def test_filter_group_rank_and_join_across_unrelated_reads(self):
+        result, tasks = self.read({"source": "tasks", "args": {}})
+        self.assertTrue(result["ok"])
+        self.assertEqual(tasks["coverage"]["pages"], 3)
+        facts, rows = calculations.analyze([tasks], {"dataset": "tasks", "where": {"completed": False},
+                                                    "group_by": "title", "rank_by": "count"})
+        self.assertEqual(facts["selected"], 4)
+        self.assertEqual([r["rank"] for r in rows], [1, 2, 2])
+        self.assertEqual(rows[0]["title"], "Visit")
+        _, records = self.read({"source": "records", "args": {"filters": {"property_type": "clean"}}})
+        _, preset = self.read({"source": "preset-records", "args": {"preset": ident(888)}})
+        self.assertEqual(len(records["rows"]), len(preset["rows"]))
+        facts, rows = calculations.analyze([records, preset], {"dataset": "records", "join": "preset-records",
+                                                               "on": "record", "where": {"county": "Duval", "state": "FL"}})
+        self.assertEqual(facts["matched"], 3)
+        self.assertEqual(rows[0]["reference_address"], rows[0]["address"])
+        self.assertIn("'=command", calculations.report([{"title": "=command"}], "tasks")["content"])
+
+    def test_scope_requirements_cannot_be_erased_or_satisfied_with_a_sample(self):
+        text = DUVAL.replace("ask Roma for", "get")
+        goal = objectives.contract(text)
+        _, board = self.read(BOARD)
+        _, sold = self.read(SOLD)
+        data = {"text": text, "objective": goal, "datasets": [board, sold]}
+        assignment = objectives.Assignment(data)
+        assignment.plan(dict(objective="List boards", required_data=["board"], completion_criteria="First page"))
+        self.assertIn("sold-zips", assignment.goal["required_data"])
+        self.assertIn("analyze_data: join", assignment.gaps())
+        for bad in (dict(JOIN, group_by="zip"), dict(JOIN, descending="true"), dict(JOIN, on="city"),
+                    dict(JOIN, dataset="another-thread"), dict(JOIN, rows=[])):
+            with self.assertRaises(ValueError):
+                assignment.calculate(bad)
+        for key, value in (("county", "Clay"), ("state", "TX"), ("last_months", 3),
+                           ("filters", {"in_my_records": True})):
+            original = sold["scope"]
+            sold["scope"] = {**original, key: value}
+            assignment.calculate(JOIN)
+            self.assertTrue(assignment.gaps(), key)
+            sold["scope"] = original
+        assignment.calculate(dict(JOIN, descending=False))
+        self.assertTrue(assignment.gaps())
+        assignment.calculate(dict(JOIN, where={"zip": "32201"}))
+        self.assertTrue(assignment.gaps())
+        assignment.calculate(JOIN)
+        self.assertFalse(assignment.gaps())
+        board["scope"]["board"] = "Rentals"
+        self.assertTrue(assignment.gaps())
+        assignment = objectives.Assignment({"text": text, "objective": goal, "findings": {
+            "call": {"kind": "skill_job", "action": "column-cards", "ok": True, "agent": "atlas",
+                     "facts": {"count": 120, "shown": 10}},
+        }})
+        self.assertIn("complete board data", assignment.gaps())
+
+    def test_private_scopes_rechecked_for_all_employees(self):
+        for agent in load_agents().values():
+            assignment = objectives.Assignment({"text": PRIVATE["request"], "kind": "read_objective"})
+            self.assertEqual({t.name for t in assignment.tools(agent, [])},
+                             {"read_dataset", "datasift_reference", "analyze_data", "plan_reads"})
+            account = next(t for t in skills.tools_for(agent) if t.name == "datasift_account")
+            payload = {"kind": "read_objective", "read_only": True, "text": PRIVATE["request"]}
+            for name in ("update_brain", "delegate", "hand_off", "web_search", "real_estate_comping"):
+                self.assertTrue(runner._permission(skills.Tool(name, "", {}, Mock()), {}, payload, "Read it.", ""))
+            for action in ("add-note", "map-detail", "api-call", "create-board", "skip-trace"):
+                self.assertTrue(runner._permission(account, {"action": action}, payload, DUVAL, ""))
+                self.assertTrue(runner._permission(account, {"action": action}, {"objective": objectives.contract(DUVAL)},
+                                                   DUVAL, ""))
+                worker = dict(payload, owner="other", tool=account.name, skill=account.skill, args={"action": action})
+                self.assertFalse(jobs.run_skill_job(agent, worker)["ok"])
+        self.assertFalse(self.fixture.calls)
+        for bad in (
+            {"source": "tasks", "args": {"commit": True}}, {"source": "api-call", "args": {"method": "GET"}},
+            {"source": "records", "args": {"filters": {}}}, {"source": "board", "args": {"board": "A", "limit": 5}},
+            {"source": "sold-zips", "args": {**SOLD["args"], "months": ["2026-09"]}},
+        ):
+            with self.assertRaises(ValueError):
+                datasets.validate(bad)
+        with patch.object(skills, "tools_for", return_value=[]):
+            self.assertFalse(self.read(BOARD)[0]["ok"])
+        with patch.object(config, "MAX_HOPS", 1):
+            self.assertTrue(runner._permission(skills.Tool("read_dataset", "", {}, Mock()), BOARD,
+                                               {"kind": "read_objective", "hop": 1}, DUVAL, ""))
+
+    def test_records_any_column_average_lists_comparisons_and_breakdowns(self):
+        for row, (lists, tags, hot) in zip(self.fixture.properties, [(3, 1, 5), (1, 0, 2), (2, 2, 5), (0, 0, 0), (4, 1, 3)],
+                                           strict=True):
+            row.update(list_count=lists, tag_count=tags, hotness=hot, skiptraced=lists > 1,
+                       tasks={"total": 2, "complete": 1, "incomplete": 1},
+                       phone={"number": "8655550100", "status": "active", "tag_count": 0})
+        proof, records = self.read({"source": "records", "args": {"filters": {"property_type": "clean"}}})
+        self.assertTrue(proof["ok"], proof)
+        columns = proof["facts"]["columns"]
+        self.assertEqual(columns["list_count"], "number 5/5")
+        self.assertEqual(columns["skiptraced"], "yes/no 5/5")
+        self.assertEqual(columns["tasks_incomplete"], "number 5/5")
+        self.assertNotIn("8655550100", str(records))
+        self.assertNotIn("PRIVATE-OWNER", str(records))
+
+        text = "Filter my records to Duval County and tell me the average number of lists per property."
+        goal = objectives.contract(text)
+        self.assertEqual(goal["required_data"], ["records"])
+        self.assertIn("aggregate", goal["operations"])
+        assignment = objectives.Assignment({"text": text, "objective": goal, "datasets": [records]})
+        self.assertIn("analyze_data: aggregate", assignment.gaps())
+        assignment.calculate({"dataset": "records", "where": {"county": "Duval"},
+                              "metrics": [{"op": "avg", "field": "list_count"}, {"op": "max", "field": "hotness"},
+                                          {"op": "share", "field": "skiptraced"}]})
+        metrics = assignment.calculation["metrics"]
+        self.assertEqual(metrics["avg_list_count"]["value"], 2.5)
+        self.assertEqual(metrics["max_hotness"]["value"], 5)
+        self.assertEqual(metrics["share_skiptraced"]["value"], 75.0)
+        self.assertFalse(assignment.gaps())
+        answer, evidence, files = assignment.finish("Probably around 3.", [])
+        self.assertTrue(evidence["ok"])
+        self.assertIn("4 matching properties", answer)
+        self.assertIn("average list count: 2.5", answer)
+        self.assertNotIn("around 3", answer)
+        self.assertEqual(assignment.goal["status"], "verified")
+        self.assertFalse(files)
+
+        facts, rows = calculations.analyze([records], {
+            "dataset": "records", "group_by": "county", "metrics": [{"op": "avg", "field": "hotness"}],
+            "rank_by": "avg_hotness"})
+        self.assertEqual([(r["county"], r["avg_hotness"], r["rank"]) for r in rows], [("Duval", 3.75, 1), ("Clay", 0, 2)])
+        self.assertIn("2 groups by county", calculations.summary(facts, "properties"))
+        facts, _ = calculations.analyze([records], {"dataset": "records",
+                                                    "where": {"list_count": {"gte": 2}, "hotness": {"between": [3, 5]}}})
+        self.assertEqual((facts["selected"], facts["excluded"]), (3, 2))
+        records["rows"][1]["list_count"] = None
+        facts, rows = calculations.analyze([records], {"dataset": "records", "where": {"list_count": {"gt": 0}}})
+        self.assertEqual((facts["selected"], facts["unknown"]), (3, 1))
+        self.assertEqual(rows[-1]["reason"], "Unverified list_count")
+        facts, _ = calculations.analyze([records], {"dataset": "records", "metrics": [{"op": "avg", "field": "list_count"}]})
+        self.assertEqual(facts["metrics"]["avg_list_count"], {"value": 2.25, "used": 4, "missing": 1, "invalid": 0})
+        for bad in ({"metrics": [{"op": "avg", "field": "nope"}]}, {"metrics": [{"op": "mode", "field": "hotness"}]},
+                    {"where": {"hotness": {"gt": "high"}}}, {"group_by": "zip:week"}, {"limit": 0}):
+            with self.assertRaises(ValueError, msg=bad):
+                calculations.analyze([records], {"dataset": "records", **bad})
+
+    def test_full_details_and_custom_fields_typed_from_the_account_schema(self):
+        option = ident(500)
+        self.fixture.extra.update({
+            "/custom-field/": {"results": [
+                {"custom_field": {"label": "Motivation", "field_type": "select"}, "value": option},
+                {"custom_field": {"label": "Asking Price", "field_type": "money"}, "value": "185,000"}]},
+            "/custom-fields/": {"count": 2, "results": [
+                {"id": 1, "label": "Motivation", "field_type": "select", "options": [{"uuid": option, "label": "High"}]},
+                {"id": 2, "label": "Asking Price", "field_type": "money", "options": []}]},
+        })
+        for row in self.fixture.properties:
+            self.fixture.extra[f"/property/{row['uuid']}/"] = {
+                **row, "lists": ["Absentee Owners", "Tired Landlords"], "tags": ["Hot"], "bedrooms": 3,
+                "estimate_value": "210000.00", "owner": {"first_name": "PRIVATE-OWNER", "age": 71, "deceased": False}}
+        text = "What's the average asking price custom field across all my records?"
+        goal = objectives.contract(text)
+        self.assertTrue(goal["custom_fields"])
+        _, plain = self.read({"source": "records", "args": {"filters": {"property_type": "clean"}}})
+        self.assertIn("read the records with custom_fields: true",
+                      objectives.Assignment({"text": text, "objective": goal, "datasets": [plain]}).gaps())
+        proof, records = self.read({"source": "records", "args": {"filters": {"property_type": "clean"},
+                                                                  "custom_fields": True}})
+        self.assertTrue(proof["ok"], proof)
+        row = records["rows"][0]
+        self.assertEqual((row["custom.Motivation"], row["custom.Asking Price"]), ("High", 185000))
+        self.assertEqual((row["lists"], row["lists_count"], row["owner_age"]), (["Absentee Owners", "Tired Landlords"], 2, 71))
+        self.assertEqual(proof["facts"]["coverage"]["custom_fields"], {"Motivation": "select", "Asking Price": "money"})
+        self.assertNotIn("PRIVATE-OWNER", str(records))
+        assignment = objectives.Assignment({"text": text, "objective": goal, "datasets": [records]})
+        assignment.calculate({"dataset": "records", "where": {"custom.Motivation": "high"},
+                              "metrics": [{"op": "avg", "field": "custom.Asking Price"},
+                                          {"op": "median", "field": "estimate_value"}]})
+        self.assertFalse(assignment.gaps())
+        self.assertIn("average Asking Price: 185,000", assignment.finish("", [])[0])
+        _, rows = calculations.analyze([records], {"dataset": "records", "group_by": "lists"})
+        self.assertEqual({r["lists"]: r["count"] for r in rows}, {"Absentee Owners": 5, "Tired Landlords": 5})
+        with patch.object(datasets, "DETAIL_ROWS", 2):
+            proof, _ = self.read({"source": "records", "args": {"filters": {"property_type": "clean"}, "details": True}})
+            self.assertFalse(proof["ok"])
+            self.assertIn("limited to 2 records", proof["error"])
+
+    def test_sold_properties_rows_any_column_without_buyer_or_seller_names(self):
+        def sale(n, code, amount, day, score, flags, mine):
+            return {"transaction_id": n, "dataflik_id": 100 + n, "property_address": f"{n} Sold St",
+                    "property_city": "Jacksonville", "state": "FL", "property_zip": code, "county": "Duval",
+                    "sale_amount": amount, "sale_date": day, "investor_score": score, "is_in_my_records": mine,
+                    "property_type_group": "single_family_residence", "distressor_data": flags,
+                    "buyer_full_name": "PRIVATE-BUYER", "seller_full_name": "PRIVATE-SELLER",
+                    "mailing_address": "PRIVATE-MAIL", "buyer_address": "PRIVATE-BUYER-ADDRESS"}
+        sales = [sale(1, "32210", 150000, 20261005, 80, {"is_probate_properties": True, "is_eviction": True}, True),
+                 sale(2, "32210", 250000, 20260915, 60, {}, False),
+                 sale(3, "32211", 90000, 20260820, None, {"is_vacant_property": True}, False)]
+        self.fixture.extra["/back-testing/properties/"] = lambda path, params: {"items": sales, "total": len(sales)}
+        text = "In Sold Properties for Duval County, FL over the last 3 months, what's the average sale price by ZIP?"
+        goal = objectives.contract(text)
+        self.assertEqual(goal["required_data"], ["sold-properties"])
+        self.assertEqual((goal["county"], goal["state"], goal["last_months"]), ("duval", "FL", 3))
+        proof, table = self.read({"source": "sold-properties", "args": {"county": "Duval", "state": "FL", "last_months": 3}})
+        self.assertTrue(proof["ok"], proof)
+        self.assertNotIn("PRIVATE", str(table))
+        first = table["rows"][0]
+        self.assertEqual((first["sale_date"], first["distressors"], first["zip"]), ("2026-10-05", ["Probate", "Eviction"], "32210"))
+        self.assertEqual(table["scope"]["months"], self.fixture.dates[-3:])
+        assignment = objectives.Assignment({"text": text, "objective": goal, "datasets": [table]})
+        assignment.calculate({"dataset": "sold-properties", "group_by": "zip",
+                              "metrics": [{"op": "avg", "field": "sale_amount"}], "rank_by": "avg_sale_amount"})
+        self.assertFalse(assignment.gaps())
+        self.assertEqual([(r["zip"], r["avg_sale_amount"], r["rank"]) for r in assignment.rows],
+                         [("32210", 200000, 1), ("32211", 90000, 2)])
+        self.assertIn("32210: 2 (avg sale amount 200,000)", assignment.finish("", [])[0])
+        facts, rows = calculations.analyze([table], {"dataset": "sold-properties", "group_by": "sale_date:month"})
+        self.assertEqual(sorted(r["sale_date:month"] for r in rows), ["2026-08", "2026-09", "2026-10"])
+        facts, _ = calculations.analyze([table], {"dataset": "sold-properties", "where": {"distressors": "vacant"},
+                                                  "metrics": [{"op": "share", "field": "is_in_my_records"},
+                                                              {"op": "avg", "field": "investor_score"}]})
+        self.assertEqual(facts["selected"], 1)
+        facts, _ = calculations.analyze([table], {"dataset": "sold-properties",
+                                                  "where": {"sale_date": {"gte": "2026-09-01"}},
+                                                  "metrics": [{"op": "share", "field": "is_in_my_records"}]})
+        self.assertEqual((facts["selected"], facts["metrics"]["share_is_in_my_records"]["value"]), (2, 50.0))
+        table["scope"]["county"] = "Clay"
+        self.assertTrue(assignment.gaps())
+
+    def test_siftmap_results_any_question_and_refusal_over_the_row_limit(self):
+        homes = [{"id": str(9000 + i), "address": f"{i} Map Rd, Jacksonville, FL 3221{i % 2}", "county": "Duval",
+                  "state": "FL", "propertyUse": "Condo" if i % 3 == 0 else "SFR", "estimatedValue": 100000 + 10000 * i,
+                  "absenteeOwner": i % 2 == 0, "parcel_boundary": "POLYGON-BIG"} for i in range(7)]
+        query = {"query": {"addresses": [{"type": "zip", "search": "32210"}], "filters": {}}}
+        pages = []
+
+        def page(account, q, size, offset):
+            pages.append(offset)
+            return {"total": len(homes), "rows": homes[offset:offset + 3]}
+
+        request = {"source": "siftmap", "args": {"query": {"zip": "32210"}}}
+        with patch.object(self.lib.Account, "map_query", return_value=query), \
+                patch.object(self.lib.Account, "map_page", page):
+            proof, table = self.read(request)
+            self.assertTrue(proof["ok"], proof)
+            self.assertEqual(pages, [0, 3, 6])
+            self.assertNotIn("POLYGON", str(table))
+            self.assertEqual(table["rows"][1]["zip"], "32211")
+            pages.clear()
+            with patch.object(datasets, "MAX_ROWS", 5):
+                proof, _ = self.read(request)
+                self.assertIn("over the 5-row limit", proof["error"])
+                self.assertEqual(pages, [0])
+        facts, rows = calculations.analyze([table], {"dataset": "siftmap", "group_by": "propertyUse", "metrics": [
+            {"op": "median", "field": "estimatedValue"}, {"op": "share", "field": "absenteeOwner"}]})
+        self.assertEqual({r["propertyUse"]: (r["count"], r["median_estimatedValue"]) for r in rows},
+                         {"SFR": (4, 130000), "Condo": (3, 130000)})
+        text = "In SiftMap, what's the median estimated value of absentee homes in 32210?"
+        goal = objectives.contract(text)
+        self.assertEqual((goal["required_data"], goal["operations"]), (["siftmap"], ["aggregate"]))
+        saved = {**table, "source": "siftmap-filter", "id": "siftmap-filter-1"}
+        assignment = objectives.Assignment({"text": text, "objective": goal, "datasets": [saved]})
+        assignment.calculate({"dataset": "siftmap-filter", "where": {"absenteeOwner": True},
+                              "metrics": [{"op": "median", "field": "estimatedValue"}]})
+        self.assertFalse(assignment.gaps())
+        with patch.object(self.lib.Account, "map_query", return_value={"pending": {"neighborhoods": ["Avondale", "Avondale East"]}}):
+            self.assertIn("Avondale East", self.read(request)[0]["error"])
+
+    def test_catalogs_deals_and_unrelated_questions_get_their_own_source(self):
+        self.fixture.extra["/list/"] = {"count": 2, "results": [
+            {"uuid": ident(1), "title": "Absentee Owners", "properties_count": 900},
+            {"uuid": ident(2), "title": "Vacant", "properties_count": 120}]}
+        self.fixture.extra["/deal/"] = {"count": 2, "results": [
+            {"uuid": ident(3), "prop": ident(1), "deal_type": "wholesale", "profit": "12500.00",
+             "prices": {"projected_assignment_fee": 15000}},
+            {"uuid": ident(4), "prop": ident(2), "deal_type": "wholesale", "profit": "7500.50",
+             "prices": {"projected_assignment_fee": 9000}}]}
+        proof, lists = self.read({"source": "lists", "args": {}})
+        self.assertTrue(proof["ok"], proof)
+        facts, rows = calculations.analyze([lists], {"dataset": "lists", "rank_by": "records",
+                                                     "metrics": [{"op": "sum", "field": "records"}]})
+        self.assertEqual((facts["metrics"]["sum_records"]["value"], rows[0]["title"]), (1020, "Absentee Owners"))
+        _, deals = self.read({"source": "deals", "args": {}})
+        facts, _ = calculations.analyze([deals], {"dataset": "deals", "metrics": [
+            {"op": "sum", "field": "profit"}, {"op": "avg", "field": "prices_projected_assignment_fee"}]})
+        self.assertEqual(facts["metrics"]["sum_profit"]["value"], 20000.5)
+        self.assertEqual(facts["metrics"]["avg_prices_projected_assignment_fee"]["value"], 12000)
+        self.assertEqual(deals["rows"][0]["record"], ident(1))
+        for text, source in (("What are my biggest lists?", "lists"), ("What's the average profit on all our deals?", "deals"),
+                             ("Who used property usage this month? Check the usage history.", "usage-history"),
+                             ("Break down every Market Finder neighborhood in Duval County, FL by median rent.",
+                              "market-neighborhoods")):
+            self.assertEqual(objectives.contract(text)["required_data"], [source], text)
+        self.assertFalse(objectives.contract("How much equity does 123 Main St have in my records?")["required_data"])
+
+
+if __name__ == "__main__":
+    unittest.main()

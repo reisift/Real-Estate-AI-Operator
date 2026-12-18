@@ -8,10 +8,14 @@ Needs no API keys. Exits 1 and lists every problem it finds.
 from __future__ import annotations
 
 import importlib
+import io
 import json
+import os
 import re
 import subprocess
 import sys
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -27,6 +31,8 @@ APP_MODULES = [
     "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.privacy", "app.brain", "app.skills", "app.runner",
     "app.scheduler", "app.dispatcher", "app.hello", "app.spend", "app.main", "app.channels", "app.chat", "app.inbox",
     "app.gateway", "app.discord_api", "app.discord_gateway", "app.slack_api", "app.slack_gateway",
+    "app.supervisor", "app.discord_audio", "app.listening", "app.rooms", "app.conversation", "app.work", "app.jobs",
+    "app.objectives", "app.datasets", "app.calculations",
 ]
 _DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -55,9 +61,25 @@ def _files(folder: Path) -> dict[str, bytes]:
 
 
 def check_skills(agents: dict) -> None:
-    from app import skills
+    from ab_test_skill import BASELINE, validate
+    from install_skill import routing_problems
+    from app import config, skills
 
+    if BASELINE != "anthropic:claude-sonnet-5-5" or config.model_spec() != BASELINE:
+        problem("The application default and skill benchmark must be direct Sonnet 5.5")
+    for name in skills._ADAPTERS:
+        for error in routing_problems(name):
+            problem(f"{name}: {error}")
+        canonical = find_skill_dir(REPO, name)
+        if canonical and (canonical / "ab_cases.yaml").is_file():
+            try:
+                spec = yaml.safe_load((canonical / "ab_cases.yaml").read_text(encoding="utf-8"))
+                validate(spec)
+            except (ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+                problem(f"{name}: invalid benchmark ({exc})")
     for agent in agents.values():
+        if agent.model != config.AGENT_MODEL or agent.model_spec != BASELINE:
+            problem(f"agents/{agent.name}/agent.yaml: model must be {config.AGENT_MODEL}")
         for skill in agent.installed_skills():
             where = f"agents/{agent.name}/.claude/skills/{skill}"
             canonical = find_skill_dir(REPO, skill)
@@ -73,8 +95,12 @@ def check_skills(agents: dict) -> None:
             except yaml.YAMLError as e:
                 problem(f"{where}/SKILL.md frontmatter isn't valid YAML (quote values containing ': '): {e}")
                 continue
-            if not (front.get("model") or {}).get("primary"):
+            route = front.get("model") or {}
+            if not route.get("primary"):
                 problem(f"{where} has no model.primary, so it's switched off. Run: python scripts/ab_test_skill.py {skill} --apply")
+            elif (route.get("fallback") != BASELINE or skills.skill_models(agent, skill)[-1] != BASELINE
+                  or config.model_spec(route["primary"]) != route["primary"]):
+                problem(f"{where}: invalid skill route or fallback (must resolve to {BASELINE})")
             if skill not in skills._ADAPTERS:
                 problem(f"{where} has no tool adapter in app/skills.py _ADAPTERS (guides/HOW_TO_ADD_A_SKILL.md step 4)")
 
@@ -209,6 +235,8 @@ def check_routing() -> None:
         "datasift/glossary.md",
         "datasift/lead-management.md",
         "datasift/acquisitions.md",
+        "datasift/account-actions.md",
+        "Pro Advanced Geography: neighborhood",
         "datasift/features/index.md",
         "datasift/case-studies/index.md",
         "anti-ai-style.md",
@@ -230,6 +258,7 @@ def check_routing() -> None:
             problem(f"brain_search for {question!r} should find {page}")
     for question, page in (
         ("Does viewing a record in SiftMap use property usage?", "datasift/features/credits-and-usage/index.md"),
+        ("Which neighborhoods can I choose in Advanced Geography?", "datasift/features/siftmap/index.md"),
         ("What do I do after a rejected offer?", "datasift/acquisitions.md"),
         ("Why should I use DataSift?", "datasift/why-its-cool.md"),
         ("What makes DataSift better than a spreadsheet?", "datasift/why-its-cool.md"),
@@ -240,6 +269,9 @@ def check_routing() -> None:
             problem(f"{question!r} should open {page}")
     if "google-calendar-integration.md" not in brain.opened_note("How do I connect google calendar?"):
         problem("a how-to question should open its help article, even in a room with no tools")
+    sold_ask = "Go check Wake County sold properties and tell me the investor transactions"
+    if "sold-properties-analyzing-transactions.md" not in brain.opened_note(sold_ask):
+        problem("a sold-properties ask should open the Sold Properties help article")
     broken = brain.broken_links()
     for link in broken:
         problem(f"brain wikilink does not resolve: {link}")
@@ -263,7 +295,7 @@ def check_routing() -> None:
     for text in ("<#C123|roma> what's on the board today?", "what's on the board today?", "what did Atlas say?"):
         got = named_members(room, text)
         if got:
-            problem(f"app/channels.py: {text!r} calls {got}, but an untagged team message is for the whole room")
+            problem(f"app/channels.py: {text!r} calls {got}, but nobody was addressed")
     if addressed(room, "what's on the board today?") != "atlas":
         problem("app/channels.py: a shared room with nobody named should still fall back to the lead")
 
@@ -280,7 +312,7 @@ def check_no_secrets_tracked() -> None:
 
 def check_privacy() -> None:
     """Seller phone numbers reach a model only as their last four digits (app/privacy.py), and
-    OpenRouter calls go only to providers that don't store prompts (app/llm.py)."""
+    OpenRouter calls require ZDR routing and deny data collection (app/llm.py)."""
     from app import config, llm, skills
 
     dossier = {
@@ -323,8 +355,10 @@ def check_privacy() -> None:
         pass
     finally:
         llm.httpx.post, config.OPENROUTER_API_KEY = real_post, real_key
-    if (sent.get("provider") or {}).get("data_collection") != config.OPENROUTER_DATA_COLLECTION:
-        problem("app/llm.py: OpenRouter calls don't set provider.data_collection")
+    provider = sent.get("provider") or {}
+    if (provider.get("data_collection") != "deny" or provider.get("zdr") is not True
+            or provider.get("require_parameters") is not True):
+        problem("app/llm.py: OpenRouter must require ZDR and parameter support and deny provider collection")
 
 
 def check_spend() -> None:
@@ -399,6 +433,58 @@ def check_spend() -> None:
     month = report(rows, "how much have I spent this month", now=now)
     if "Roma" in month or "Atlas" not in month:
         problem(f"app/spend.py: this month should drop November and keep December:\n{month}")
+    from app.spend import is_skill_cost
+
+    for text in (
+        "how much did that comps cost",
+        "how much did that cost you to run that comps",
+        "what did that rehab cost",
+        "how much have I spent on comps",
+    ):
+        if not is_question(text) or not is_skill_cost(text):
+            problem(f"app/spend.py: {text!r} should be that skill's cost")
+    for text in (
+        "how much does a rehab cost",
+        "how much does 123 Main cost",
+        "how much have I spent on the mailer for oak street",
+    ):
+        if is_question(text) or is_skill_cost(text):
+            problem(f"app/spend.py: {text!r} is not a model-cost question")
+    skill_rows = [
+        {
+            "id": "old-comps",
+            "agent": "roma",
+            "cost_usd": 0.04,
+            "finished_at": datetime(2026, 12, 17, 16, tzinfo=timezone.utc),
+            "skill": "real-estate-comping",
+            "calls": [{"model": "anthropic:claude-sonnet-4-6", "cost_usd": 0.04, "skill": "real-estate-comping"}],
+        },
+        {
+            "id": "new-comps",
+            "agent": "roma",
+            "cost_usd": 0.22,
+            "finished_at": datetime(2026, 12, 17, 17, tzinfo=timezone.utc),
+            "skill": "real-estate-comping",
+            "calls": [{"model": "anthropic:claude-sonnet-4-6", "cost_usd": 0.22, "skill": "real-estate-comping"}],
+        },
+        {
+            "id": "rehab",
+            "agent": "roma",
+            "cost_usd": 0.11,
+            "finished_at": datetime(2026, 12, 17, 17, 30, tzinfo=timezone.utc),
+            "skill": "rehab-estimator",
+            "calls": [{"model": "anthropic:claude-sonnet-4-6", "cost_usd": 0.11, "skill": "rehab-estimator"}],
+        },
+    ]
+    last = report(skill_rows, "how much did that comps cost", speaker="roma")
+    if "0.22" not in last or "0.04" in last or "rehab" in last.lower():
+        problem(f"app/spend.py: 'that comps' should be Roma's latest comps charge:\n{last}")
+    total = report(skill_rows, "how much have I spent on comps", speaker="roma")
+    if "0.26" not in total:
+        problem(f"app/spend.py: comps total should add both Roma runs:\n{total}")
+    mine = report(rows, "how much have I spent", speaker="roma")
+    if "Atlas" in mine or "0.50" not in mine:
+        problem(f"app/spend.py: in Roma's room, 'I' is Roma's spend:\n{mine}")
 
 
 def check_account_helpers() -> None:
@@ -434,6 +520,8 @@ def check_account_library() -> None:
 
         def _call(self, method, path, *, body=None, params=None, base="api", as_get=False, pace=True):
             sent.append(("GET" if as_get else method, path, body))
+            if "market-finder" in path:
+                return self._finder(path)
             if path.endswith("/compile/"):
                 return {"query": body["filters"]}
             if method == "GET" and "/custom-fields/" in path:
@@ -444,7 +532,7 @@ def check_account_library() -> None:
                    "filters": {"must": {"skiptraced": 0}}, "filter_data": {"filters": {"beds_min": 3}}, "columns": [{"uuid": uid, "title": "New"}]}
             return {"count": 10 if as_get else 99 if path.endswith("/property/") else 1, "results": [row], **row}
 
-        def request(self, path, *, method="GET", body=None, params=None, method_override=None, timeout=20.0):
+        def request(self, path, *, method="GET", body=None, params=None, method_override=None, timeout=20.0, pace=True):
             return self._call(
                 "GET" if method_override == "GET" else method,
                 path,
@@ -453,7 +541,53 @@ def check_account_library() -> None:
                 as_get=bool(method_override),
             )
 
+        def _finder(self, path):
+            if "counties/zips" in path:
+                return {"items": [{"zip_code": "27601", "fips": "37183"}]}
+            if path.rstrip("/").endswith("neighborhoods"):
+                return [{"code": "n1", "name": "Oakwood"}]
+            if path.rstrip("/").split("?")[0].rstrip("/").endswith("states"):
+                return {"items": [
+                    {"name": "Ohio", "code": "39", "abbreviation": "OH"},
+                    {"name": "North Carolina", "code": "37", "abbreviation": "NC"},
+                ]}
+            if path.rstrip("/").split("?")[0].rstrip("/").endswith("counties"):
+                return {"items": [{"name": "Wake", "code": "37183", "state": "NC"}]}
+            if "property-types" in path:
+                return [{"name": "single family", "metrics": {"num_investor_transactions": 10, "median_sale_price": 200000}}]
+            if "buy-box/recommendations" in path:
+                return {"data": [{"year_built_low": 1946, "year_built_high": 2010, "property_value_low": 62000,
+                                  "property_value_high": 739069, "bedrooms_count_low": 2, "bedrooms_count_high": 5,
+                                  "bath_count_low": 1, "bath_count_high": 3, "living_area_sqft_low": 750,
+                                  "living_area_sqft_high": 2859}]}
+            if "buy-box/metrics" in path:
+                return {"totalCount": 100, "investorCount": 40, "buyBoxMatch": 72.34}
+            if path.rstrip("/").split("?")[0].rstrip("/").endswith("metrics"):
+                return {"num_investor_transactions": 100, "homes_on_market": 50, "median_sale_price": 300000,
+                        "gross_rental_yield": 0.072, "market_strength_score": 80}
+            if "paginated" in path:
+                return {"total": 1, "data": [{"property_fields": {"zip": "27601", "code": "27601"},
+                                             "metrics": {"num_investor_transactions": 12, "median_sale_price": 250000}}]}
+            if "back-testing/filters" in path:
+                return {"dates": ["2026-10-01"]}
+            if "conversion" in path:
+                return {"selectedTotals": {"totalTransactions": 20, "investorTransactions": 10,
+                                           "inOurListTransactions": 7, "conversionRate": 70},
+                        "monthly": [{"month": "2026-10-01", "totalTransactions": 20, "investorTransactions": 10,
+                                     "inOurListTransactions": 7, "conversionRate": 70}]}
+            if "insights" in path:
+                return [{"category": "investor_score", "buckets": [{"label": "91 – 100", "count": 4, "percentage": 20}]}]
+            if "back-testing/properties" in path:
+                return {"total": 2, "items": [{
+                    "property_address": "1 Main St", "property_city": "Raleigh", "state": "NC",
+                    "property_zip": "27601", "county": "Wake", "sale_amount": 250000,
+                    "sale_date": 20261015, "investor_score": 72, "buyer_full_name": "SECRET LLC",
+                    "distressor_data": {"is_senior_homeowners": True, "is_high_equity": False},
+                }]}
+            return {}
+
     values = {"preset": "Hot", "folder": "Hot", "list": "Hot", "tag": uid, "record": uid, "records": uid, "address": "1 Main",
+              "county": "Wake", "state": "NC",
               "filters": {"must": {"any_lists": ["Hot"]}}, "must": {"any_tags": ["Hot"]}, "fields": {"title": "x"},
               "values": {"Notice": "x"}, "property_id": "5", "day": "2026-12-09", "body": {"address": {"street": "1 Main St"}}, "query": {"filters": {"x": 1}},
               "filter_data": {"x": 1}, "phones": "8655550100", "hotness": 3, "words": "task",
@@ -471,6 +605,9 @@ def check_account_library() -> None:
             continue
         for method, path, body in sent:
             dry = path in reads and isinstance(body, dict) and body.get("dry_run") is True
+            # map-detail under the per-pull cap opens without a confirm code.
+            if name == "map-detail":
+                continue
             if method != "GET" and path not in lib.READ_POSTS and not dry:
                 problem(f"clients/datasift_account.py: {name} sent {method} {path} without commit")
         if isinstance(plan, dict) and "risk" in plan:
@@ -482,11 +619,55 @@ def check_account_library() -> None:
 
     if fake.run("preset-count", {"preset": "hot"}).get("count") != 10:
         problem("clients/datasift_account.py: preset-count did not return the filtered count")
+    market = fake.run("market-finder", {"county": "Wake County", "state": "nc"})
+    if market.get("market") != "Wake, NC" or market.get("summary", {}).get("investor_transactions") != 100:
+        problem(f"clients/datasift_account.py: market-finder did not read the county: {market}")
+    if market.get("buy_box", {}).get("match_percent") != 72.34 or not market.get("zips"):
+        problem(f"clients/datasift_account.py: market-finder dropped the buy box or zips: {market}")
+    sold = fake.run("sold-properties", {"county": "Wake", "state": "NC"})
+    if sold.get("totals", {}).get("list_hit_rate") != 70 or not sold.get("investor_score"):
+        problem(f"clients/datasift_account.py: sold-properties did not return the back-test: {sold}")
+    if sold.get("filters", {}).get("applied", {}).get("states") != "37" or sold["filters"]["applied"].get("counties") != "37183":
+        problem(f"clients/datasift_account.py: sold-properties did not record the FIPS filter: {sold.get('filters')}")
+    sales = sold.get("sales") or []
+    if not sales or sales[0].get("address") != "1 Main St, Raleigh, NC 27601" or sales[0].get("investor_score") != 72:
+        problem(f"clients/datasift_account.py: sold-properties dropped the address row: {sales}")
+    if sales and "Senior" not in sales[0].get("distressors", []):
+        problem(f"clients/datasift_account.py: sold-properties dropped a true distressor: {sales}")
+    if "SECRET" in json.dumps(sold):
+        problem("clients/datasift_account.py: sold-properties returned a buyer name")
+    ohio = fake.run("sold-properties", {"state": "OH", "county": "Ohio"})
+    if ohio.get("market") != "Ohio" or ohio.get("filters", {}).get("applied", {}).get("states") != "39":
+        problem(f"clients/datasift_account.py: sold-properties did not take a state: {ohio.get('market')} {ohio.get('filters')}")
+    if "counties" in (ohio.get("filters") or {}).get("applied", {}):
+        problem(f"clients/datasift_account.py: a statewide Sold Properties pull sent a county: {ohio.get('filters')}")
+    built = lib.sold_property_query(
+        fips="37183", dates=["2026-10-01", "2026-09-01"], months="2026-10",
+        zips="27610,27591", distressors="senior, tax delinquent", equity_min=30, property_types="sfr",
+    )
+    advanced = built["applied"].get("advanced") or {}
+    if advanced.get("is_senior_homeowners") is not True or advanced.get("is_recent_deliquent") is not True:
+        problem(f"clients/datasift_account.py: distressor aliases did not become flags: {advanced}")
+    if advanced.get("equity_percentage_est_min") != 30 or advanced.get("property_type_group_include") != ["single_family_residence"]:
+        problem(f"clients/datasift_account.py: equity or property type did not land on advanced: {advanced}")
+    if built["applied"].get("zip_codes") != ["27610", "27591"] or built["applied"].get("applyAllFilters") is not True:
+        problem(f"clients/datasift_account.py: zip filter or applyAllFilters missing: {built['applied']}")
+    if "OR" not in " ".join(built["notes"]):
+        problem("clients/datasift_account.py: sold filter notes do not say distressors are OR")
+    try:
+        lib.sold_property_query(fips="37183", dates=["2026-10-01"], distressors="not-a-distressor")
+        problem("clients/datasift_account.py: an unknown Sold Properties distressor was accepted")
+    except lib.CRMError:
+        pass
+    try:
+        lib.sold_property_query(fips="37183", dates=["2026-10-01"], months="2019-01")
+        problem("clients/datasift_account.py: a month Sold Properties does not publish was accepted")
+    except lib.CRMError:
+        pass
     for name, args in (
         ("delete-list", {"list": "Hot"}),
         ("skip-trace", {"filters": {"any_lists": ["Hot"]}}),
         ("add-from-map", {"ids": "1"}),
-        ("map-detail", {"property_id": "5"}),
     ):
         sent.clear()
         code = fake.run(name, args)["confirm_code"]
@@ -498,6 +679,25 @@ def check_account_library() -> None:
                 pass
         if not fake.run(name, args, commit=True, confirm=code).get("commit"):
             problem(f"clients/datasift_account.py: {name} refused its own confirm code")
+
+    one = fake.run("map-detail", {"property_id": "5"})
+    if not one.get("opened_without_confirm") or not one.get("detail"):
+        problem("clients/datasift_account.py: one map-detail still asked for a confirm code")
+    second = fake.run("map-detail", {"property_id": "6"})
+    if not second.get("opened_without_confirm"):
+        problem("clients/datasift_account.py: a second map-detail pull did not start over")
+    over = fake.run("map-detail", {"property_id": ["5", "6"]}, detail_opens_per_pull=1)
+    if over.get("opened_without_confirm") or not over.get("confirm_code"):
+        problem("clients/datasift_account.py: a pull over the cap opened with no confirm code")
+    try:
+        fake.run("map-detail", {"property_id": ["5", "6"]}, commit=True, confirm="000000", detail_opens_per_pull=1)
+        problem("clients/datasift_account.py: map-detail over the cap ran with the wrong code")
+    except lib.CRMError:
+        pass
+    if not fake.run(
+        "map-detail", {"property_id": ["5", "6"]}, commit=True, confirm=over["confirm_code"], detail_opens_per_pull=1
+    ).get("commit"):
+        problem("clients/datasift_account.py: map-detail over the cap refused its own confirm code")
     for method, path, body in (
         ("POST", "/api/internal/property/smrtdialer/", {}),
         ("PATCH", "/api/internal/credits/settings/", {}),
@@ -550,7 +750,7 @@ def check_account_library() -> None:
     if preview.get("exit_code") != 0 or result.get("commit") is not False:
         problem(f"datasift-account create ran or failed closed: {preview}")
 
-    # The model cannot preview and confirm in the same turn.
+    # The client still supports approved specialist writes. The shared tool cannot commit one.
     # Adapter resolves skills_dir/<skill>/… — category folder acts as that parent.
     class Stub:
         skills_dir = account_dir.parent
@@ -559,11 +759,14 @@ def check_account_library() -> None:
     real, lib.Account = lib.Account, Fake
     try:
         ask = {"action": "delete-list", "args": {"list": uid}}
-        code = tool.run(ask)["result"]["confirm_code"]
-        if tool.run({**ask, "commit": True, "confirm": code}).get("ok"):
-            problem("app/skills.py: Quinn confirmed a delete in the same turn it was previewed")
-        if not chat_skills._account_ops(Stub()).run({**ask, "commit": True, "confirm": code}).get("ok"):  # type: ignore[arg-type]
-            problem("app/skills.py: the operator's confirm code did not work on the next turn")
+        code = fake.run("delete-list", ask["args"])["confirm_code"]
+        preview = tool.run(ask)["result"]
+        if preview.get("commit") is not False or preview.get("confirm_code"):
+            problem("app/skills.py: shared previews cannot offer a commit path")
+        for adapter in (tool, chat_skills._account_ops(Stub())):  # type: ignore[arg-type]
+            sent.clear()
+            if adapter.run({**ask, "commit": True, "confirm": code}).get("ok") or sent:
+                problem("app/skills.py: shared account access committed a delete")
     finally:
         lib.Account = real
 
@@ -698,7 +901,7 @@ def check_voice() -> None:
     if locked or seller != "seller":
         problem("app/talk.py: a seller place cannot enter training mode")
     from app.discord_gateway import _line_open
-    from app.runner import _OPERATOR_VOICE, _SPOKEN_FLOW, operator_schemas, voice_messages
+    from app.runner import _OPERATOR_VOICE, _SPOKEN_FLOW, _spend_asked, operator_schemas, voice_messages
     from app.registry import load_agents as _load
 
     if not _line_open("Is 110 Hawkins Road inside of our"):
@@ -726,6 +929,90 @@ def check_voice() -> None:
         problem("app/runner.py: an operator turn should be able to look a market up")
     if "web_search" not in _OPERATOR_VOICE or "Do not call tools" in _OPERATOR_VOICE:
         problem("app/runner.py: operator voice should reason, look up, and run a skill when asked")
+    if "Drive" not in _OPERATOR_VOICE or "one digit at a time" not in _OPERATOR_VOICE:
+        problem("app/runner.py: operator voice should say numbers and street suffixes as words")
+    from app.discord_gateway import _stop_targets
+    from app.speech import for_mouth
+
+    if _stop_targets("stop by the house", busy=False) is not None:
+        problem("app/discord_gateway.py: 'stop by the house' is not a halt")
+    if _stop_targets("wait until Friday", busy=False) is not None:
+        problem("app/discord_gateway.py: 'wait until Friday' is not a halt")
+    if _stop_targets("No, Roma, stop. You don't need Diggs", busy=False) is None:
+        problem("app/discord_gateway.py: 'No, Roma, stop' should halt")
+    if _stop_targets("Stop cutting me off, Roma", busy=True) is None:
+        problem("app/discord_gateway.py: 'Stop cutting me off, Roma' should halt")
+    if _stop_targets("yo, stop", busy=False) is None:
+        problem("app/discord_gateway.py: 'yo, stop' should halt")
+    if _stop_targets("hold on", busy=True) is None or _stop_targets("no no", busy=True) is None:
+        problem("app/discord_gateway.py: hold on / no no while she is talking should halt")
+    if _stop_targets("no no", busy=False) is not None:
+        problem("app/discord_gateway.py: 'no no' while nobody is talking is not a halt")
+    if _stop_targets("No, I don't care about that", busy=True) is None:
+        problem("app/discord_gateway.py: 'I don't care' should halt")
+    if _stop_targets("I didn't ask about Ben Ledger", busy=False) is None:
+        problem("app/discord_gateway.py: 'I didn't ask' should halt and not start a new answer")
+    if _stop_targets("I don't care about that, check Wake sold properties", busy=True) is not None:
+        problem("app/discord_gateway.py: a rejection that names sold properties is a new ask")
+    for _phrase in (
+        "stop talking",
+        "shut up",
+        "be quiet",
+        "hush",
+        "silence",
+        "that's enough",
+        "never mind",
+        "knock it off",
+        "cut it out",
+        "zip it",
+        "quit talking",
+        "please stop",
+        "everyone stop",
+        "stop it",
+    ):
+        if _stop_targets(_phrase, busy=False) is None:
+            problem(f"app/discord_gateway.py: {_phrase!r} should be a master halt")
+    if _stop_targets("pause the list", busy=False) is not None:
+        problem("app/discord_gateway.py: 'pause the list' is not a halt")
+    if _stop_targets("enough inventory in Wake", busy=False) is not None:
+        problem("app/discord_gateway.py: 'enough inventory' is not a halt")
+    if _spend_asked("Yes. Let's see there", ""):
+        problem("app/runner.py: 'let's see there' is not a spend question")
+    if not _spend_asked("how much did Roma spend", ""):
+        problem("app/runner.py: 'how much did Roma spend' should read the ledger")
+    said = for_mouth("ARV is $162,000 and the house is 1,234 square feet, built in 1992.")
+    if "one hundred sixty-two thousand" not in said or "one thousand two hundred thirty-four" not in said:
+        problem(f"app/speech.py: numbers should be words:\n{said}")
+    if "one nine nine two" in said or "1,234" in said:
+        problem(f"app/speech.py: a year and a count should not stay digits:\n{said}")
+    address = for_mouth("4260 Key Largo Dr and 123 N Main St, Jacksonville, FL 32218")
+    if "Drive" not in address or "North Main Street" not in address or "Florida" not in address:
+        problem(f"app/speech.py: street suffixes and the state should be words:\n{address}")
+    if re.search(r"\b(?:Dr|St|FL)\b", address):
+        problem(f"app/speech.py: an abbreviation was left for the mouth:\n{address}")
+    if "three twenty-two eighteen" not in address:
+        problem(f"app/speech.py: a zip should be grouped, not one digit at a time:\n{address}")
+    from clients.datasift_account import CRMError, neighborhood_matches
+    from clients.datasift_account import Account
+
+    hoods = ["Adams Mountain Rd", "Apex East", "Apex North", "Historic Oakwood"]
+    if neighborhood_matches("Historic Oakwood", hoods) != ["Historic Oakwood"]:
+        problem("datasift_account: an exact neighborhood name should be that name")
+    if neighborhood_matches("Historic Oakwood, NC", hoods) != ["Historic Oakwood"]:
+        problem("datasift_account: 'Name, ST' should resolve to the county list name")
+    if neighborhood_matches("Apex", hoods) != ["Apex East", "Apex North"]:
+        problem("datasift_account: a short name should return every neighborhood that starts with it")
+    if neighborhood_matches("no such place", hoods):
+        problem("datasift_account: an unknown neighborhood should match nothing")
+    try:
+        Account.map_search(Account.__new__(Account), {"neighborhood": "Oakwood"})
+    except CRMError as exc:
+        if "county" not in str(exc).lower():
+            problem(f"datasift_account: a neighborhood with no county should say so: {exc}")
+    except Exception as exc:
+        problem(f"datasift_account: a neighborhood with no county should raise CRMError, got {type(exc).__name__}")
+    else:
+        problem("datasift_account: a neighborhood with no county should not search")
     from app.runner import skill_was_requested
 
     if skill_was_requested("I was curious what you think about the Citrus County market"):
@@ -748,12 +1035,108 @@ def check_voice() -> None:
         problem("app/runner.py: 'inside of our account' with a street number should run the lookup")
     if skill_was_requested("what do you think about the Citrus County market", "datasift-record-lookup"):
         problem("app/runner.py: a market opinion should not run the record lookup")
+    if skill_was_requested("what do you think about the Citrus County market", "datasift-account"):
+        problem("app/runner.py: a market opinion should not run the account")
+    if not skill_was_requested("pull Market Finder for Wake County", "datasift-account"):
+        problem("app/runner.py: Market Finder should run the account")
+    if not skill_was_requested("what does Sold Properties say for Wake", "datasift-account"):
+        problem("app/runner.py: Sold Properties should run the account")
+    if skill_was_requested("what do you think about doors to deal in Citrus", "doors-to-deal"):
+        problem("app/runner.py: wondering about doors to deal should stay ideation")
+    if not skill_was_requested("check the doors to deal in Citrus", "doors-to-deal"):
+        problem("app/runner.py: an order to check doors to deal should run it")
+    if skill_was_requested("what would comps look like in that pocket", "real-estate-comping"):
+        problem("app/runner.py: wondering about comps should stay ideation")
+    if not skill_was_requested("run comps on 12 Main", "real-estate-comping"):
+        problem("app/runner.py: an order to run comps should run the skill")
+    if skill_was_requested("how would a rehab pencil on a full gut", "rehab-estimator"):
+        problem("app/runner.py: wondering about rehab should stay ideation")
+    if not skill_was_requested("do the rehab on 12 Main", "rehab-estimator"):
+        problem("app/runner.py: an order to do the rehab should run the skill")
+    if not skill_was_requested(
+        "Uh, Wake County",
+        "datasift-account",
+        prior="tell me how many investor transactions happened in that county",
+    ):
+        problem("app/runner.py: naming the county should run the sold-properties pull he already asked for")
+    if skill_was_requested("Uh, Wake County", "datasift-account"):
+        problem("app/runner.py: a county with no earlier ask is not a pull")
+    if not skill_was_requested(
+        "Which zip code had the most amount of transactions in it?",
+        "datasift-account",
+        prior="how many investor transactions in Citrus County",
+    ):
+        problem("app/runner.py: a zip follow-up should run the pull")
+    if not skill_was_requested(
+        "Roma, are you pulling that information?",
+        "datasift-account",
+        prior="investor transactions in Citrus County",
+    ):
+        problem("app/runner.py: asking if the pull is running should run it")
+    from app.runner import _continues_thread
+
+    if not _continues_thread(
+        "what about the top one",
+        "You: Citrus County had 400 investor transactions.",
+    ):
+        problem("app/runner.py: a follow-up about what she just said should continue the pull")
+    if _continues_thread("what do you think about hiring", "You: 400 investor transactions in Citrus."):
+        problem("app/runner.py: a new opinion is not a continuation of the pull")
+    if not skill_was_requested("run it", "doors-to-deal", prior="I was thinking doors to deal for Wake"):
+        problem("app/runner.py: run it after naming doors to deal should execute that skill")
+    if skill_was_requested("run it", "real-estate-comping", prior="I was thinking doors to deal for Wake"):
+        problem("app/runner.py: run it after doors to deal should not run comps")
     from app.runner import heard_for_voice
 
     if heard_for_voice("Is 110 Hawkins Road in our county?") != "Is 110 Hawkins Road in our account?":
         problem("app/runner.py: 'in our county' from the ear should be read as account")
     if heard_for_voice("what do you think about the Citrus County market") != "what do you think about the Citrus County market":
         problem("app/runner.py: a named county should stay a county")
+    wheelchair = heard_for_voice("Tell me what you know about the soul wheelchair and functionality.")
+    if wheelchair != "Tell me what you know about the sold properties and functionality.":
+        problem(f"app/runner.py: soul wheelchair should be sold properties:\n{wheelchair}")
+    from app.scribe import URL as _scribe_url
+
+    if "keyterms=Sold+Properties" not in _scribe_url and "keyterms=Sold%20Properties" not in _scribe_url:
+        problem("app/scribe.py: the live ear should be biased toward Sold Properties")
+    from app.scope import question as _scope_question
+
+    if _scope_question(heard_for_voice("Tell me what you know about the soul wheelchair and functionality.")):
+        problem("app/scope.py: a corrected sold-properties line should reach the model")
+    if not _scope_question("tell me what you know about wheelchairs"):
+        problem("app/scope.py: wheelchairs should get a steering question")
+    if not _scope_question("what's the weather today"):
+        problem("app/scope.py: the weather should get a steering question")
+    if _scope_question("what do you think about the Wake county market"):
+        problem("app/scope.py: a market question is in scope")
+    if _scope_question("I know you can hear me"):
+        problem("app/scope.py: checking the mic is in scope")
+    if _scope_question("yes let's see there"):
+        problem("app/scope.py: a short follow-on is in scope")
+    if _scope_question("how much did Roma spend"):
+        problem("app/scope.py: a spend question is in scope")
+    if _scope_question("the second one", prior="Wake county sold properties"):
+        problem("app/scope.py: a follow-up to a deal question is in scope")
+    _runner_src = (REPO / "app" / "runner.py").read_text(encoding="utf-8")
+
+    def _fn_body(src: str, name: str) -> str:
+        rest = src.split(name, 1)[-1]
+        kept = []
+        for line in rest.splitlines():
+            if line.startswith("def ") or line.startswith("async def "):
+                break
+            kept.append(line)
+        return "\n".join(kept)
+
+    for _fn in ("def _operator_reply", "async def iter_operator_voice", "def _team_chat"):
+        if "scope.question" not in _fn_body(_runner_src, _fn):
+            problem(f"app/runner.py: {_fn} must run the shared scope check")
+    if "scope_question" not in (REPO / "app" / "talk.py").read_text(encoding="utf-8"):
+        problem("app/talk.py: training voice must run the shared scope check")
+    if "app/scope.py" not in (REPO / "TEAM.md").read_text(encoding="utf-8"):
+        problem("TEAM.md: every agent, including a new one, is told the scope check is shared")
+    if "app/scope.py" not in (REPO / "guides" / "HOW_TO_ADD_AN_AGENT.md").read_text(encoding="utf-8"):
+        problem("guides/HOW_TO_ADD_AN_AGENT.md: a new employee must inherit the scope check")
 
 
 def check_image() -> None:
@@ -765,6 +1148,28 @@ def check_image() -> None:
         problem("Dockerfile does not copy channels.yaml")
     if "ffmpeg" not in text:
         problem("Dockerfile does not install ffmpeg, so a voice channel cannot play audio")
+
+
+def check_replays() -> None:
+    """A short, offline release gate. Never select an external bus or spend tokens here."""
+    suite = unittest.defaultTestLoader.loadTestsFromNames([
+        "test_ab_routing",
+        "test_llm.ModelTests",
+        "test_shared_work.InMemory",
+        "test_objectives.ObjectiveTests",
+        "test_agent_access.Access",
+        "test_discord_flow.DiscordFlow",
+        "test_listening",
+        "test_supervisor.GatewayTests",
+    ])
+    # Linux CI can run the real kernel timeout as well as the restart simulations.
+    if os.name == "posix":
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromName("test_supervisor.SupervisorTests"))
+    output = io.StringIO()
+    with redirect_stderr(output), redirect_stdout(output):
+        result = unittest.TextTestRunner(stream=output, verbosity=0).run(suite)
+    if not result.wasSuccessful() or result.skipped:
+        problem("Offline conversation, voice, access, model routing or fallback check failed:\n" + output.getvalue())
 
 
 def main() -> int:
@@ -787,6 +1192,7 @@ def main() -> int:
     check_spend()
     check_discord_split()
     check_voice()
+    check_replays()
 
     if problems:
         print(f"{len(problems)} problem(s):")
@@ -799,4 +1205,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+    os.environ["MEMORY_BUS"] = "1"
     raise SystemExit(main())

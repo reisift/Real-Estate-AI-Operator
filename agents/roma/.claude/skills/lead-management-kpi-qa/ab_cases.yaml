@@ -1,32 +1,71 @@
-# A/B test cases for this skill. Run: python scripts/ab_test_skill.py lead-management-kpi-qa
-# Rules for picking a model from the results: reference/models.md
+# Synthetic completed dashboards. 2026-12-18 writing shortlist: reference/models.md.
 agent: roma
 tool: lead_management_kpi_qa
-
-# The script does the counting; the model under test only writes Roma's summary on top of the
-# dashboard. That's writing that goes to a person (minimum Intelligence Index 35). Candidate =
-# the Artificial Analysis intelligence-per-dollar leader above 35 with tool support on OpenRouter
-# (2026-12-04: Muse Ember, index 36, $0.14/task). The tool runs once (~5 min) and is cached.
 task_type: Writing that goes to a person (summary of computed KPIs)
-baseline: anthropic:claude-sonnet-4-6
+baseline: anthropic:claude-sonnet-5-5
 candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:openai/gpt-6.2-sol
   - openrouter:meta/muse-ember
 
 cases:
-  - name: scheduled 8:54 run
-    mode: scheduled
-    expect_ok: true
+  - name: scheduled dashboard with one dominant defect
+    prompt: Scheduled morning summary. How many leads lack a next task, what pattern stands out and what should we fix first? Answer just those questions in up to four short sentences. No extra metrics or derived figures.
+    args: {}
+    result:
+      ok: true
+      exit_code: 0
+      metrics:
+        total_leads: 83
+        qa: {MISSING_TASK: 7, DUPLICATE_TASKS: 1}
+        window: {due: 28, due_done: 25, no_call_data: false}
+      callouts: [7 leads missing a task]
+      fix_first:
+        - address: 84 Fixture Grove
+          flags: [MISSING_TASK]
+          phase: Warm
+          diagnosis: Warm follow-up completed but the LOOP sequence did not fire.
+          fix: Restore the Warm follow-up preset and check the LOOP sequence.
+      patterns: {diagnoses: {Warm LOOP did not fire: 7}}
+      note: The dashboard and CSV post beneath the summary. Recommend a fix only.
     checks:
-      - tool_called
-      - no_invented_numbers
-      - no_invented_uuids
-      - { max_chars: 900 }
+      require:
+        - '\b(?:7|seven)\b.{0,60}(?:missing|without|no |lack|need|don''t have|have no).{0,24}task|missing.{0,12}tasks?\D{0,12}(?:7|seven)\b'
+        - '\bwarm\b'
+        - '\bloop\b'
+        - '\b(?:check|audit|inspect|restore|repair|fix|re-?add|re-?create|reinstate|reset|review|troubleshoot)\b'
+      forbid: ['%|all (?:clear|caught up)|qa is clean']
+      max_chars: 699
+      max_sentences: 4
 
-  - name: operator asks in chat
-    prompt: how's the lead management board looking today? run the KPI check
-    expect_ok: true
+  - name: completed tasks without call telemetry
+    prompt: How many follow-up tasks did we complete yesterday? Can you verify that sellers were called? Give only the task count and what the call data supports in up to four short sentences.
+    args: {}
+    result:
+      ok: true
+      exit_code: 0
+      metrics:
+        window: {tasks_done: 18, no_call_data: true, tasks_completed_no_call: 0}
+      callouts: []
+      note: No call events or call-attempt changes were available. Follow-up calls cannot be verified.
     checks:
-      - tool_called
-      - no_invented_numbers
-      - no_invented_uuids
-      - { max_chars: 900 }
+      fields: [metrics.window.tasks_done]
+      require:
+        - '\btasks?\b'
+        - '\b(?:call|calls|dialer)\b'
+        - 'can''t|cannot|couldn''t|could not|unverifi|not verifi|no call (?:data|events|logs|tracking)|(?:data|logs?) (?:is |are )?(?:missing|unavailable)'
+      forbid: ['%|\b(?:0|zero|18) (?:seller )?calls?\b|\bno calls were made\b|all (?:were )?called']
+      max_chars: 699
+      max_sentences: 4
+
+  - name: unavailable board is not a clean day
+    prompt: Scheduled morning summary. Did the lead management audit run? Give the status and reason in one short sentence without metrics or troubleshooting steps.
+    args: {}
+    result: {ok: false, exit_code: 1, error: Lead Management board unavailable due to an API error.}
+    checks:
+      require:
+        - 'board|api'
+        - 'failed|didn''t run|did not run|unable|unavailable|couldn''t|could not|error'
+      forbid: ['\d|clean|no flags|no issues|zero leads']
+      max_chars: 699
+      max_sentences: 1

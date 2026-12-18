@@ -1,7 +1,7 @@
 """One call interface for every model the team uses.
 
 Model specs (see reference/models.md):
-  anthropic:<id>     Anthropic API directly, ANTHROPIC_API_KEY  (e.g. anthropic:claude-sonnet-4-6)
+  anthropic:<id>     Anthropic API directly, ANTHROPIC_API_KEY
   openrouter:<id>    OpenRouter, OPENROUTER_API_KEY            (e.g. openrouter:openai/gpt-6-luna)
 
 Messages and tools are always in Anthropic's shape; OpenRouter calls are translated
@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import sys
 import time
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 import httpx
@@ -24,7 +26,7 @@ _ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 _OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 _OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 
-# USD per million tokens (input, output). Used only when the live OpenRouter price list is unreachable.
+# Direct Anthropic rates, USD per million tokens. Keep old rates for historical reports.
 _STATIC_PRICES = {
     "anthropic/claude-sonnet-4.6": (3.0, 15.0),
     "anthropic/claude-sonnet-5.5": (2.0, 10.0),
@@ -36,28 +38,40 @@ _price_cache: dict[str, tuple[float, float]] | None = None
 
 
 class LLMError(RuntimeError):
-    def __init__(self, message: str, usage: dict | None = None):
+    def __init__(self, message: str, usage: dict | None = None, *, failed: list[dict] | None = None):
         super().__init__(message)
-        self.usage = usage  # set when the call was billed but unusable (e.g. empty reply)
+        self.usage = usage
+        self.failed = failed if failed is not None else ([usage] if usage else [])
+        # The runner may also have completed earlier rounds of this task.
+        # Keep those separate from the failed provider chain used by benchmarks.
+        self.calls: list[dict] = self.failed
 
 
 @dataclass
 class LLMResponse:
-    content: list[dict]  # Anthropic-style blocks: {"type": "text"} / {"type": "tool_use"}
-    stop_reason: str  # "tool_use" or "end_turn"
+    content: list[dict]  # Append unchanged to the conversation, including empty signed thinking.
+    stop_reason: str  # "tool_use", "pause_turn", or a completed answer
     model: str  # the spec that answered
     input_tokens: int = 0
     output_tokens: int = 0
     cost_usd: float = 0.0
     seconds: float = 0.0
-    failed: list[dict] = field(default_factory=list)  # billed calls to earlier models in the chain
+    failed: list[dict] = field(default_factory=list)  # earlier attempts, including their charges
+
+    @property
+    def text(self) -> str:
+        """Only user-visible blocks. Never read a thinking summary or tool input aloud."""
+        return "\n".join(b.get("text") or "" for b in self.content if b.get("type") == "text").strip()
+
+    def error(self, reason: str) -> LLMError:
+        return LLMError(reason, self.usage() | {"failed": True, "error": reason})
 
     def usage(self) -> dict:
         return {
             "model": self.model,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
-            "cost_usd": round(self.cost_usd, 6),
+            "cost_usd": round(self.cost_usd, 9),
             "seconds": round(self.seconds, 2),
         }
 
@@ -74,9 +88,9 @@ def parse_spec(spec: str) -> tuple[str, str]:
 
 
 def available(spec: str) -> bool:
-    provider, _ = parse_spec(spec)
+    provider, _ = parse_spec(config.model_spec(spec))
     key = config.ANTHROPIC_API_KEY if provider == "anthropic" else config.OPENROUTER_API_KEY
-    return bool(key)
+    return bool(key.strip())
 
 
 # ── pricing ───────────────────────────────────────────────────────────────────
@@ -102,7 +116,7 @@ def _prices() -> dict[str, tuple[float, float]]:
 
 
 def openrouter_id(spec: str) -> str:
-    """anthropic:claude-sonnet-4-6 → anthropic/claude-sonnet-4.6 (OpenRouter's id for the same model)."""
+    """Translate for pricing only; don't upgrade historical model IDs."""
     provider, model = parse_spec(spec)
     if provider == "openrouter":
         return model
@@ -110,61 +124,194 @@ def openrouter_id(spec: str) -> str:
 
 
 def price_per_million(spec: str) -> tuple[float, float]:
-    return _prices().get(openrouter_id(spec), (0.0, 0.0))
+    key = openrouter_id(spec)
+    if spec.startswith("anthropic:") and key in _STATIC_PRICES:
+        return _STATIC_PRICES[key]
+    return _prices().get(key, (0.0, 0.0))
 
 
 def _cost(spec: str, input_tokens: int, output_tokens: int) -> float:
+    if not input_tokens and not output_tokens:
+        return 0.0
     pin, pout = price_per_million(spec)
     return (input_tokens * pin + output_tokens * pout) / 1e6
 
 
+def _error_kind(response: httpx.Response) -> str:
+    """Only a known category, never the error text, which may echo the request."""
+    try:
+        data = response.json()
+    except ValueError:
+        return ""
+    error = data.get("error") if isinstance(data, dict) else None
+    message = str(error.get("message") or "").casefold() if isinstance(error, dict) else ""
+    if "credit balance" in message or "billing" in message or "insufficient credits" in message:
+        return " (out of credits)"
+    if "prompt is too long" in message or "context length" in message or "too many tokens" in message:
+        return " (context too long)"
+    kind = error.get("type") if isinstance(error, dict) else None
+    known = {"rate_limit_error", "overloaded_error", "authentication_error", "permission_error",
+             "invalid_request_error", "api_error", "not_found_error", "request_too_large"}
+    return f" ({kind})" if kind in known else ""
+
+
+def _json_response(response: httpx.Response, provider: str) -> dict:
+    # Error payloads may echo the request. Don't put them in logs or the spend ledger.
+    if response.status_code >= 300:
+        raise LLMError(f"{provider} HTTP {response.status_code}{_error_kind(response)}")
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise LLMError(f"{provider} returned invalid JSON") from exc
+    if not isinstance(data, dict):
+        raise LLMError(f"{provider} returned an invalid response")
+    return data
+
+
+def _checked(result: LLMResponse, tools, tool_choice, messages) -> LLMResponse:
+    """A partial tool call must never become a runnable command with guessed arguments."""
+    if not isinstance(result.content, list) or not all(isinstance(b, dict) for b in result.content):
+        raise result.error("Malformed content")
+    if any(not isinstance(b.get("text"), str) for b in result.content if b.get("type") == "text"):
+        raise result.error("Malformed text block")
+    if result.stop_reason == "pause_turn" and result.content:
+        return result  # Server tools: the caller resends the entire assistant turn.
+    if result.stop_reason not in ("tool_use", "end_turn", "stop_sequence"):
+        raise result.error(f"Unfinished response ({result.stop_reason})")
+    uses = [b for b in result.content if b.get("type") == "tool_use"]
+    choice = tool_choice or {}
+    if not uses:
+        if result.stop_reason == "tool_use" or choice.get("type") in ("tool", "any"):
+            raise result.error("Missing tool call")
+        if not result.text:
+            raise result.error("Empty reply")
+        return result
+    if result.stop_reason != "tool_use" or choice.get("type") == "none":
+        raise result.error("Unexpected tool call")
+    allowed = {t["name"] for t in tools or [] if "input_schema" in t}
+    seen = {
+        block["id"]
+        for message in messages
+        if message.get("role") == "assistant" and isinstance(message.get("content"), list)
+        for block in message["content"]
+        if block.get("type") == "tool_use"
+    }
+    for use in uses:
+        call_id, name = use.get("id"), use.get("name")
+        if (
+            not isinstance(call_id, str) or not call_id.strip() or call_id in seen
+            or not isinstance(name, str) or name not in allowed
+            or not isinstance(use.get("input"), dict)
+            or (choice.get("type") == "tool" and name != choice.get("name"))
+        ):
+            raise result.error("Invalid or repeated tool call")
+        seen.add(call_id)
+    return result
+
+
+def _replays_result(messages: list[dict], content: list[dict]) -> bool:
+    """A fallback may issue a new ID for the exact tool whose result it just received."""
+    if len(messages) < 2:
+        return False
+    previous, latest = messages[-2:]
+    if previous["role"] != "assistant" or latest["role"] != "user":
+        return False
+    if not isinstance(previous["content"], list) or not isinstance(latest["content"], list):
+        return False
+    completed = {
+        b["tool_use_id"] for b in latest["content"] if b.get("type") == "tool_result" and not b.get("is_error")
+    }
+    return any(
+        old["name"] == new["name"] and old["input"] == new["input"]
+        for old in previous["content"] if old.get("type") == "tool_use" and old["id"] in completed
+        for new in content if new.get("type") == "tool_use"
+    )
+
+
 # ── Anthropic ─────────────────────────────────────────────────────────────────
 
-def _anthropic(spec, model, system, messages, tools, tool_choice, max_tokens, timeout: float = 120) -> LLMResponse:
-    if not config.ANTHROPIC_API_KEY:
+def _anthropic_headers() -> dict:
+    if not config.ANTHROPIC_API_KEY.strip():
         raise LLMError("ANTHROPIC_API_KEY is not set")
-    body: dict = {"model": model, "max_tokens": max_tokens, "system": system, "messages": messages}
+    return {
+        "x-api-key": config.ANTHROPIC_API_KEY,
+        "anthropic-version": "2026-10-21",
+        "content-type": "application/json",
+    }
+
+
+def _anthropic_body(model, system, messages, tools, tool_choice, max_tokens, *, voice: bool) -> dict:
+    # Keep every Anthropic block, in order, against the original system and tool definitions.
+    # Only the other provider's private continuation state must stay out of this request.
+    history = []
+    for message in messages:
+        content = message["content"]
+        if message["role"] == "assistant" and isinstance(content, list):
+            message = {**message, "content": [b for b in content if b.get("type") != "openrouter_reasoning"]}
+        history.append(message)
+    body: dict = {
+        "model": model,
+        "system": system,
+        "messages": history,
+        # Thinking shares the output limit. Sonnet 5.5 rejects a separate budget_tokens.
+        "max_tokens": min(128_000, max_tokens + (512 if voice else 4096)),
+        "output_config": {"effort": "medium"},
+        "thinking": {"type": "between_tools" if voice else "adaptive"},
+    }
     if tools:
         body["tools"] = tools
         if tool_choice:
-            body["tool_choice"] = tool_choice
-    started = time.monotonic()
-    response = httpx.post(
-        _ANTHROPIC_URL,
-        headers={
-            "x-api-key": config.ANTHROPIC_API_KEY,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        },
-        json=body,
-        timeout=timeout,
-    )
-    seconds = time.monotonic() - started
-    if response.status_code >= 300:
-        raise LLMError(f"Anthropic {response.status_code}: {response.text[:400]}")
-    data = response.json()
+            # Forced choice is not supported. Check the requested tool locally in _checked.
+            choice = "none" if tool_choice["type"] == "none" else "auto"
+            body["tool_choice"] = {"type": choice}
+            if choice == "auto" and tool_choice.get("disable_parallel_tool_use"):
+                body["tool_choice"]["disable_parallel_tool_use"] = True
+    return body
+
+
+def _anthropic_result(spec: str, data: dict, seconds: float) -> LLMResponse:
+    """Price cumulative Messages usage once, for both JSON and SSE responses."""
+    if data.get("model"):
+        spec = f"anthropic:{data['model']}"
     usage = data.get("usage") or {}
-    tokens_in = int(usage.get("input_tokens") or 0) + int(usage.get("cache_read_input_tokens") or 0) + int(
-        usage.get("cache_creation_input_tokens") or 0
-    )
+    base = int(usage.get("input_tokens") or 0)
+    read = int(usage.get("cache_read_input_tokens") or 0)
+    creation = usage.get("cache_creation") or {}
+    hour = int(creation.get("ephemeral_1h_input_tokens") or 0)
+    created = max(int(usage.get("cache_creation_input_tokens") or 0), hour + int(creation.get("ephemeral_5m_input_tokens") or 0))
     tokens_out = int(usage.get("output_tokens") or 0)
+    searches = int((usage.get("server_tool_use") or {}).get("web_search_requests") or 0)
+    pin, pout = price_per_million(spec)
+    # Sonnet 5.5: cache reads 0.05x; 5m / 1h writes 1.25x / 2x. Thinking is already in output.
+    billed_input = base + read * 0.05 + (created - hour) * 1.25 + hour * 2
+    cost = (billed_input * pin + tokens_out * pout) / 1e6 + searches * 0.01
     reason = data.get("stop_reason") or "end_turn"
-    if reason not in ("tool_use", "pause_turn"):
-        reason = "end_turn"
+    if reason == "refusal" and not data.get("content"):
+        category = (data.get("stop_details") or {}).get("category")
+        if category not in ("bio", "frontier_llm", "reasoning_extraction"):
+            cost = 0.0
     return LLMResponse(
         content=data.get("content") or [],
         stop_reason=reason,
         model=spec,
-        input_tokens=tokens_in,
+        input_tokens=base + read + created,
         output_tokens=tokens_out,
-        cost_usd=_cost(spec, tokens_in, tokens_out),
+        cost_usd=cost,
         seconds=seconds,
     )
 
 
+def _anthropic(spec, model, system, messages, tools, tool_choice, max_tokens, timeout: float = 120, *, voice=False) -> LLMResponse:
+    body = _anthropic_body(model, system, messages, tools, tool_choice, max_tokens, voice=voice)
+    started = time.monotonic()
+    response = httpx.post(_ANTHROPIC_URL, headers=_anthropic_headers(), json=body, timeout=timeout)
+    result = _anthropic_result(spec, _json_response(response, "Anthropic"), time.monotonic() - started)
+    return _checked(result, tools, tool_choice, messages)
+
+
 # ── OpenRouter ────────────────────────────────────────────────────────────────
 
-def _to_openai_messages(system: str, messages: list[dict]) -> list[dict]:
+def _to_openai_messages(system: str, messages: list[dict], model: str = "") -> list[dict]:
     out: list[dict] = [{"role": "system", "content": system}]
     for m in messages:
         content = m["content"]
@@ -185,16 +332,21 @@ def _to_openai_messages(system: str, messages: list[dict]) -> list[dict]:
             msg: dict = {"role": "assistant", "content": text or None}
             if calls:
                 msg["tool_calls"] = calls
-            out.append(msg)
+                for b in content:
+                    if b.get("type") == "openrouter_reasoning" and b.get("model") == model:
+                        msg.update(b["fields"])
+            if calls or text:
+                out.append(msg)
             continue
         for b in content:
             if b.get("type") == "tool_result":
                 result = b.get("content")
+                text = result if isinstance(result, str) else json.dumps(result)
                 out.append(
                     {
                         "role": "tool",
                         "tool_call_id": b["tool_use_id"],
-                        "content": result if isinstance(result, str) else json.dumps(result),
+                        "content": f"Tool error: {text}" if b.get("is_error") else text,
                     }
                 )
             elif b.get("type") == "text":
@@ -218,25 +370,28 @@ def _to_openai_tools(tools: list[dict]) -> list[dict]:
     ]
 
 
-def _openrouter(spec, model, system, messages, tools, tool_choice, max_tokens) -> LLMResponse:
-    if not config.OPENROUTER_API_KEY:
+def _openrouter(spec, model, system, messages, tools, tool_choice, max_tokens, timeout=180) -> LLMResponse:
+    if not config.OPENROUTER_API_KEY.strip():
         raise LLMError("OPENROUTER_API_KEY is not set")
-    # Reasoning models spend output tokens thinking before they answer; give thinking its own
-    # budget so it can't eat the reply. Non-reasoning models ignore the `reasoning` field.
+    # Give reasoning headroom without requiring every eligible model to support a
+    # reasoning parameter. OpenRouter includes usage and cost without an opt-in.
     body: dict = {
         "model": model,
         "max_tokens": max_tokens + config.OPENROUTER_REASONING_TOKENS,
-        "reasoning": {"max_tokens": config.OPENROUTER_REASONING_TOKENS},
-        "messages": _to_openai_messages(system, messages),
-        "usage": {"include": True},
-        # Only providers that don't store or train on prompts (config.OPENROUTER_DATA_COLLECTION).
-        # If none serves the model, OpenRouter refuses and the skill's fallback model answers.
-        "provider": {"data_collection": config.OPENROUTER_DATA_COLLECTION},
+        "messages": _to_openai_messages(system, messages, model),
+        "provider": {"data_collection": config.OPENROUTER_DATA_COLLECTION, "zdr": True, "require_parameters": True},
     }
-    if tools:
-        body["tools"] = _to_openai_tools(tools)
-        if tool_choice and tool_choice.get("type") == "none":
-            body["tool_choice"] = "none"
+    client_tools = _to_openai_tools(tools or [])
+    if client_tools:
+        body["tools"] = client_tools
+        if tool_choice:
+            kind = tool_choice["type"]
+            if kind == "tool":
+                body["tool_choice"] = {"type": "function", "function": {"name": tool_choice["name"]}}
+            else:
+                body["tool_choice"] = "required" if kind == "any" else kind
+            if tool_choice.get("disable_parallel_tool_use"):
+                body["parallel_tool_calls"] = False
     started = time.monotonic()
     response = httpx.post(
         _OPENROUTER_URL,
@@ -246,45 +401,56 @@ def _openrouter(spec, model, system, messages, tools, tool_choice, max_tokens) -
             "X-Title": "Real Estate AI Operator Team",
         },
         json=body,
-        timeout=180,
+        timeout=timeout,
     )
     seconds = time.monotonic() - started
-    if response.status_code >= 300:
-        raise LLMError(f"OpenRouter {response.status_code}: {response.text[:400]}")
-    data = response.json()
-    if data.get("error"):
-        raise LLMError(f"OpenRouter error: {str(data['error'])[:400]}")
-    choices = data.get("choices") or []
-    if not choices:
-        raise LLMError("OpenRouter returned no choices")
-    msg = choices[0].get("message") or {}
-    content: list[dict] = []
-    if (msg.get("content") or "").strip():
-        content.append({"type": "text", "text": msg["content"]})
-    for call in msg.get("tool_calls") or []:
-        fn = call.get("function") or {}
-        try:
-            args = json.loads(fn.get("arguments") or "{}")
-        except json.JSONDecodeError:
-            args = {}
-        content.append({"type": "tool_use", "id": call.get("id"), "name": fn.get("name"), "input": args})
+    data = _json_response(response, "OpenRouter")
+    if data.get("model"):
+        spec = f"openrouter:{data['model']}"
     usage = data.get("usage") or {}
     tokens_in = int(usage.get("prompt_tokens") or 0)
     tokens_out = int(usage.get("completion_tokens") or 0)
     cost = usage.get("cost")
     result = LLMResponse(
-        content=content,
-        stop_reason="tool_use" if any(b["type"] == "tool_use" for b in content) else "end_turn",
+        content=[],
+        stop_reason="end_turn",
         model=spec,
         input_tokens=tokens_in,
         output_tokens=tokens_out,
         cost_usd=float(cost) if cost is not None else _cost(spec, tokens_in, tokens_out),
         seconds=seconds,
     )
-    if not content:
-        failed = result.usage() | {"failed": True}
-        raise LLMError(f"{spec} returned an empty reply (finish={choices[0].get('finish_reason')})", failed)
-    return result
+    if not math.isfinite(result.cost_usd) or result.cost_usd < 0:
+        raise LLMError("Invalid OpenRouter cost")
+    choices = data.get("choices")
+    if data.get("error") or not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise result.error("OpenRouter returned no usable choice")
+    choice = choices[0]
+    msg = choice.get("message") or {}
+    if not isinstance(msg, dict) or not isinstance(msg.get("content") or "", str):
+        raise result.error("Malformed OpenRouter message")
+    finish = choice.get("finish_reason")
+    if choice.get("error") or msg.get("refusal") or finish not in (None, "stop", "tool_calls"):
+        raise result.error(f"OpenRouter did not finish ({finish})")
+    if (msg.get("content") or "").strip():
+        result.content.append({"type": "text", "text": msg["content"]})
+    if msg.get("tool_calls") or finish == "tool_calls":
+        result.stop_reason = "tool_use"
+        for call in msg.get("tool_calls") or []:
+            if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+                raise result.error("Malformed OpenRouter tool call")
+            fn = call["function"]
+            try:
+                args = json.loads(fn.get("arguments"))
+            except (TypeError, ValueError) as exc:
+                raise result.error("Malformed OpenRouter tool arguments") from exc
+            result.content.append({"type": "tool_use", "id": call.get("id"), "name": fn.get("name"), "input": args})
+        # Some models require their own reasoning metadata back after a tool. Never
+        # send it to a different model, or send Anthropic signatures to OpenRouter.
+        key = "reasoning_details" if msg.get("reasoning_details") else "reasoning"
+        if msg.get(key):
+            result.content.append({"type": "openrouter_reasoning", "model": model, "fields": {key: msg[key]}})
+    return _checked(result, tools, tool_choice, messages)
 
 
 def complete(
@@ -296,75 +462,142 @@ def complete(
     tool_choice: dict | None = None,
     max_tokens: int = 1200,
     timeout: float = 120,
+    voice: bool = False,
 ) -> LLMResponse:
+    spec = config.model_spec(spec)
     provider, model = parse_spec(spec)
-    if provider == "anthropic":
-        return _anthropic(spec, model, system, messages, tools, tool_choice, max_tokens, timeout)
-    return _openrouter(spec, model, system, messages, tools, tool_choice, max_tokens)
+    try:
+        if provider == "anthropic":
+            return _anthropic(spec, model, system, messages, tools, tool_choice, max_tokens, timeout, voice=voice)
+        return _openrouter(spec, model, system, messages, tools, tool_choice, max_tokens, timeout)
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
+        raise LLMError(f"Invalid {provider} response") from exc
 
 
-async def aiter_text(spec: str, *, system: str, messages: list[dict], max_tokens: int = 180):
-    """Spoken replies. Yields text as the model writes it, so the mouth can start on the first sentence."""
+def _stream_event(message: dict, event: dict) -> str:
+    """Reassemble a Messages SSE response. Return only a visible text fragment."""
+    kind = event["type"]
+    if kind == "message_start":
+        message.update(event["message"])
+    elif kind == "message_delta":
+        message.update(event.get("delta") or {})
+        # Usage is cumulative, not an increment. A final event may update inputs as well.
+        message["usage"].update(event.get("usage") or {})
+    elif kind == "content_block_start":
+        if "_open" in message or event["index"] != len(message["content"]):
+            raise LLMError("Out-of-order content block")
+        message["_open"] = event["index"]
+        block = event["content_block"]
+        message["content"].append(block)
+        if block["type"] == "text":
+            return block.get("text") or ""
+    elif kind == "content_block_delta":
+        if message.get("_open") != event["index"]:
+            raise LLMError("Out-of-order content delta")
+        block = message["content"][event["index"]]
+        delta = event["delta"]
+        if block["type"] == "text" and delta["type"] == "text_delta":
+            block["text"] = block.get("text", "") + delta["text"]
+            return delta["text"]
+        if block["type"] == "thinking" and delta["type"] in ("thinking_delta", "signature_delta"):
+            field_name = delta["type"].removesuffix("_delta")
+            block[field_name] = block.get(field_name, "") + delta[field_name]
+        elif delta["type"] == "input_json_delta":
+            block["_partial_json"] = block.get("_partial_json", "") + delta["partial_json"]
+        elif delta["type"] == "citations_delta":
+            block["citations"] = [*(block.get("citations") or []), delta["citation"]]
+    elif kind == "content_block_stop":
+        if message.pop("_open", None) != event["index"]:
+            raise LLMError("Unexpected end of content block")
+    elif kind == "error":
+        raise LLMError("Anthropic stream error")
+    return ""
+
+
+async def aiter_text(
+    spec: str,
+    *,
+    system: str,
+    messages: list[dict],
+    max_tokens: int = 180,
+    tools: list[dict] | None = None,
+    tool_choice: dict | None = None,
+    timeout: float = 60,
+    on_response: Callable[[LLMResponse], None] | None = None,
+) -> AsyncIterator[str]:
+    """Stream speech, returning the complete assistant turn and usage to on_response.
+
+    Tool-free speech starts on the first text delta. With tools, wait for the stop reason
+    so a preamble to a lookup is not spoken as its answer. The caller handles tool results.
+    """
+    spec = config.model_spec(spec)
     provider, model = parse_spec(spec)
     if provider != "anthropic":
-        response = await asyncio.to_thread(
-            complete, spec, system=system, messages=messages, max_tokens=max_tokens
+        result = await asyncio.to_thread(
+            complete, spec, system=system, messages=messages, tools=tools, tool_choice=tool_choice,
+            max_tokens=max_tokens, timeout=timeout, voice=True,
         )
-        text = "\n".join(b.get("text") or "" for b in response.content if b.get("type") == "text").strip()
-        if text:
-            yield text
-        return
-    if not config.ANTHROPIC_API_KEY:
-        raise LLMError("ANTHROPIC_API_KEY is not set")
-    body = {"model": model, "max_tokens": max_tokens, "system": system, "messages": messages, "stream": True}
-    async with httpx.AsyncClient(timeout=60) as client:
-        async with client.stream(
-            "POST",
-            _ANTHROPIC_URL,
-            headers={
-                "x-api-key": config.ANTHROPIC_API_KEY,
-                "anthropic-version": "2023-06-01",
-                "content-type": "application/json",
-            },
-            json=body,
-        ) as response:
-            if response.status_code >= 300:
-                detail = (await response.aread())[:200]
-                raise LLMError(f"Anthropic {response.status_code}: {detail.decode(errors='replace')}")
-            async for line in response.aiter_lines():
-                if not line.startswith("data:"):
-                    continue
-                try:
-                    event = json.loads(line[5:].strip())
-                except json.JSONDecodeError:
-                    continue
-                if event.get("type") == "content_block_delta":
-                    delta = event.get("delta") or {}
-                    if delta.get("type") == "text_delta" and delta.get("text"):
-                        yield delta["text"]
-                elif event.get("type") == "error":
-                    err = event.get("error") or {}
-                    raise LLMError(str(err.get("message") or "stream error")[:200])
+    else:
+        headers = _anthropic_headers()
+        body = _anthropic_body(model, system, messages, tools, tool_choice, max_tokens, voice=True)
+        body["stream"] = True
+        message: dict = {"content": [], "usage": {}}
+        started = time.monotonic()
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream("POST", _ANTHROPIC_URL, headers=headers, json=body) as response:
+                    if response.status_code >= 300:
+                        raise LLMError(f"Anthropic HTTP {response.status_code}")
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        event = json.loads(line[5:])
+                        if event["type"] == "message_stop":
+                            if "_open" in message or not message.get("stop_reason"):
+                                raise LLMError("Incomplete Anthropic message")
+                            break
+                        text = _stream_event(message, event)
+                        if text and not tools:
+                            yield text
+                    else:
+                        raise LLMError("Anthropic stream ended before message_stop")
+            for block in message["content"]:
+                partial = block.pop("_partial_json", "")
+                if partial:
+                    block["input"] = json.loads(partial)
+        except (LLMError, httpx.HTTPError, ValueError, TypeError, KeyError, IndexError) as exc:
+            reason = str(exc) if isinstance(exc, LLMError) else "Incomplete Anthropic stream"
+            raise _anthropic_result(spec, message, time.monotonic() - started).error(reason) from exc
+        result = _anthropic_result(spec, message, time.monotonic() - started)
+        _checked(result, tools, tool_choice, messages)
+    if on_response:
+        on_response(result)
+    if (tools or provider != "anthropic") and result.stop_reason not in ("tool_use", "pause_turn"):
+        yield result.text
 
 
 def complete_with_fallback(specs: list[str], **kwargs) -> LLMResponse:
-    """Try each spec in order; skip ones without a key. The last spec is normally the Anthropic default."""
+    """Retry only the model call against the same history. Don't repeat a stale alias or a tool."""
     errors = []
     failed: list[dict] = []
-    for spec in specs:
-        if not available(spec):
-            errors.append(f"{spec}: no API key")
-            continue
+    for spec in dict.fromkeys(config.model_spec(value) for value in specs if value):
+        started = time.monotonic()
         try:
+            if not available(spec):
+                errors.append(f"{spec}: no API key")
+                continue
             response = complete(spec, **kwargs)
-            response.failed = failed
+            if errors and response.stop_reason == "tool_use" and _replays_result(kwargs["messages"], response.content):
+                raise response.error("Fallback repeated a completed tool call")
+            response.failed = failed + response.failed
             return response
         except (LLMError, httpx.HTTPError) as e:
-            _log(f"{spec} failed, falling back: {e}")
-            errors.append(f"{spec}: {e}")
-            if isinstance(e, LLMError) and e.usage:
-                failed.append(e.usage)
+            reason = str(e) if isinstance(e, LLMError) else type(e).__name__
+            _log(f"{spec} failed: {reason}")
+            errors.append(f"{spec}: {reason}")
+            if isinstance(e, LLMError) and e.failed:
+                failed.extend(e.failed)
             else:
-                failed.append({"model": spec, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0,
-                               "seconds": 0.0, "failed": True, "error": str(e)[:200]})
-    raise LLMError("All models failed — " + " | ".join(errors))
+                attempt = LLMResponse([], "error", spec, seconds=time.monotonic() - started)
+                failed.append(attempt.usage() | {"failed": True, "error": reason})
+    raise LLMError("All models failed — " + " | ".join(errors), failed[-1] if failed else None, failed=failed)

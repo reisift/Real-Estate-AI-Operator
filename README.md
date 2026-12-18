@@ -6,13 +6,13 @@ Text chat is the required path. **Voice is optional**, and today it is a Discord
 
 | Employee | Job today |
 |---|---|
-| **Atlas** | Analysis. Blank slate until you add a skill. |
+| **Atlas** | Market research, SiftMap and `doors-to-deal` on request. |
 | **Diggs** | Research. Live: `datasift-record-lookup` (read-only property record). |
-| **Reed** | Prospecting conversations. Blank slate until you add a skill. Practice is in chat, or out loud in his Discord voice channel if you turned voice on. |
-| **Roma** | Sales. Live: `lead-management-kpi-qa` every morning at 8:54 AM ET in `#roma`. |
-| **Quinn** | Operations. Blank slate until you add a skill. |
+| **Reed** | Prospecting conversations and practice, in text or by invitation in Discord voice. |
+| **Roma** | Comps, rehab and `lead-management-kpi-qa` every morning at 8:54 AM ET in `#roma`. |
+| **Quinn** | Systems design and account workflows. |
 
-Agents chat on **Anthropic**. After a skill runs, the skill's A/B-picked model writes the reply ([`reference/models.md`](reference/models.md)). DataSift is the core system the team is built on.
+**Claude Sonnet 5.5** handles conversation, coordination and fallback. ElevenLabs handles speech. A skill's A/B winner can write its text or scheduled summary ([`reference/models.md`](reference/models.md)). Every employee has shared DataSift reads and previews. Shared access cannot commit a CRM change. Only Roma's installed comps and rehab skills can post their own generated reports, on a direct request for that skill and property. Delegating work doesn't grant write or spending permission.
 
 **Layers:** agent → skill → Python script. Bolt-on **apps** (SMS, scrapers) are separate machines, not skills. Full map: [`guides/HOW_THE_PIECES_FIT.md`](guides/HOW_THE_PIECES_FIT.md). Skills are **DataSift-first** — optional vendor APIs are documented in the skill, not required to run.
 
@@ -74,16 +74,16 @@ Build skills against the DataSift API first (market, comps, lists, reports). Opt
 
 ```text
 Discord or Slack (CHAT_PLATFORM)
-  → app.gateway → discord_gateway (one bot per agent) or slack_gateway (one Socket Mode app)
-  → app.inbox + channels.yaml → which agent answers
+  → app.gateway → Discord (one bot per agent) or Slack (one Socket Mode app)
+  → app.inbox + channels.yaml → owner, conversation and pending questions
   → task bus (memory locally, Supabase in the cloud)
   → app.dispatcher → app.runner
-       chat: Anthropic + installed skill tools + hand_off
-       after a tool runs, the skill's model writes the reply
+       delegate: parallel written assignments → findings back to the owner
+       hand_off: transfer an answer when requested
        "hello world": Atlas → Diggs → Reed → Roma → Quinn
-  → reply as that agent via app.chat
+  → stored answer → app.chat in the original channel/thread + active invited voice session
 
-app.scheduler (inside the dispatcher, every 20 s)
+app.scheduler (dispatcher polls every 5 s; checks due schedules every 20 s)
   → agents/*/agent.yaml schedules: once per day, claimed in kv_state
 ```
 
@@ -103,12 +103,16 @@ One Discord application per employee. API: https://docs.discord.com/developers/r
 
 1. [Discord Developer Portal](https://discord.com/developers/applications) → New Application five times: Atlas, Diggs, Reed, Roma, Quinn.
 2. Each app → **Bot** → Reset Token. Turn on **Message Content Intent**.
-3. OAuth2 → scope `bot`. Permissions integer `70643726273536` (optional threads: `70678086011904`). Invite all five.
+3. OAuth2 → scope `bot`. Permissions integer `70643726273536` covers replies and files in existing threads. Invite all five.
 4. Channels `#atlas`, `#diggs`, `#reed`, `#roma`, `#quinn` (that bot only) and `#general` (every bot). Room names: `channels.yaml`.
 
 Profile pictures: `avatars/*.png`. Set them on each Discord bot in the Developer Portal if you want.
 
-**Voice (optional).** A voice channel named after the employee (`#reed`, `#atlas`, and the same for the others) is that employee's room. They sit in it when the gateway is running and ElevenLabs is filled in. Text chat does not use those channels. Slack has no equivalent. Guide: [`guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md`](guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md).
+**One owner per job.** In `#general`, say `Atlas, analyze this property. Have Roma run comps and Diggs check our record.` Atlas combines their findings. Unnamed work defaults to the lead in `channels.yaml`. Ask for a discussion to hear from the group. Follow-ups stay with the same person and channel or thread. See [channel routing](guides/HOW_TO_SET_UP_CHANNELS.md).
+
+**Voice (optional).** Join a voice channel. Type `Atlas and Roma, join me on voice` in the text channel where you want results. One listener and one speaker coordinate the room. Ordinary answers stay in voice unless you say or type `chat copies on` for this call. `Chat copies off` stops the copies. Reports and files still go to chat.
+
+Ask a question mid-report; it gets priority. `Stop talking` cuts audio, not the task. Type `Everyone, leave voice` to disconnect. See [voice controls](guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md).
 
 ## Slack (second)
 
@@ -118,18 +122,20 @@ One app, Socket Mode. Posts as each agent's `display_name` and `icon`. Set `CHAT
 
 ## Cloud: one Fly app
 
-Supabase for the task bus. Fly for three machines on **one** app: `web`, `worker`, `chat`. Later apps (SMS, scraper) are more machines on that same app, each with their own `requirements.txt` — not a second Fly project.
+Supabase for the task bus. Fly for three machines on **one** app: `web`, `worker`, `chat`. With Discord and Postgres, the `chat` supervisor restarts an individual stalled bot. Accepted tasks stay with the worker and database. The bots still share one VM. Local memory mode runs in one process and is not durable.
+
+**Upgrading?** Follow the [shared-work upgrade](guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md#existing-installations-shared-work-upgrade) before pushing or deploying. Apply the schema first and don't mix old and new workers.
 
 ```bash
 fly auth login
 fly apps create <your-app>
 # send .env without printing keys — see guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md
-fly deploy --ha=false -a <your-app>
+fly deploy --remote-only --ha=false -a <your-app>
 fly scale count web=1 worker=1 chat=1 -a <your-app>
 curl https://<your-app>.fly.dev/health
 ```
 
-`/health` lists agents, skills, schedules, and which key *names* are loaded. Force Roma's report: `fly ssh console -a <your-app> --process-group worker -C "python scripts/run_schedule_now.py roma lead-management-kpi-qa"`.
+`/health` lists configured agents, skills, schedules and key presence. It doesn't prove a live Discord connection. Check `fly logs -a <your-app>` for each bot. Force Roma's report: `fly ssh console -a <your-app> --process-group worker -C "python scripts/run_schedule_now.py roma lead-management-kpi-qa"`.
 
 ---
 

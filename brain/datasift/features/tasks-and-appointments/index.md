@@ -28,6 +28,9 @@ Both live under **Events**. A task is something to do. An appointment has a plac
 - When you complete an appointment it asks how it went. If you made an offer, log the offer too.
 - If someone can't open a record from their task, the record isn't assigned to them.
 
+## For the AI team
+`tasks` and `task` read `/api/internal/task/`. `record-tasks` is the tasks on one property. `task-presets` is what the Default Build automations use. `create-task` needs a preset. `create-custom-task` does not. Completing, reopening, and deleting preview first. Google Calendar is a settings screen, not an action.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 

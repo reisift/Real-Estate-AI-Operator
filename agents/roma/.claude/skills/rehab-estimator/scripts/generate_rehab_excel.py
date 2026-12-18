@@ -19,18 +19,17 @@ Usage:
 
 import json
 import sys
-from pathlib import Path
 
 try:
     from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side, numbers
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
 except ImportError:
     print("Installing openpyxl...")
     import subprocess
     subprocess.check_call([sys.executable, "-m", "pip", "install", "openpyxl", "--break-system-packages", "-q"])
     from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side, numbers
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
 
 
@@ -502,8 +501,6 @@ def build_deal_analyzer_sheet(wb, data):
     buying = deal.get("buying_costs", {})
     selling = deal.get("selling_costs", {})
 
-    orange_fill = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
-
     ws.merge_cells("A1:F1")
     ws["A1"] = "DEAL ANALYZER"
     ws["A1"].font = title_font
@@ -706,7 +703,7 @@ def build_deal_analyzer_sheet(wb, data):
         ("ROI", deal.get("rehab_roi_pct", 0), deal.get("wholetail_roi_pct", 0), True),
     ]
 
-    for idx, (label, r_val, w_val, is_total) in enumerate(pl_rows):
+    for label, r_val, w_val, is_total in pl_rows:
         c1 = ws.cell(row=row, column=1, value=label)
         c1.font = Font(name="Calibri", bold=True, size=11 if is_total else 10)
 

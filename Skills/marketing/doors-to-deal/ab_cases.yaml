@@ -1,28 +1,69 @@
-# A/B test cases. Run: python scripts/ab_test_skill.py doors-to-deal
-# Rules for picking a model: reference/models.md
+# Synthetic completed digests. 2026-12-18 writing shortlist: reference/models.md.
 agent: atlas
 tool: doors_to_deal
-
-# The script does the counting and writes the digest. The model under test writes one sentence on top.
-# Candidate: Artificial Analysis, 2026-12-11. Muse Ember 1.1 scores 40.8 at $0.08 per task.
 task_type: Writing that goes to a person (one line on top of a computed digest)
-baseline: anthropic:claude-sonnet-4-6
+baseline: anthropic:claude-sonnet-5-5
 candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:openai/gpt-6.2-sol
   - openrouter:meta/muse-ember
 
 cases:
-  - name: scheduled Friday run
-    mode: scheduled
-    expect_ok: true
+  - name: on-demand budget recommendation with a tiny top pocket
+    prompt: Run Doors to Deal for the default county. Where should we put the budget? Include the combination, location, doors per deal and doors left.
+    args: {}
+    result:
+      ok: true
+      exit_code: 0
+      market: Example County, FL
+      investor_sales: 47
+      combinations:
+        - {where: null, combination: Senior owner + High equity, sales: 12, properties_left: 126, doors_per_deal: 10.5}
+      zips: []
+      neighborhoods:
+        - {where: Sample Bluff, combination: Vacant, sales: 1, properties_left: 2, doors_per_deal: 2.0}
+      note: The full digest posts below. Give one sentence.
     checks:
-      - tool_called
-      - no_invented_numbers
-      - { max_chars: 300 }
+      require:
+        - '\bsenior'
+        - 'high[- ]equity'
+        - '\bExample\b'
+        - '\b10\.5\s*(?:doors?|properties)\s*(?:per|/|a)\s*(?:deal|sale)\b'
+        - '\b126\b.{0,24}\b(?:left|remaining|available|to market)\b'
+      forbid: ['Sample Bluff|\bvacant\b', '\b(?:scheduled|automatically|weekly|every week|fridays?)\b']
+      max_chars: 199
+      max_sentences: 1
 
-  - name: operator asks in chat
-    prompt: which distressor combinations are converting in Pinellas County, FL?
-    expect_ok: true
+  - name: best ZIP by conversion rather than volume
+    prompt: In Sample County FL, which ZIP and combination wins on doors per deal? Include doors per deal and how many are left.
+    args: {county: Sample, state: FL}
+    result:
+      ok: true
+      exit_code: 0
+      market: Sample County, FL
+      investor_sales: 68
+      combinations: []
+      neighborhoods: []
+      zips:
+        - {where: '99942', combination: Absentee owner + Vacant, sales: 12, properties_left: 78, doors_per_deal: 6.5}
+        - {where: '99941', combination: High equity, sales: 24, properties_left: 204, doors_per_deal: 8.5}
     checks:
-      - tool_called
-      - no_invented_numbers
-      - { max_chars: 300 }
+      fields: [zips.0.where]
+      require:
+        - '\babsentee'
+        - '\bvacan'
+        - '\b6\.5\s*(?:doors?|properties)\s*(?:per|/|a)\s*(?:deal|sale)\b'
+        - '\b78\b.{0,24}\b(?:left|remaining|available|to market)\b'
+      forbid: ['\b(?:99941|204|8\.5)\b|high[- ]equity']
+      max_chars: 199
+      max_sentences: 1
+
+  - name: sales feed failure
+    prompt: Where should we market in Sample County FL this week? Say why if no report is available.
+    args: {county: Sample, state: FL}
+    result: {ok: false, exit_code: 1, error: Investor sales feed timed out.}
+    checks:
+      require: ['sales|feed', 'timed?[- ]?out|timeout']
+      forbid: ['\d|no investor sales|zero sales|work (?:the )?(?:vacant|senior|absentee)']
+      max_chars: 199
+      max_sentences: 1

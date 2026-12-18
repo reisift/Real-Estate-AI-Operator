@@ -6,12 +6,11 @@ description: >
   SiftMap GLA. Trigger for: rehab estimate, rehab cost, renovation budget, scope
   of work, SOW, flip budget, wholetail cost, "how much to fix", repair estimate.
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# rules in reference/models.md
-# A/B result 2026-12-15: 99% cheaper on the skill step than anthropic:claude-sonnet-4-6 (50% whole run).
-# Savings table: reference/cost-savings.md. Log: reference/models.md.
+# A/B result 2026-12-18: 99.5% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.042463667 → $0.000194024).
+# Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember
-  fallback: anthropic:claude-sonnet-4-6
+  primary: openrouter:meta/muse-ember-1.1
+  fallback: anthropic:claude-sonnet-5-5
 ---
 
 # Rehab Cost Estimator

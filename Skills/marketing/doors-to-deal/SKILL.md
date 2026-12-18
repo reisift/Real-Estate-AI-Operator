@@ -2,16 +2,15 @@
 name: doors-to-deal
 description: "Atlas's market heartbeat. Ranks which distressor combinations, zips, and neighborhoods in a county take the fewest doors per investor deal."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# rules in reference/models.md
-# A/B result 2026-12-11: 99% cheaper on the skill step than anthropic:claude-sonnet-4-6 (66% whole run).
-# Savings table: reference/cost-savings.md. Log: reference/models.md.
+# A/B result 2026-12-18: 90.5% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.003226667 → $0.00030493).
+# Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember
-  fallback: anthropic:claude-sonnet-4-6
+  primary: openrouter:meta/muse-ember-1.1
+  fallback: anthropic:claude-sonnet-5-5
 ---
 # Doors to Deal
 
-**Use it when** the operator asks which lists, combinations, zips, or neighborhoods are converting in a county, for doors per deal, or to analyze a market. It also runs every Friday morning.
+**Use it only when** the operator asks for doors per deal, or which distressor combination, zip, or neighborhood takes the fewest doors. Investor counts, prediction rate, top patterns, and sale addresses are `sold-properties` on `datasift_account`, not this skill.
 
 **Tool:** `doors_to_deal`, with `county` and a two-letter `state`. With neither, it runs the default county in `config.json`. It takes about a minute. If the operator names a city or a county without a state and you are not sure which county they mean, ask.
 

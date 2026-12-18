@@ -29,6 +29,9 @@ Open a record and you see everything known about that property in one place. Cli
 - Phone statuses are the most useful thing a caller can record. They keep you from paying to reach the same wrong number twice.
 - Write a custom field as the question your team asks, such as "When do they want to sell?" Then you can filter by the answer.
 
+## For the AI team
+This is the page a caller has open. `record` is the page. `record-notes` is the message board (`/message/`). `record-log` is the activity log (`/logs/`). `record-fields` and `set-record-fields` are custom fields. `record-documents` is Files. `deals` and `create-deal` are the deal. `record-tasks` is the next task. `set-status` and `set-hotness` are the status and the temperature. Writes preview first.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 

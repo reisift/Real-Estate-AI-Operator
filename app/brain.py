@@ -213,6 +213,37 @@ def open_for(text: str, limit: int = OPEN_PAGES) -> list[tuple[str, str]]:
     return opened
 
 
+def _feature_articles(text: str, pages: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The feature index opened. Attach the help article in that folder the question is about."""
+    folders = [
+        rel.rsplit("/", 1)[0]
+        for rel, _ in pages
+        if rel.startswith("datasift/features/") and rel.endswith("/index.md")
+    ]
+    if not folders:
+        return pages
+    bodies = dict(_all_pages())
+    have = {rel for rel, _ in pages}
+    added = 0
+    for hit in search(text, limit=8):
+        rel = hit["path"]
+        if rel in have or not _is_article(rel):
+            continue
+        if not any(rel.startswith(folder + "/") for folder in folders):
+            continue
+        body = bodies.get(rel)
+        if not body:
+            continue
+        if pages and sum(len(page) for _, page in pages) + len(body) > OPEN_CHARS:
+            break
+        pages.append((rel, body))
+        have.add(rel)
+        added += 1
+        if added >= 2:
+            break
+    return pages
+
+
 def opened_note(text: str) -> str:
     """The linked pages for this message, ready to sit next to the question."""
     pages = open_for(text)
@@ -222,6 +253,7 @@ def opened_note(text: str) -> str:
         article = next((hit["path"] for hit in search(text) if _is_article(hit["path"])), None)
         if article:
             pages.append((article, bodies[article]))
+    pages = _feature_articles(text, pages)
     if not pages:
         return ""
     chunks = [
@@ -235,7 +267,20 @@ def opened_note(text: str) -> str:
 
 def render() -> str:
     """The core pages, index first, then learnings. Library pages are opened when needed."""
-    chunks = [f"## {rel}\n\n{text}" for rel, text in _all_pages() if not is_library(rel)]
+    chunks = []
+    for rel, text in _all_pages():
+        if is_library(rel):
+            continue
+        # Search phrases are for open_for(), not instructions on every turn.
+        # Keep the full page body, its revision date and all operator interview fields.
+        if rel.startswith("datasift/"):
+            meta = _frontmatter(text)
+            if meta.get("type") in ("map", "concept", "person") and not (
+                meta.keys() - {"type", "created", "updated", "tags", "see_when"}
+            ):
+                date = meta.get("updated") or meta.get("created")
+                text = (f"Updated: {date}\n" if date else "") + _FRONT.sub("", text)
+        chunks.append(f"## {rel}\n\n{text}")
 
     notes = _notes()
     if notes:

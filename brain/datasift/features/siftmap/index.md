@@ -13,6 +13,9 @@ see_when:
   - polygon
   - siftmap pro
   - more filters
+  - advanced geography
+  - neighborhood
+  - neighborhoods
   - in my account
   - already in my account
   - already viewed
@@ -88,10 +91,20 @@ One `map-search`. Keys from sections the account has go in the same `filters` ob
 | Data Details (Pro) | `has_first_last_name`, `has_property_address` |
 | AI score | `investor_off_market_score_min` / `_max` |
 
+### Pro Advanced Geography: neighborhood
+
+1. Set **one county and state** as the search area (`addresses` type `county`). A neighborhood is a filter inside that area.
+2. In **More Filters → Advanced Geography → Neighborhood**, start typing the name. The choices come from `GET /api/internal/market-finder/counties/neighborhoods/?fips=` for that county. They match the names in [[datasift/features/market-research/index|Sold Properties]] exactly.
+3. `map-search` accepts `county`, `state` and `neighborhood`. One match sets `neighborhoods` as a JSON string and defaults `neighborhoods_mode` to `include`. Several matches are a list of names, not a count. Ask which one, keep the other filters, then search with the selected name. If nothing matches, check spelling and county. Never substitute a county total.
+
 ## Tips from the Bootcamp
 - Draw around the parts of town you actually want, instead of pulling the whole county.
 - Combine signs of distress with equity and a value cap. A narrow list you finish beats a big list you don't.
 - Tag what you add, such as "hot focus", so you can find that pull again.
+
+A company uses this to build the list after Market Finder and Sold Properties pick the farm. Teach the More Filters table above, then pull.
+
+`map-search` counts. `POST https://map.reisift.io/properties/search/` with `limit: 1`, answer `total`. `map-find` is one address (`/properties/search-autocomplete/`). `map-detail` opens `/properties/detail/{id}/` and spends usage. `map-filters` and `add-from-map` are `/filters/` and `/properties/add-properties/`. `map-filter-keys` is the local key list, not an HTTP call. Read it before building a filter. This is not Market Finder and not Sold Properties. Those are `/api/internal/market-finder/`.
 
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles

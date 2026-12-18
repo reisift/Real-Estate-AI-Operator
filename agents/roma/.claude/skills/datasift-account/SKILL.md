@@ -3,18 +3,18 @@ name: datasift-account
 description: >
   The operator's whole DataSift account through the API key: count and filter
   records, filter presets and how many records are in each, lists, tags,
-  SiftLine, tasks, custom fields, owners, deals, SiftMap, and any other
-  published DataSift route. Use when someone asks what is in the account, how
-  many records match something, or to create or change something in DataSift.
+  SiftLine, tasks, custom fields, owners, deals, SiftMap, Market Finder,
+  Sold Properties, and any other published DataSift route. Use when someone
+  asks what is in the account, how a county's market looks, how many records
+  match something, or to create or change something in DataSift.
   Shared by every employee. A write is previewed first and not sent until the
   operator says so.
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# rules in reference/models.md
-# A/B result 2026-12-15: 99% cheaper on the skill step than anthropic:claude-sonnet-4-6 (59% whole run).
-# Savings table: reference/cost-savings.md. Log: reference/models.md.
+# A/B result 2026-12-18: 97.8% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.00889175 → $0.00019246).
+# Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember
-  fallback: anthropic:claude-sonnet-4-6
+  primary: openrouter:meta/muse-ember-1.1
+  fallback: anthropic:claude-sonnet-5-5
 ---
 
 # DataSift account
@@ -45,6 +45,9 @@ Core map (also in the prompt as `datasift/account-actions.md`):
 | Which lists have over 500 records? | `lists` with `{"min_records": 500}` |
 | Built-in lists (Absentee, Free & Clear, …) | `system-lists` |
 | How many single-family / absentee / senior / sold flips on SiftMap | `map-search` with shortcuts (`zip`, `county`, `state`, `absentee`, `senior`, `flip`, `sold_within_months`, `property_type`) from `datasift/account-actions`. Which More Filters section and which plan: `datasift/features/siftmap/index`. `limit: 1`, say `total`. Do not open details to count. |
+| How many in this neighborhood on SiftMap | County first, then the neighborhood. `map-search` with `county`, `state`, and `neighborhood` set to the start of the name. The tool reads that county's neighborhood list, the same names Sold Properties uses, and puts the exact name on Pro Advanced Geography. Several matches come back as names. Say them and ask which. Then search that one. Do not search a neighborhood with no county. |
+| How is this county's market / Market Finder / buy box match | `market-finder` with `{"county": "Wake", "state": "NC"}`. Say the summary, the top zips or neighborhoods, and `buy_box.match_percent`. That percent is the share inside the recommended ranges. It is not doors per deal. |
+| Sold Properties / list hit rate / investor score bands / sale addresses | `sold-properties` with the state. Add `county` only when they named one. Leave it blank for the whole state, like Ohio. Add only filters from `datasift/account-actions`: `months`, `zips`, `neighborhoods`, `property_types`, `exclude_property_types`, `distressors`, `equity_min`/`equity_max`, `beds_min`/`beds_max`, `baths_min`/`baths_max`, `value_min`/`value_max`, `year_built_min`/`year_built_max`, `lot_sqft_min`/`lot_sqft_max`, `in_my_records`. `top` is how many address rows, default 8. Distressor flags are OR. Those AND with equity, beds, baths, value, year built, lot, and property type. Say `filters.applied`. Read `sales` for the address, county, sale amount, sale date, investor score, and distressors. `totals.list_hit_rate` is investor sales already on the DataSift list. The `investor_score` band mix comes back on the result. It is not a request filter. Do not read either as doors per deal. Do not invent buyer or seller names. |
 | What does my saved SiftMap filter match? | `map-filters` for the id, then `map-filter-search` |
 | Look up an address in SiftMap | `map-find`, which shows basic facts |
 | Make a list called Hot Lists | `create-list` with `{"title": "Hot Lists"}` |
@@ -60,7 +63,7 @@ Titles work wherever an id does. If two things share a title, the tool lists bot
 
 1. Call it without `commit`. Nothing is sent. Tell the operator in plain words what it will do.
 2. **Normal writes:** when the operator says yes, send the same call with `commit` true.
-3. **Writes with a `confirm_code`:** deletes, anything that spends, anything that cannot be undone or that emails people. Give the operator the code and stop. They reply with it. Then send the same call with `commit` true and `confirm` set to the code. The tool refuses a code from the same turn.
+3. **Writes with a `confirm_code`:** deletes, anything that spends, anything that cannot be undone or that emails people. Give the operator the code and stop. They reply with it. Then send the same call with `commit` true and `confirm` set to the code. The tool refuses a code from the same turn. `map-detail` under `detail_opens_per_pull` does not use a code.
 4. If the result has `read_back`, say what DataSift now shows. If it has `read_back_failed`, say the change was accepted but not checked. Do not send it again.
 5. If an error says it may have gone through, look before trying again.
 
@@ -69,8 +72,9 @@ Titles work wherever an id does. If two things share a title, the tool lists bot
 - Look in the account first with `find-record`. It is free.
 - `map-find` and `map-search` give basic facts. Answer from those when they are enough.
 - `map-detail` uses one property usage each time, or credits once the monthly allowance is gone. It is free when the search shows `saved` or `fetched_this_period`. If it is `saved`, use `record` instead.
+- One `map-detail` call is one pull. Pass every id in that pull as `property_id` (one id or a list). Up to `detail_opens_per_pull` on your agent (1000) opens immediately. Do not ask, and do not wait for a confirm code. The next call starts over. It is not a balance that runs down.
+- A pull bigger than that returns a confirm code. Show the code and stop.
 - A property already on the Records page is free: viewing it in SiftMap, adding it again, or updating it costs nothing. To keep a search to records they already have, filter `in_my_account_mode` to `in`. To see only what would be new, and cost usage, use `not_in`.
-- Never open details one after another to browse. Say how many it would cost and ask.
 - Free: searching, filters, counts, and notes, tasks, tags, and other work on records. Skip trace and mail spend credits, not property usage.
 - `add-property` may use one when the address is new to the account. Say so in the preview.
 - Out of usage: it resets on the 1st. To go on sooner, an owner, super admin, or admin turns on Auto-use, and Auto top-up if credits are low, in Settings, then Credits. Do not retry.

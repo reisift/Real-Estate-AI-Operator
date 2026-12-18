@@ -1,0 +1,296 @@
+"""Assignment lifecycle. All transitions are short, fenced bus transactions.
+
+Controllers never wait on a child inside a worker. A parent returns to pending
+exactly once, in the transaction that finishes its last outstanding dependency.
+"""
+from __future__ import annotations
+
+import re
+import time
+from copy import deepcopy
+
+from . import bus, conversation, jobs, objectives, privacy, spend
+
+LEASE_SECONDS = 90
+MAX_ATTEMPTS = 2
+MAX_BRANCHES = jobs.MAX_BRANCHES
+SPOKEN_FAILURE = "I hit a problem and stopped. I put the reason in the text chat."
+
+# (pattern in the error, why it stopped, what the operator can do). First match wins.
+_FAILURES = (
+    (r"max_tokens", "my answer ran past the model's reply length limit (max tokens)",
+     "Ask for a shorter answer, a narrower question, or a file."),
+    (r"out of credits", "the AI provider account is out of credits", "Add credits, then ask again."),
+    (r"context too long|request_too_large|HTTP 413", "this conversation got too long for the model to read at once",
+     "Start a new thread with just this question."),
+    (r"HTTP 429|rate_limit", "the AI provider is rate-limiting this account", "Try again in a minute."),
+    (r"HTTP 5\d\d|overloaded|api_error", "the AI provider was overloaded or down", "Try again in a minute."),
+    (r"HTTP 40[13]|authentication|permission_error|API_KEY is not set",
+     "the AI provider rejected the API key", "Check ANTHROPIC_API_KEY in the Fly secrets."),
+    (r"returned no text|Empty reply", "the model returned an empty answer", "Ask again."),
+    (r"Missing tool call|Unexpected tool call|Malformed|Invalid or repeated tool call|repeated a completed tool",
+     "the model sent a broken tool request, so I didn't run it", "Ask again."),
+    (r"stream (?:error|ended)|Incomplete Anthropic message|Out-of-order content",
+     "the AI provider's answer broke off partway", "Try again in a minute."),
+    (r"Network|ConnectError|ReadTimeout|ConnectTimeout|RemoteProtocolError",
+     "the connection to the AI provider failed", "Try again in a minute."),
+)
+
+
+def explain(exc, label, seconds):
+    """What stopped a run, in words the operator can act on. Never provider text, keys or bodies."""
+    if isinstance(exc, TimeoutError):
+        why, step = f"the work ran past its {round(seconds / 60)}-minute time limit", \
+            "Ask for a smaller piece, or say continue to pick up from the saved progress."
+    else:
+        text = f"{type(exc).__name__} {exc}"
+        why, step = next(((w, s) for pattern, w, s in _FAILURES if re.search(pattern, text, re.I)),
+                         (f"of an unexpected error ({type(exc).__name__})", "Ask again. If it repeats, check the logs."))
+    return f"{label} stopped because {why}. I don't have a verified result to report. {step}"
+
+
+def _finding(child):
+    result = child["result"] or {}
+    evidence = result.get("evidence") or {}
+    data = child["payload"]
+    reports = [a["file"]["name"] for a in evidence.get("attachments", []) if a.get("file")]
+    finding = {
+        "kind": child["task_type"], "agent": child["target_agent"], "request": data.get("text"),
+        "expected": data.get("expected"),
+        "source": evidence.get("source") or data.get("tool") or child["task_type"],
+        "ok": child["status"] == "done" and evidence.get("ok", child["task_type"] not in ("read_objective", "dataset_read")),
+        "facts": evidence.get("facts") or result.get("reply") or result.get("text") or "",
+        "error": child.get("error") or evidence.get("error"), "reports": reports,
+    }
+    if data.get("tool") == "datasift_account":
+        action = (data.get("args") or {}).get("action")
+        if action in jobs._READS:
+            finding["action"] = action
+            if action not in objectives.DISCOVERY and not objectives.read_ok(evidence.get("facts")):
+                finding["unverified"] = True
+    if child["task_type"] == "read_objective" and finding["ok"]:
+        finding["summary"] = (result.get("reply") or "")[:900]
+        finding["status"] = (data.get("objective") or {}).get("status")
+    if not finding["ok"] and not finding["error"]:
+        finding["error"] = "No verified result. Report the missing input or failed lookup."
+    if result.get("sources"):
+        finding["sources"] = result["sources"]
+    return privacy.mask_phones(finding)
+
+
+def _datasets(tx, parent, children):
+    """Only follow actual dependency edges. The model never supplies a task ID to fetch."""
+    for child in children:
+        if (child["status"] != "done" or child["conversation_id"] != parent["conversation_id"]
+                or str(child["thread_id"]) != str(parent["thread_id"])
+                or child["payload"].get("operator_id") != parent["payload"].get("operator_id")):
+            continue
+        result = child.get("result") or {}
+        if child["task_type"] == "dataset_read" and result.get("dataset"):
+            yield result["dataset"]
+        elif child["task_type"] in ("read_objective", "assignment_add"):
+            yield from _datasets(tx, child, tx.children(child["id"]))
+
+
+def start(task):
+    with bus.transaction(bus.key(task)) as tx:
+        row = tx.task(task["id"])
+        if not bus.owns(row, task, ("claimed",)):
+            return None
+        row.update(status="running", claimed_at=bus._now())
+        if row["payload"].get("assignment") and not row["payload"].get("objective"):
+            row["payload"]["objective"] = objectives.contract(row["payload"]["text"])
+        tx.save(row)
+        tx.event(row["id"], row["target_agent"], "started", {"attempt": row["attempts"]})
+        data = deepcopy(row["payload"])
+        data.update(kind=row["task_type"], hop=row["hop"], internal=bool(row["parent_task_id"]))
+        if row["conversation_id"] and not (data.get("checkpoint") or {}).get("prompt"):
+            data["verified"] = []
+            data["history"], data["active"] = conversation.context(tx, row, verified=data["verified"])
+        if data.get("resume"):
+            children = conversation.dependencies(tx, row)
+            data["findings"] = {bus.dependency_key(c): _finding(c) for c in children}
+            data["datasets"] = list(_datasets(tx, row, children))
+            previous = row.get("result") or {}
+            data["progress"] = previous.get("reply") or data.get("progress")
+        return data
+
+
+def renew(task):
+    with bus.transaction(bus.key(task)) as tx:
+        row = tx.task(task["id"])
+        if not bus.owns(row, task):
+            return False
+        row["claimed_at"] = bus._now()
+        tx.save(row)
+        return True
+
+
+def _stage(tx, row):
+    row.update(status="ready", available_at=bus._now(), claimed_at=None, claimed_by=None, attempts=0)
+    if row["payload"].get("assignment"):
+        row["priority"] = bus.LIVE if row["payload"].get("questions") else bus.REPORT
+    tx.save(row)
+    asked = row["payload"].get("asked_at") or bus.timestamp(row["created_at"])
+    tx.event(row["id"], row["target_agent"], "ready", {"seconds": time.time() - asked})
+
+
+def _usage(row, calls, turns, cost_usd=0):
+    """Append just this claim's attempts while holding the task's ownership fence."""
+    previous = row.get("result") or {}
+    before = previous.get("calls") or []
+    current = spend.billable(calls)
+    row["cost_usd"] = round(bus.call_total(before, row.get("cost_usd")) + bus.call_total(current, cost_usd), 9)
+    return {"turns": previous.get("turns", 0) + turns, "calls": before + current}
+
+
+def _outdated(tx, row, started, calls, turns, cost_usd=0):
+    """Bill a stale model call, but never dispatch its requests, reply or failure."""
+    if row["payload"].get("scope_version", 0) == started.get("scope_version", 0):
+        return False
+    row["result"] = _usage(row, calls, turns, cost_usd)
+    row.update(status="waiting", claimed_by=None, claimed_at=None, available_at=bus._now())
+    tx.save(row)
+    bus.wake(tx, row["id"])
+    return True
+
+
+def save(task, started, run):
+    """Persist work already done even if another question arrived while the model ran."""
+    with bus.transaction(bus.key(task)) as tx:
+        row = tx.task(task["id"])
+        if not bus.owns(row, task):
+            return False
+        data = row["payload"]
+        if _outdated(tx, row, started, run.calls, run.turns, run.cost_usd):
+            return False
+        result = row["result"] = {
+            "text": privacy.mask_phones(run.text), "reply": privacy.mask_phones(run.reply or run.text),
+            **_usage(row, run.calls, run.turns, run.cost_usd),
+        }
+        if run.evidence:
+            result["evidence"] = privacy.mask_phones(run.evidence)
+        if getattr(run, "text_only", False):
+            result["text_only"] = True
+        if run.dataset and row["task_type"] == "dataset_read":
+            result["dataset"] = run.dataset
+        if run.objective:
+            data["objective"] = privacy.mask_phones(run.objective)
+        if run.posts:
+            result["posts"] = [[name, privacy.mask_text(text)] for name, text in run.posts]
+        if run.files:
+            result["files"] = privacy.mask_phones(run.files)
+        if run.handoff:
+            result["handoff"] = run.handoff
+        existing = [c for c in tx.children(row["id"]) if c["status"] != "superseded"]
+        if run.children:
+            keys = {bus.dependency_key(child) for child in existing}
+            if len(keys.union(job["retry_key"] for job in run.children)) > MAX_BRANCHES:
+                raise ValueError("Too many parallel assignments")
+            data.update(assignment=True, checkpoint=run.checkpoint)
+            # No public 'started' post. Real tool results fill the checkpoint on resume.
+            for job in run.children:
+                bus.insert_child(tx, row, job)
+        changed = data.get("revision", 0) != started.get("revision", 0)
+        unseen = any(bus.dependency_key(c) not in (started.get("findings") or {}) for c in existing)
+        if changed or run.children or unseen:
+            row.update(status="waiting", claimed_by=None, claimed_at=None, available_at=bus._now())
+            tx.save(row)
+            tx.event(row["id"], row["target_agent"], "waiting", {"children": len(run.children)})
+            bus.wake(tx, row["id"])  # fast child or late follow-up may already be complete
+            return False
+        if objective := data.get("objective"):
+            if objective["status"] == "open":
+                if objective.get("required_data"):
+                    objective.update(status="blocked", gaps=["No verified result."])
+                else:
+                    objective["status"] = "answered"
+            tx.event(row["id"], row["target_agent"], "outcome", {
+                "status": objective["status"], "gaps": objective.get("gaps", []),
+            })
+        if data.get("resume"):
+            for child in existing:
+                branch = child.get("result") or {}
+                for file in branch.get("files", []):
+                    if file not in result.setdefault("files", []):
+                        result["files"].append(file)
+                if child["task_type"] == "skill_job" and not child["payload"].get("delegated"):
+                    if picker := jobs.neighborhood_pick(child):
+                        result["neighborhood_pick"] = picker
+                    for attachment in branch.get("evidence", {}).get("attachments", []):
+                        if attachment.get("text"):
+                            result["text"] += "\n\n" + attachment["text"]
+        if row["parent_task_id"]:
+            if started.get("findings") and row["task_type"] != "read_objective":
+                result["sources"] = list(started["findings"].values())
+            bus.finish(tx, row)
+            return False
+        _stage(tx, row)
+        return True
+
+
+def _missing(tx, row, message):
+    data = row["payload"]
+    if goal := data.get("objective"):
+        goal.update(status="blocked", gaps=[message])
+    if row["parent_task_id"]:
+        bus.finish(tx, row, message)
+        return
+    # A failure is a written explanation. Voice only says to look at the text chat.
+    result = row["result"] = {**(row.get("result") or {}), "text": message, "reply": message, "text_only": True}
+    children = conversation.dependencies(tx, row) if data.get("resume") else []
+    if (goal or {}).get("required_data") or any(c["task_type"] in {"read_objective", "dataset_read"} for c in children):
+        # The investigation failed, but the blocker and its source facts are a deliverable.
+        attempt = objectives.Assignment({**data, "datasets": list(_datasets(tx, row, children)),
+                                         "findings": {bus.dependency_key(c): _finding(c) for c in children}})
+        _, result["evidence"], _ = attempt.finish(message, [message])
+    else:
+        result["failed"] = True
+    data.pop("checkpoint", None)
+    _stage(tx, row)
+
+
+def failed(task, message, calls=None, *, started=None):
+    with bus.transaction(bus.key(task)) as tx:
+        row = tx.task(task["id"])
+        if bus.owns(row, task):
+            if started and _outdated(tx, row, started, calls or [], len(calls or [])):
+                return
+            if calls:
+                row["result"] = _usage(row, calls, len(calls))
+            tx.event(row["id"], row["target_agent"], "run_error", {"reason": message})
+            _missing(tx, row, message)
+
+
+def recover():
+    """Only replay known safe work. Deliveries retry stored answers, never tools."""
+    expired = bus.due(("claimed", "running", "sending"), older_than=LEASE_SECONDS)
+    for task in expired:
+        with bus.transaction(bus.key(task)) as tx:
+            row = tx.task(task["id"])
+            if not bus.owns(row, task, ("claimed", "running", "sending")):
+                continue
+            if bus.timestamp(row["claimed_at"]) > time.time() - LEASE_SECONDS:
+                continue
+            sending = row["status"] == "sending"
+            safe = row["status"] == "claimed" or row["payload"].get("safe_retry")
+            if (sending or safe) and row["attempts"] < MAX_ATTEMPTS:
+                row.update(status="ready" if sending else "pending", claimed_by=None, claimed_at=None,
+                           available_at=bus._now())
+                tx.save(row)
+                tx.event(row["id"], row["target_agent"], "recovered", {})
+            elif sending:
+                bus.finish(tx, row, "Delivery could not be confirmed.")
+            else:
+                _missing(tx, row, "I lost the result. Check DataSift before repeating a write or a charged pull.")
+    # Also covers orphaned work for a removed/disabled specialist that was never claimed.
+    for task in bus.due(("waiting",), older_than=1200):
+        with bus.transaction(bus.key(task)) as tx:
+            row = tx.task(task["id"])
+            if not row or row["status"] != "waiting" or bus.timestamp(row["available_at"]) > time.time() - 1200:
+                continue
+            for child in tx.children(row["id"]):
+                if child["status"] in bus.OPEN:
+                    conversation._cancel(tx, child)
+                    bus.finish(tx, child, "Timed out. No verified result; do not repeat a write or charge.")
+            bus.wake(tx, row["id"])

@@ -6,30 +6,29 @@ separate stream (app/scribe.py). This only decides the timing.
 
 from __future__ import annotations
 
+import audioop
 import io
-import math
 import wave
 from dataclasses import dataclass
 
 RATE = 48_000
 CHANNELS = 2
 WIDTH = 2
+BYTES_PER_SECOND = RATE * CHANNELS * WIDTH
+THRESHOLD = 400
 # A breath is not the end of a sentence. The full reply waits this long.
 TURN_SILENCE = 1.15
+# Prefer a pause after 20s. Split continuous speech well before Scribe's
+# automatic commit (~36s), without ending the local turn.
+PART_TARGET = 20 * BYTES_PER_SECOND
+PART_LIMIT = 24 * BYTES_PER_SECOND
 
 
-def level(pcm: bytes) -> float:
-    if len(pcm) < 2:
-        return 0.0
-    count = len(pcm) // 2
-    total = 0
-    for index in range(0, count * 2, 2):
-        sample = int.from_bytes(pcm[index : index + 2], "little", signed=True)
-        total += sample * sample
-    return math.sqrt(total / count)
+def level(pcm: bytes) -> int:
+    return audioop.rms(pcm, WIDTH) if pcm and len(pcm) % WIDTH == 0 else 0
 
 
-def wav(pcm: bytes) -> bytes:
+def wav(pcm: bytes | bytearray) -> bytes:
     """Stereo 48 kHz PCM, the shape Discord voice uses, wrapped as wav."""
     buf = io.BytesIO()
     with wave.open(buf, "wb") as handle:
@@ -42,8 +41,13 @@ def wav(pcm: bytes) -> bytes:
 
 @dataclass
 class Moment:
-    kind: str  # "breath" while they are still in the turn, "turn" when they stopped
-    wav: bytes = b""
+    kind: str  # "breath" or "part" inside the same turn; "turn" only at the end
+    pcm: bytes | bytearray = b""
+
+    @property
+    def wav(self) -> bytes:
+        """For synchronous callers. The listener only encodes on the fallback thread."""
+        return wav(self.pcm) if self.pcm else b""
 
 
 class Ear:
@@ -53,7 +57,7 @@ class Ear:
         self,
         silence_s: float = TURN_SILENCE,
         min_s: float = 0.35,
-        threshold: float = 400,
+        threshold: float = THRESHOLD,
         breath_s: float = 0.2,
         breath_after: float = 1.1,
     ) -> None:
@@ -62,11 +66,8 @@ class Ear:
         self.threshold = threshold
         self.breath_s = breath_s
         self.breath_after = breath_after
-        self._pcm = bytearray()
-        self._heard = False
-        self._quiet = 0.0
-        self._gave_breath = False
         self._noise = 80.0
+        self.reset()
 
     def opened(self, pcm: bytes) -> bytes:
         """Speech passes through. Steady room noise becomes silence.
@@ -74,54 +75,67 @@ class Ear:
         The floor rides the quiet frames. A fan does not open a turn. A second
         voice still does: it is speech, and this is not supposed to delete it.
         """
-        if not pcm:
-            return pcm
-        heard = level(pcm)
+        return pcm if not pcm or self._speech(level(pcm)) else bytes(len(pcm))
+
+    def _speech(self, heard: float) -> bool:
         line = max(self.threshold, self._noise * 2.5)
         if heard >= line:
-            return pcm
+            return True
         self._noise = (self._noise * 0.92) + (heard * 0.08)
-        return b"\x00" * len(pcm)
+        return False
+
+    @property
+    def pcm(self) -> bytearray:
+        """Append-only for the live reader. A part or turn swaps in a new buffer."""
+        return self._pcm
+
+    @property
+    def voiced_s(self) -> float:
+        return self._voiced / BYTES_PER_SECOND
+
+    @property
+    def quiet_s(self) -> float:
+        return self._quiet / BYTES_PER_SECOND
 
     @property
     def spoken_s(self) -> float:
-        if not self._heard:
-            return 0.0
-        total = len(self._pcm) / (RATE * CHANNELS * WIDTH)
-        return max(0.0, total - self._quiet)
+        return (self._total - self._quiet) / BYTES_PER_SECOND
 
     def mid_sentence(self) -> bool:
         """They have started, and the quiet is still a pause inside the sentence."""
-        return self._heard and self._quiet < self.silence_s
+        return self._voiced > 0 and self.quiet_s < self.silence_s
 
-    def push(self, pcm: bytes) -> Moment | None:
+    def push(self, pcm: bytes, *, rms: int | None = None) -> Moment | None:
         if not pcm:
             return None
-        seconds = len(pcm) / (RATE * CHANNELS * WIDTH)
-        if level(pcm) >= self.threshold:
-            self._heard = True
-            self._quiet = 0.0
+        size = len(pcm)
+        if self._speech(level(pcm) if rms is None else rms):
+            # Split *before* the next voiced frame, never into a silent tail.
+            part = None
+            if len(self._pcm) >= PART_LIMIT or (len(self._pcm) >= PART_TARGET and self.quiet_s >= self.breath_s):
+                part = Moment("part", self._pcm)
+                self._pcm = bytearray()
+            self._voiced += size
+            self._total += size
+            self._quiet = 0
             self._gave_breath = False
             self._pcm.extend(pcm)
+            return part
+        if not self._voiced:
             return None
-        if not self._heard:
-            return None
-        self._quiet += seconds
-        self._pcm.extend(pcm)
-        if self._quiet >= self.silence_s:
-            spoken = self.spoken_s
-            raw = bytes(self._pcm)
+        self._quiet += size
+        self._total += size
+        self._pcm.extend(bytes(size))
+        if self.quiet_s >= self.silence_s:
+            turn = Moment("turn", self._pcm) if self.spoken_s >= self.min_s else None
             self.reset()
-            if spoken < self.min_s:
-                return None
-            return Moment("turn", wav(raw))
-        if self._quiet >= self.breath_s and self.spoken_s >= self.breath_after and not self._gave_breath:
+            return turn
+        if self.quiet_s >= self.breath_s and self.spoken_s >= self.breath_after and not self._gave_breath:
             self._gave_breath = True
             return Moment("breath")
         return None
 
     def reset(self) -> None:
-        self._pcm.clear()
-        self._heard = False
-        self._quiet = 0.0
+        self._pcm = bytearray()
+        self._total = self._voiced = self._quiet = 0
         self._gave_breath = False

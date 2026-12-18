@@ -6,10 +6,12 @@ with the same brain he uses in chat.
 
 from __future__ import annotations
 
+import asyncio
 import re
 
 _ENTER = re.compile(r"\b(training mode|role[\s-]?play(?:ing)?)\b", re.I)
-_LEAVE = re.compile(r"\b(stop training|out of training|leave training|done training)\b", re.I)
+_LEAVE = re.compile(r"\b(?:stop|out of|leave|exit|done(?: with)?) (?:training|role[\s-]?play(?:ing)?)\b", re.I)
+_ABOUT_TRAINING = re.compile(r"\b(?:don['’]?t|do not|without|explain|what is|what['’]s|how does|tell me about)\b", re.I)
 
 
 def conversation_mode(heard: str, training: bool, *, operator_place: bool) -> tuple[bool, str]:
@@ -23,35 +25,15 @@ def conversation_mode(heard: str, training: bool, *, operator_place: bool) -> tu
     text = heard or ""
     if not operator_place:
         return False, "seller"
-    if _LEAVE.search(text):
+    leave = _LEAVE.search(text)
+    if leave and not _ABOUT_TRAINING.search(text, 0, leave.start()):
         return False, "operator"
-    if not training and _ENTER.search(text):
+    enter = _ENTER.search(text)
+    if not training and enter and not _ABOUT_TRAINING.search(text, 0, enter.start()):
         return True, "operator"
     if training:
         return True, "training"
     return False, "operator"
-
-
-async def answer(agent_name: str, heard: str, channel_id: str) -> str:
-    from .registry import load_agents
-    from .runner import run_agent
-
-    agent = load_agents().get(agent_name)
-    said = (heard or "").strip()
-    if agent is None or not said:
-        return ""
-    result = await run_agent(
-        agent,
-        "operator_message",
-        {
-            "text": "They are speaking out loud. Reply in a few sentences, the way you would say it.\n\n" + said,
-            "channel_id": channel_id,
-            "room": agent_name,
-            "room_kind": "agent",
-            "members": [agent_name],
-        },
-    )
-    return (result.reply or result.text or "").strip()
 
 
 def _sentences(buf: str, *, final: bool) -> tuple[list[str], str]:
@@ -84,6 +66,7 @@ async def lines(
     practice: list | None = None,
     talk: list | None = None,
     attachments: list | None = None,
+    calls: list | None = None,
     stop=None,
 ):
     """Sentences as the model writes them. The mouth starts on the first one.
@@ -91,14 +74,23 @@ async def lines(
     Operator turns can look something up or run a skill before the next sentence.
     Training and a seller call stay a straight reply.
     """
-    from .llm import aiter_text
+    from . import spend
+    from .llm import LLMError, aiter_text
     from .registry import load_agents
     from .runner import iter_operator_voice, voice_messages
 
-    agent = load_agents().get(agent_name)
+    agent = (await asyncio.to_thread(load_agents)).get(agent_name)
     said = (heard or "").strip()
     if agent is None or not said:
         return
+    if mode == "training":
+        from .runner import heard_for_voice
+        from .scope import question as scope_question
+
+        steer = scope_question(heard_for_voice(said))
+        if steer:
+            yield steer
+            return
     if mode == "operator":
         buf = ""
         try:
@@ -118,30 +110,39 @@ async def lines(
             for sentence in ready:
                 yield sentence
         except Exception as exc:
-            print(f"[talk] operator voice failed: {type(exc).__name__}: {exc}", flush=True)
+            print(f"[talk] operator voice failed: {type(exc).__name__}", flush=True)
             if buf.strip():
                 yield buf.strip()
             return
         return
-    system, messages = voice_messages(
-        agent, said, channel_id, mode=mode, practice=practice, talk=talk
+    if mode not in ("training", "seller"):
+        raise ValueError("Unknown call mode")
+    system, messages = await asyncio.to_thread(
+        voice_messages, agent, said, channel_id, mode=mode, practice=practice, talk=talk
     )
-    limit = 180 if mode in ("training", "seller") else 360
+
+    def capture(outcome):
+        if calls is not None:
+            calls.extend(spend.attempts(outcome, agent.name))
+
     buf = ""
+    emitted = False
     try:
-        async for delta in aiter_text(agent.model_spec, system=system, messages=messages, max_tokens=limit):
+        async for delta in aiter_text(agent.model_spec, system=system, messages=messages, max_tokens=180, on_response=capture):
             buf += delta
             ready, buf = _sentences(buf, final=False)
             for sentence in ready:
+                emitted = True
                 yield sentence
         ready, buf = _sentences(buf, final=True)
         for sentence in ready:
             yield sentence
     except Exception as exc:
-        print(f"[talk] stream failed: {type(exc).__name__}: {exc}", flush=True)
+        # Never promote a practice or seller turn to an operator task on failure.
+        if isinstance(exc, LLMError):
+            capture(exc)
+        print(f"[talk] stream failed: {type(exc).__name__}", flush=True)
         if buf.strip():
             yield buf.strip()
-            return
-        whole = await answer(agent_name, said, channel_id)
-        if whole:
-            yield whole
+        elif not emitted:
+            yield "I missed that. Could you repeat it?"

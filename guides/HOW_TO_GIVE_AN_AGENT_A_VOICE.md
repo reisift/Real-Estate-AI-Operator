@@ -1,6 +1,6 @@
 # How to give an agent a voice
 
-Voice is not a model skill and it does not go through the A/B test. One ElevenLabs key covers every employee. One gateway speaks for all of them.
+One ElevenLabs key covers the team. ElevenLabs transcribes and speaks. Claude Sonnet 5.5 handles the live conversation. Every employee has a separate Discord bot, and **nobody joins a voice channel until invited**.
 
 The employee already lives in this repo. ElevenLabs is the voice and the ear on that employee. The key and a voice ID are the whole ElevenLabs setup. Do not create an agent in the ElevenLabs app. Their "create an agent" screen picks a model and a prompt because that product is a second brain that runs inside ElevenLabs, with no Discord team and no pages from this repo. We are not using it.
 
@@ -52,19 +52,35 @@ On Fly, the gateway is already the app's `chat` machine. It connects to Discord 
 
 The bots and channels are already in [`HOW_TO_CREATE_THE_DISCORD_BOTS.md`](HOW_TO_CREATE_THE_DISCORD_BOTS.md). Voice needs **Connect** and **Speak**, which that invite already includes.
 
-The machine that runs `python -m app.gateway` needs **ffmpeg** on its PATH. The Fly image installs it. On your own computer, install ffmpeg and reopen the terminal so `ffmpeg -version` works. Run the gateway in one place. Your computer and the Fly `chat` machine both answering means every message is answered twice.
+1. Start the team with `python -m app.gateway` locally **or** run it on Fly. Don't run both. Online bots are available for text; they aren't listening to a room yet.
+2. Join any Discord voice channel the bots can access. Send the invitation **as its own text message** where you want results. The bots join the voice room you're in, whatever it's called.
+   - In `#atlas`: `Hey join me in voice`, `Can you join my voice channel?` or `Hop in VC`.
+   - In `#general`: `Roma, join me on voice`, `Atlas and Roma, jump into voice chat` or `Everyone, join me in voice`. Names and Discord mentions both work. Without a name or group, only the text channel's lead joins.
+   - Type `voice commands` for instructions without starting a call. Each invited bot confirms when connected. If voice isn't configured, it stays in text.
+3. Say “Atlas, check this property.” Then “Have Roma run comps and Diggs check our record.” Atlas owns the answer. Specialists can do written work without being in voice. “Roma, what do you think?” switches the speaker if she's invited. Invite everyone from the **same text channel or thread** if you want one shared conversation.
+4. Type `Atlas, leave voice` or `Everyone, leave voice` in the inviting channel. Repeating an invitation from the same text channel to the same connected voice room keeps your session. To move an employee, join the new voice room and invite them there. A move does not carry over unplayed audio.
 
-1. Start the team: `python -m app.gateway`. Every employee with a bot token comes up on that one process.
-2. A voice channel named after the employee is that employee's room. `Reed` for Reed, `Atlas` for Atlas, and the same for the others. They join their own room when the gateway starts and listen.
-3. You sit in that channel and talk. They hear you while you are still talking. A breath gets a small reaction (`mm-hmm`, `yeah`, `uh-huh`, `okay`). They answer when the thought is finished, a little over a second of quiet. They do not answer a sentence you are still in.
+### Choose what goes in chat
 
-If the key or the voice id is blank, they still sit in the channel. The first time you talk, that employee posts once in the matching text channel and tells you to fill `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID`. They cannot say it out loud until those are set.
+Normal answers are spoken only. To change that, say one of these commands out loud or type it in the channel or thread you invited the team from:
 
-Say training mode or roleplay to practice. While that is on, the text channel with the same name gets a `Heard:` line and the reply. Leave training and the voice conversation stops writing there. Outside training they still answer out loud. They just do not fill the text channel with it.
+- `chat copies on` also posts the team's spoken replies there.
+- `chat copies off` or `voice only` stops those copies.
+- `chat copies status` checks the setting without changing it.
 
-`join me on voice`, typed in that employee's text channel while you are in some other voice channel, moves them to the one you are in. `leave voice` in that same text channel disconnects them and they stay out. In `#general`, name them: `reed, leave voice`. A gateway restart sits them back in the channel with their name.
+The confirmation comes back the way you asked. The setting follows you across teammates invited from the same channel or thread. It resets to off when you leave the voice room or the last matching invitation ends. Other people and threads have their own setting.
 
-A phone call later does not get its own brain. Twilio would hand them the same spoken text, and they would answer through the same mouth.
+Typed questions still get written answers. Reports, files and completed background work still go to the inviting channel or thread, even if you disconnect. Turning copies off doesn't erase conversation history or cancel work.
+
+### During the conversation
+
+- One bot listens for the room, tracking each human separately. One speaks at a time. A breath doesn't trigger a filler response. The listener waits about 1.15 seconds of quiet to finalize speech; an unfinished phrase can carry into the next turn.
+- Speak to interrupt. “Wait, which dates?” gets the answer first. If you repeat “How far back are you looking?” before the answer, it stays one question. A slow answer can get a brief acknowledgment. “Say that again” repeats an answer without a new lookup. “Run it again” requests another run; charges and writes aren't replayed automatically.
+- “Atlas, stop talking” silences Atlas. “Everyone stop” quiets the room. **Stopping speech doesn't cancel work.** Someone else speaking doesn't inherit your private text thread.
+- If a bot restarts, invite it again. Another invited bot can take over listening. PostgreSQL keeps accepted assignments. Local memory mode does not survive a process restart.
+- Say `training mode` or `roleplay` to practice, then `stop training` to return. Practice has no lookup, write or delegation tools. Give the situation in practice, or check the record in an operator turn first.
+
+Only invite agents where it is appropriate to share the spoken answer with everyone in the room. Familiar assistant wake words and unrelated Loom requests are filtered, but mute your mic for a side conversation.
 
 ## 3. Slack
 

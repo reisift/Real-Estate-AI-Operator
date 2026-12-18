@@ -188,7 +188,7 @@ def main():
 
     from collections import Counter
     statuses = Counter(r.get("current_status") for r in enriched)
-    print(f"\nAcq-only status mix:")
+    print("\nAcq-only status mix:")
     for s, n in statuses.most_common():
         print(f"  {n:4}  {s}")
 

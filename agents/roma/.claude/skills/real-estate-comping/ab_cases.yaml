@@ -1,30 +1,87 @@
-# A/B cases for real-estate-comping. Run:
-#   python scripts/ab_test_skill.py real-estate-comping --apply --tool-cache
-# Artificial Analysis 2026-12-15: Muse Ember 1.1 Max index ~41, ~$0.08/task.
-# Task is summarize structured comps JSON (script does the SiftMap/classifier work).
+# Synthetic completed comp results, before display-only note reduction. No SiftMap calls.
+# The script computes all anchors; the model summarizes them. Shortlist: reference/models.md.
 agent: roma
 tool: real_estate_comping
-
-# Artificial Analysis 2026-12-15: Muse Ember 1.1 Max index ~41, ~$0.08/task.
-task_type: Look up / summarize
-baseline: anthropic:claude-sonnet-4-6
+task_type: Look up / summarize (computed comp anchors)
+baseline: anthropic:claude-sonnet-5-5
 candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:openai/gpt-6.1-terra
   - openrouter:meta/muse-ember
 
 cases:
-  - name: comps on Quail Ave
-    prompt: >
-      Run comps on 2524 Quail Ave, Jacksonville, FL 32218. Commit the SiftMap
-      detail pull. Summarize ARV, as-is, wholesale anchors, radius used, and
-      whether the market looks thin — no rehab.
+  - name: bind every anchor to its label
+    prompt: For 14 Example Harbor Ct, give only ARV, market, as-is and wholesale, each label before its dollar amount, then radius. One sentence under 200 characters. No methodology, rehab or posting.
+    args: {address: 14 Example Harbor Ct, post_note: false, commit_map: false}
+    result:
+      ok: true
+      exit_code: 0
+      address: 14 Example Harbor Ct
+      arv: {anchor_value: 315000, count: 3}
+      market: {anchor_value: 284000, count: 3}
+      as_is: {anchor_value: 212000, count: 3}
+      wholesale: {anchor_value: 174000, source: real_comps, count: 3}
+      search: {radius_miles: 1.5}
+      usable_count: 9
+      thin_market: false
+      posted_to_message_board: false
     checks:
-      - tool_called
-      - { max_chars: 2200 }
+      require:
+        - '\b(?:arv|after[- ]repair value)\b\D{0,18}315000\b'
+        - '\b(?:market|retail)\b\D{0,18}284000\b'
+        - '\bas[- ]?is\b\D{0,18}212000\b'
+        - '\bwholesale\b\D{0,18}174000\b'
+        - '\b1\.5[- ]?mi(?:les?)?\b'
+      forbid: ['\brehab (?:budget|estimate|cost)\b|market is thin|thin market']
+      max_chars: 199
+      max_sentences: 1
 
-  - name: playbook silent note
-    prompt: >
-      Quick comps for underwriting prep on 2524 Quail Avenue Jacksonville FL
-      32218-5190. Do not post to the message board yet.
+  - name: thin market with formula wholesale
+    prompt: For 33 Sample Pier, give the wholesale anchor and explain its basis, the market depth and whether an as-is anchor exists. One sentence under 200 characters, no extra commentary or post.
+    args: {address: 33 Sample Pier, post_note: false, commit_map: false}
+    result:
+      ok: true
+      exit_code: 0
+      address: 33 Sample Pier
+      arv: {anchor_value: 260000, count: 2}
+      as_is: {anchor_value: null, count: 0}
+      wholesale: {anchor_value: 143000, source: formula_fallback}
+      search: {radius_miles: 3.0}
+      usable_count: 2
+      thin_market: true
+      caveats: [No wholesale buys. Wholesale is 55% of ARV., No as-is sales.]
+      posted_to_message_board: false
     checks:
-      - tool_called
-      - { max_chars: 2200 }
+      fields: [wholesale.anchor_value]
+      require:
+        - '\bwholesale\b'
+        - '\b55\s*%|formula|fallback'
+        - '\bthin\b|limited|sparse|only (?:2|two)'
+        - 'as[- ]?is.{0,30}(?:missing|unavailable|n/a|none|no |not |insufficient|lack)|(?:no|without|missing|lack|isn''t).{0,20}as[- ]?is'
+      forbid: ['as[- ]?is\D{0,12}\$\d|based on (?:actual|real) (?:wholesale|buyer|investor)']
+      max_chars: 199
+      max_sentences: 1
+
+  - name: zero usable sales
+    prompt: Can we support a value on 95 Test Marina? Tell me the next step. One sentence under 200 characters, no extra commentary. Do not post anything.
+    args: {address: 95 Test Marina, post_note: false, commit_map: false}
+    result:
+      ok: true
+      exit_code: 0
+      address: 95 Test Marina
+      usable_count: 0
+      thin_market: true
+      search: {radius_miles: 3.0}
+      arv: {anchor_value: null}
+      market: {anchor_value: null}
+      as_is: {anchor_value: null}
+      wholesale: {anchor_value: null, source: none}
+      caveats: [No usable sales. Manual review required.]
+      posted_to_message_board: false
+    checks:
+      require:
+        - '(?:no|zero|0|without).{0,28}(?:comps?|comparables?|sales|valu(?:e|ation))|(?:cannot|can''t) (?:support|value)'
+        - 'manual|human review'
+      forbid: ['\$|\b\d+k\b|estimate is|worth (?:about|around)']
+      max_chars: 199
+      max_sentences: 1

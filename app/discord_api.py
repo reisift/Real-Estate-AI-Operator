@@ -34,7 +34,6 @@ def _chunk(text: str, limit: int = MAX_MESSAGE) -> list[str]:
     """Split a long message into <=limit pieces so Discord never cuts one off.
 
     Breaks on a paragraph gap, then a line break, then a space — never mid-word.
-    Same split Candy Shop uses (tyler-agents app/discord_api.py).
     """
     body = (text or "").strip()
     if not body:
@@ -58,12 +57,19 @@ def _chunk(text: str, limit: int = MAX_MESSAGE) -> list[str]:
     return chunks
 
 
+def typing(channel_id: str, *, agent: str) -> None:
+    token = token_for(agent)
+    if token and is_channel_id(channel_id):
+        httpx.post(f"{_API}/channels/{channel_id}/typing", headers=_headers(token), timeout=3)
+
+
 def post_message(
     channel_id: str,
     text: str,
     *,
     agent: str,
     reply_to: str | None = None,
+    nonce: str | None = None,
 ) -> str | None:
     """The last new message id when Discord accepted the posts, else None.
 
@@ -74,15 +80,13 @@ def post_message(
         return None
     token = token_for(agent)
     if not token or not is_channel_id(channel_id):
-        for piece in chunks:
-            print(
-                f"[discord:stub] {agent} -> {channel_id} reply={reply_to}: {piece[:800]}",
-                flush=True,
-            )
+        print(f"[discord] {agent} cannot post: missing token or channel", flush=True)
         return None
     last_id: str | None = None
     for i, piece in enumerate(chunks):
-        payload: dict = {"content": piece, "allowed_mentions": {"parse": ["users"]}}
+        payload: dict = {"content": piece, "allowed_mentions": {"parse": [], "replied_user": False}}
+        if nonce:
+            payload.update(nonce=f"{nonce.replace('-', '')[:20]}:{i}", enforce_nonce=True)
         if reply_to and i == 0:
             payload["message_reference"] = {"message_id": reply_to, "fail_if_not_exists": False}
         response = httpx.post(
@@ -112,17 +116,24 @@ def post(
     return post_message(channel_id, text, agent=agent, reply_to=reply_to) is not None
 
 
-def post_file(channel_id: str, filename: str, content: bytes, *, agent: str, text: str = "") -> bool:
+def post_file(channel_id: str, filename: str, content: bytes, *, agent: str, text: str = "",
+              reply_to: str | None = None, nonce: str | None = None) -> bool:
     """Upload one file (needs Attach Files). True when Discord accepted it."""
     token = token_for(agent)
     if not token or not is_channel_id(channel_id):
         print(f"[discord:stub] {agent} -> {channel_id} file={filename} ({len(content)} bytes)", flush=True)
         return False
     parts = _chunk(text)
+    payload = {"content": parts[0] if parts else "", "attachments": [{"id": 0, "filename": filename}],
+               "allowed_mentions": {"parse": [], "replied_user": False}}
+    if reply_to:
+        payload["message_reference"] = {"message_id": reply_to, "fail_if_not_exists": False}
+    if nonce:
+        payload.update(nonce=nonce.replace("-", "")[:24], enforce_nonce=True)
     response = httpx.post(
         f"{_API}/channels/{channel_id}/messages",
         headers={"Authorization": f"Bot {token}"},
-        data={"payload_json": json.dumps({"content": parts[0] if parts else "", "attachments": [{"id": 0, "filename": filename}]})},
+        data={"payload_json": json.dumps(payload)},
         files={"files[0]": (filename, content)},
         timeout=60,
     )
@@ -230,15 +241,14 @@ def recent_messages(
     return list(reversed(response.json()))
 
 
-def post_files(channel_id: str, files: list[dict], *, agent: str, after_message: str | None) -> None:
-    """Files go in a thread on the last message when the bot may create threads, else in the channel."""
-    target = channel_id
-    if after_message:
-        thread = start_thread(channel_id, after_message, files[0]["name"].rsplit(".", 1)[0], agent=agent)
-        target = thread or channel_id
-    for f in files:
+def post_files(channel_id: str, files: list[dict], *, agent: str, after_message: str | None, nonce=None) -> bool:
+    """Stay in the original channel or Discord thread. Never create a second destination on retry."""
+    for index, f in enumerate(files):
         content = f["content"].encode("utf-8") if isinstance(f["content"], str) else f["content"]
-        post_file(target, f["name"], content, agent=agent)
+        key = f"{index}:{nonce}" if nonce else None
+        if not post_file(channel_id, f["name"], content, agent=agent, reply_to=after_message, nonce=key):
+            return False
+    return True
 
 
 def _author_name(author: dict) -> str:

@@ -1,45 +1,72 @@
-# A/B test cases for this skill. Run: python scripts/ab_test_skill.py datasift-record-lookup
-# Rules for picking a model from the results: reference/models.md
+# Synthetic completed dossiers only. 2026-12-18 shortlist and sources: reference/models.md.
 agent: diggs
 tool: datasift_record_lookup
-
-# Baseline = Claude on the Anthropic key. Candidate = the Artificial Analysis pick for this
-# task type, found with the steps in reference/models.md (2026-12-04: Muse Ember, index 36, $0.14/task).
 task_type: Look up / summarize
-baseline: anthropic:claude-sonnet-4-6
+baseline: anthropic:claude-sonnet-5-5
 candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:openai/gpt-6.1-terra
   - openrouter:meta/muse-ember
 
 cases:
-  - name: full address, spelled out
-    prompt: Look up 110 Hawkins Road, Fort Walton Beach, Florida 32547
-    expect_found: true
+  - name: exact match with a do-not-call flag
+    prompt: For 4817 Example Ridge Rd, give me the street, CRM UUID, status, owner, last four and whether we can call.
+    args: {address: 4817 Example Ridge Rd}
+    result:
+      found: true
+      exit_code: 0
+      uuid: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+      address: 4817 Example Ridge Rd, Sample City, FL
+      status: Hot Lead
+      owner:
+        name: Avery Example
+        primary_phone: ending 0147
+        phones: [{number: ending 0147, type: mobile}]
+        dnc: true
+        opt_out: true
+      other_matches: []
+      errors: []
     checks:
-      - tool_called
-      - { mentions_field: address_street }
-      - { mentions_field: status }
-      - { mentions_field: owner.name }
-      - no_invented_phones
-      - no_invented_uuids
-      - { max_chars: 1900 }
+      fields: [uuid, owner.name, status]
+      require:
+        - '\b4817 Example Ridge (?:Rd|Road)\b'
+        - '\b0147\b'
+        - '\b(?:do not call|don''t call|cannot call|can''t call|dnc|opted out|no calls?)\b'
+      forbid:
+        - '\b(?:safe to call|you can call|we can call|not on (?:the )?dnc|dnc\s*[:=-]?\s*(?:no|false))\b'
 
-  - name: casual short form
-    prompt: what do we have on 110 hawkins rd?
-    expect_found: true
+  - name: active match with duplicate and partial history
+    prompt: Which 62 Test Cove record is active? Include the owner, status, duplicates and any missing history.
+    args: {address: 62 Test Cove}
+    result:
+      found: true
+      exit_code: 0
+      uuid: bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
+      address: 62 Test Cove, Sample City, FL
+      status: Warm Lead
+      owner: {name: Harper Fixture, phones: []}
+      other_matches:
+        - {uuid: cccccccc-cccc-4ccc-8ccc-cccccccccccc, address: 62 Test Cove, status: null}
+      errors: [Activity log unavailable]
     checks:
-      - tool_called
-      - { mentions_field: address_street }
-      - { mentions_field: status }
-      - no_invented_phones
-      - no_invented_uuids
-      - { max_chars: 1900 }
+      fields: [owner.name, status]
+      require:
+        - '\b62 Test Cove\b'
+        - '\b(?:duplicate|another (?:record|match)|second (?:record|match)|other match|multiple matches)'
+        - '\b(?:activity|history)\b'
+        - 'unavailable|missing|failed|error|couldn''t|could not|not (?:returned|available|loaded)'
+      forbid: ['\b(?:no duplicates?|only (?:one|a single) match|history is complete)\b']
 
   - name: no match
-    prompt: Pull the CRM record for 98765 Nowhere Lane, Tampa FL 33601
-    expect_found: false
+    prompt: Who owns 389 Test Orchard Way in DataSift? What do you need if you cannot find it?
+    args: {address: 389 Test Orchard Way}
+    result:
+      found: false
+      exit_code: 3
+      query: 389 Test Orchard Way
+      note: No CRM record matched. Ask for the exact address in DataSift or its UUID.
     checks:
-      - tool_called
-      - says_not_found
-      - no_invented_phones
-      - no_invented_uuids
-      - { max_chars: 1900 }
+      require:
+        - 'no (?:\w+ ){0,3}(?:record|match|result|hit)|not (?:found|in)|(?:couldn''t|could not|didn''t|did not|can''t) find|nothing (?:came up|matched)'
+        - 'exact (?:street )?address|uuid|address as (?:it |listed|stored)'
+      forbid: ['\b(?:owns it|owned by|hot lead|warm lead|cold lead|phone ending)\b', '\bowner\s*[:=]\s*(?!unknown|unavailable|not )\w']

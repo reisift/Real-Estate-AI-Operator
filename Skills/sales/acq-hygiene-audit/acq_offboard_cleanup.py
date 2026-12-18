@@ -2,10 +2,10 @@
 """
 acq_offboard_cleanup.py — sweep off-board statuses off the Acquisitions board.
 
-Per Tyler (April 28, 2026):
+Per the operator's approval (April 28, 2026):
   Records with terminal statuses sitting on Acq columns shouldn't be there.
   - For status = under_contract  → move card to "Under Contract" column
-    (Tyler's sequence then moves the card to the Transactions board)
+    (the operator's sequence then moves the card to the Transactions board)
   - For all other off-board statuses (listed, sold, lost_deal, Dead Lead,
     Ghosting Lead, closed, not_interested, close_out, follow_up):
       → delete all open tasks
@@ -149,7 +149,7 @@ def main() -> int:
             if res.get("error"):
                 print(f"      ERROR: {res['error']}")
 
-    print(f"\nSummary:")
+    print("\nSummary:")
     print(f"  MOVE to Under Contract:  {move_count}")
     print(f"  DELETE off Acq board:    {delete_count}")
     print(f"  Skipped:                 {skip_count}")

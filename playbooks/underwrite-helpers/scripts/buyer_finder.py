@@ -10,7 +10,7 @@ What this module does:
        - acquisition side: Flipper | Wholesaler | Wholetailer
        - sell side:        Investor End-Buyer | Wholesale Buyer (kept only
                            if the buyer-name passes _looks_like_entity())
-  4. Applies Tyler's portfolio filter on top:
+  4. Applies the operator's portfolio filter on top:
        - total_properties > 3 AND last_sale_date within 6 months
            → ACTIVE_PORTFOLIO   (they're buying right now)
        - total_properties > 3 AND last_sale_date older than 6 months
@@ -18,7 +18,7 @@ What this module does:
        - otherwise             → no portfolio tag (regular classification wins)
   5. Aggregates by entity, ranks, and tiers for dispositions outreach
 
-Tyler's rule (verbatim from the April 2026 pipeline-refactor conversation):
+Operator rule (verbatim from the April 2026 pipeline-refactor conversation):
   "owner owns more than three or five properties, last sale date was
    within the last six months. That would mean that they bought a
    property recently and they own other properties, which signifies
@@ -31,11 +31,10 @@ from __future__ import annotations
 
 import sys
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from statistics import median
-from typing import Any, Optional
+from typing import Optional
 
 
 # ---------- path bootstrap so Shared/clients/siftmap_api.py imports cleanly ----
@@ -50,7 +49,7 @@ if str(_SHARED_CLIENTS) not in sys.path:
 # Tunables — all knobs live here so they're easy to find when calibrating.
 # ==============================================================================
 
-PORTFOLIO_MIN_PROPERTIES = 3           # Tyler's rule: strictly more than 3
+PORTFOLIO_MIN_PROPERTIES = 3           # Operator rule: strictly more than 3
 PORTFOLIO_RECENT_DAYS    = 183         # "within the last 6 months"
 SWEEP_WINDOW_MONTHS      = 6           # how far back the txn sweep reaches
 
@@ -130,7 +129,7 @@ def classify_portfolio(
     now: Optional[datetime] = None,
 ) -> Optional[str]:
     """
-    Tyler's portfolio-buyer filter.
+    the operator's portfolio-buyer filter.
 
     Returns:
         "ACTIVE_PORTFOLIO"   — owns >3 properties AND bought in last 6 months
@@ -426,7 +425,6 @@ def _aggregate_and_rank(raw: list[dict], *, now: datetime) -> list[dict]:
 def _assign_tier(row: dict) -> str:
     deals   = row["deal_count"]
     port    = row.get("portfolio_size") or 0
-    cash    = row.get("cash_ratio") or 0.0
     tag     = row.get("portfolio_tag")
 
     # Active portfolio buyers always promote to at least Tier 2, even on 1 deal

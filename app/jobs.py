@@ -1,25 +1,21 @@
-"""Background skill jobs — conversation stays open while a slow skill runs.
-
-Fast account reads stay on the turn (see `_FAST_ACCOUNT_ACTIONS`). Slow or
-expensive pulls enqueue `skill_job` on the bus. The worker runs the tool,
-posts a **human** answer to Discord/Slack, and leaves a voice nudge with that
-same answer — never the skill name or raw JSON.
-"""
+"""Written, scoped assignments. Jobs return findings; only the owner can publish."""
 from __future__ import annotations
 
 import hashlib
 import json
-import threading
-import time
+import re
 from typing import Any
 
-from . import bus, chat, skills, state
+from . import privacy, skills
 from .registry import Agent
+
+MAX_BRANCHES = 8
 
 # Tools that must stay on the turn (fast, conversational). Everything with a
 # skill folder goes to the background — except fast datasift_account reads.
 _INLINE = frozenset({
     "hand_off",
+    "delegate",
     "update_brain",
     "brain_search",
     "brain_list",
@@ -29,6 +25,7 @@ _INLINE = frozenset({
 
 # Probe/check actions: run on the turn so voice/text get an answer immediately.
 _FAST_ACCOUNT_ACTIONS = frozenset({
+    "help",
     "me",
     "usage",
     "usage-history",
@@ -74,6 +71,8 @@ _FAST_ACCOUNT_ACTIONS = frozenset({
     "map-find",
     "map-autocomplete",
     "map-search",
+    "market-finder",
+    "sold-properties",
     "api-search",
 })
 
@@ -91,12 +90,15 @@ _OUTCOME = {
     "card-history": "when the card moved",
     "siftline": "SiftLine boards",
     "record-count": "the record count",
+    "records": "matching account records",
     "preset-count": "how many records are in that preset",
     "preset-counts": "preset counts",
     "preset-records": "records in that preset",
     "lists": "lists",
     "tags": "tags",
     "map-search": "the SiftMap search",
+    "market-finder": "Market Finder",
+    "sold-properties": "Sold Properties",
     "map-filter-search": "that saved SiftMap filter",
     "map-find": "that address on SiftMap",
     "map-detail": "full SiftMap details",
@@ -111,14 +113,12 @@ _OUTCOME = {
     "rehab_estimator": "the rehab estimate",
 }
 
-# Long pulls. One "checking…" line, then the answer. No 12s Discord tick.
-_QUIET = frozenset({"real_estate_comping", "rehab_estimator"})
-
-_PULSE_SECS = 12.0
-_DEDUPE_SECS = 45.0
-_QUIET_DEDUPE_SECS = 180.0
-_POST_AGAIN_SECS = 600.0
-_NUDGE_CHARS = 700
+_LONG_READS = {"market-finder", "sold-properties", "map-search", "map-find"}
+_READS = _FAST_ACCOUNT_ACTIONS | {"records", "preset-counts", "preset-records", "map-filter-search"}
+_ESTIMATES = {
+    "real_estate_comping": re.compile(r"\b(?:comps?|comping|arv)\b"),
+    "rehab_estimator": re.compile(r"\b(?:rehab|renovation|scope of work|sow|repair estimate)\b"),
+}
 
 
 def outcome_label(tool: skills.Tool | None, args: dict | None = None) -> str:
@@ -148,9 +148,9 @@ def is_background_tool(tool: skills.Tool | None, args: dict | None = None) -> bo
         return False
     if tool.name == "datasift_account":
         action = str((args or {}).get("action") or "").strip()
-        if action in _FAST_ACCOUNT_ACTIONS:
+        if action in _FAST_ACCOUNT_ACTIONS and action not in _LONG_READS and not args.get("commit") and not args.get("confirm"):
             return False
-        # Writes with commit, skip-trace, big map pulls, bulk lists → background.
+        # Multi-request searches and metered pulls leave the interactive lane.
         return True
     return True
 
@@ -164,113 +164,142 @@ def _args_key(agent_name: str, tool_name: str, args: dict) -> str:
     return hashlib.sha1(raw.encode()).hexdigest()[:20]
 
 
-def mute_posts(agent_name: str, seconds: float = 90.0) -> None:
-    """Stop already-running skills from dumping another block after the operator says stop."""
-    state.put(f"skill_post_mute:{agent_name}", {"until": time.time() + seconds})
+def scoped_args(tool: skills.Tool, args: dict, *, delegated: bool) -> dict:
+    """Enforce at both dispatch and execution. A model cannot grant its own approval."""
+    args = dict(args)
+    if tool.name == "datasift_account" and (args.get("commit") or args.get("confirm")):
+        raise ValueError("Shared account access can read and preview only. No CRM change was sent.")
+    if not delegated:
+        return args
+    if any(args.get(k) for k in ("commit", "confirm", "commit_map")):
+        raise ValueError("That needs the operator's direct approval; no action taken.")
+    if tool.name == "datasift_account":
+        if not isinstance(args.get("action"), str) or args["action"] not in _READS:
+            raise ValueError("Delegate a named unmetered read, or use read_objective for a multi-step investigation.")
+        values = args.get("args") or {}
+        if isinstance(values, str):
+            values = json.loads(values)
+        if (set(args) - {"action", "args"} or not isinstance(values, dict)
+                or {"action", "commit", "confirm", "detail_opens_per_pull"} & set(values)):
+            raise ValueError("Only named read inputs are allowed. No permission overrides.")
+    elif tool.name in _ESTIMATES:
+        args.update(post_note=False, commit_note=False, commit_map=False)
+    elif tool.name not in {"doors_to_deal", "lead_management_kpi_qa", "datasift_record_lookup"}:
+        raise ValueError("No delegated read policy for this tool.")
+    if tool.name == "datasift_record_lookup" and not (args.get("address") or args.get("uuid")):
+        raise ValueError("Missing address or record ID for the lookup.")
+    if tool.name == "doors_to_deal" and not (args.get("county") and args.get("state")):
+        raise ValueError("Missing county or state for this assignment.")
+    for field in tool.schema.get("input_schema", {}).get("required", []):
+        if not args.get(field):
+            raise ValueError(f"Missing {field} for {tool.name}.")
+    return args
 
 
-def posts_muted(agent_name: str) -> bool:
-    raw = state.get(f"skill_post_mute:{agent_name}")
-    return isinstance(raw, dict) and time.time() < float(raw.get("until") or 0)
+def approvals(payload: dict, args: dict, tool_name: str) -> list[str]:
+    """Derive grants from the authenticated operator turn, never tool input or a teammate's request."""
+    if not payload.get("operator_id") or any(payload.get(k) for k in (
+        "internal", "delegated", "handed_off_by", "rerun", "correction", "practice_id",
+    )):
+        return []
+    text = " ".join(str(payload.get("text") or "").replace("’", "'").casefold().split())
+    if re.search(r"\b(?:no|not|never|don't|dont|without|should|would|if|unless|avoid|except|maybe|might|"
+                 r"preview|example|explain|how to|how do|how can|what happens|what does|could we)\b", text):
+        return []
+    # Don't infer which report to publish or expand a partial address to a different city.
+    named = [name for name, pattern in _ESTIMATES.items() if pattern.search(text)]
+    address = " ".join(re.findall(r"\w+", str(args.get("address") or "").casefold()))
+    request = " ".join(re.findall(r"\w+", text))
+    if (named != [tool_name] or not re.match(r"\d+\w* \w", address)
+            or f" {address} " not in f" {request} "):
+        return []
+    grants = []
+    if re.search(r"\b(?:post|put|write|save) (?:it |that |the |this |a |my |your |comps? |rehab |"
+                 r"report |summary |estimate |results? |on |to |record |message )*(?:board|note)\b", text):
+        grants.append("post_note")
+    if re.search(r"\b(?:i (?:approve|authorize)|use|spend) (?:the |my |our )?(?:property usage|siftmap usage|credits)\b", text):
+        grants.append("commit_map")
+    return grants
 
 
-def enqueue_skill(
-    agent: Agent,
-    tool: skills.Tool,
-    args: dict,
-    *,
-    channel_id: str,
-    reply_to: str | None = None,
-    source: str = "voice",
-    ask: str = "",
-) -> dict:
-    """Queue a skill on the worker. Returns the bus task row (has id).
-
-    Same agent+tool+args within ~45s reuses the open job so a cut/retry does not
-    spam duplicate pulls.
-    """
-    if posts_muted(agent.name):
-        print(f"[jobs] muted {tool.name} for {agent.name}", flush=True)
-        return {"id": "", "muted": True}
-    args = dict(args or {})
-    window = _QUIET_DEDUPE_SECS if tool.name in _QUIET else _DEDUPE_SECS
-    dedupe = f"skill_job_dedupe:{agent.name}:{_args_key(agent.name, tool.name, args)}"
-    prior = state.get(dedupe)
-    if isinstance(prior, dict):
-        age = time.time() - float(prior.get("ts") or 0)
-        job_id = str(prior.get("id") or "")
-        if job_id and age < window:
-            print(
-                f"[jobs] dedupe {tool.name} for {agent.name} → existing {job_id[:8]} ({age:.0f}s old)",
-                flush=True,
-            )
-            return {"id": job_id, "deduped": True}
-    task = bus.enqueue(
-        target_agent=agent.name,
-        task_type="skill_job",
-        payload={
-            "tool": tool.name,
-            "skill": tool.skill,
-            "args": args,
-            "ask": (ask or "")[:800],
-            "channel_id": channel_id,
-            "reply_to": reply_to or "",
-            "source": source,
-        },
-        source=source,
-        slack_channel=channel_id or None,
-        slack_thread=reply_to or None,
-        priority=50,
+def branch(agent: Agent, tool: skills.Tool, args: dict, ask: str, *, delegated=False, expected="", operator=None) -> dict:
+    inputs = scoped_args(tool, args, delegated=delegated)
+    grants = approvals(operator or {}, inputs, tool.name) if tool.name in _ESTIMATES and not delegated else []
+    # Never replay an estimate, reported write or metered detail after a lost worker.
+    safe = tool.name in {"datasift_record_lookup", "doors_to_deal"} or (
+        tool.name == "datasift_account" and inputs.get("action") in _READS
+        and not inputs.get("commit") and not inputs.get("confirm")
     )
-    job_id = str(task.get("id") or "")
-    state.put(dedupe, {"id": job_id, "ts": time.time()})
-    return task
-
-
-def started_result(tool: skills.Tool, task: dict, args: dict | None = None) -> str:
-    """Tool-result JSON the model sees so it can keep talking without waiting."""
-    label = outcome_label(tool, args)
-    job_id = str(task.get("id") or "")
-    reused = bool(task.get("deduped"))
-    return json.dumps(
-        {
-            "ok": True,
-            "background": True,
-            "job_id": job_id,
-            "deduped": reused,
-            "outcome": label,
-            "message": (
-                f"Already pulling {label} (job {job_id[:8]}). "
-                if reused
-                else f"Started pulling {label} (job {job_id[:8]}). "
-            )
-            + (
-                "Tell the operator what you are checking in plain words — never the skill name. "
-                "Keep talking. Do not start the same pull again. "
-                "You will get the answer back in chat and as a spoken update; then answer their question."
-            ),
-        },
-        default=str,
+    return dict(
+        target_agent=agent.name, task_type="skill_job", retry_key=_args_key(agent.name, tool.name, inputs),
+        payload=dict(tool=tool.name, skill=tool.skill, args=inputs, text=ask, expected=expected,
+                     safe_retry=safe, delegated=delegated, approvals=grants),
     )
 
 
-def _nudge(agent_name: str, text: str) -> None:
-    """Gateway picks this up and speaks it when the agent is idle in voice."""
-    state.put(
-        f"voice_nudge:{agent_name}",
-        {"text": (text or "").strip()[:_NUDGE_CHARS], "ts": time.time()},
+def analysis(agent: str, request: str, inputs: dict, expected: str) -> dict:
+    return dict(
+        target_agent=agent, task_type="specialist",
+        retry_key=_args_key(agent, "analysis", {"request": request, "inputs": inputs}),
+        payload=dict(text=request, inputs=inputs, expected=expected, safe_retry=True, delegated=True),
     )
 
 
-def take_nudge(agent_name: str) -> str:
-    """Pop one pending spoken update, or empty."""
-    key = f"voice_nudge:{agent_name}"
-    raw = state.get(key)
-    if not isinstance(raw, dict):
-        return ""
-    text = str(raw.get("text") or "").strip()
-    state.put(key, {})
-    return text
+def investigation(agent: str, request: str, inputs: dict, expected: str) -> dict:
+    """A private controller, not a transfer, a preselected tool, or a grant of authority."""
+    from . import objectives
+
+    objective = objectives.contract(request, expected=expected, private=True)
+    if inputs.get("board") and "board" in objective["required_data"]:
+        objective["board"] = str(inputs["board"]).strip()
+    return dict(
+        target_agent=agent, task_type="read_objective",
+        retry_key=_args_key(agent, "read_objective", {"request": request, "inputs": inputs, "expected": expected}),
+        payload=dict(text=request, inputs=inputs, expected=expected, objective=objective,
+                     safe_retry=True, delegated=True, read_only=True),
+    )
+
+
+def neighborhood_pick(child: dict) -> dict | None:
+    """Save only a direct, single-name autocomplete. A county-wide total isn't a picker."""
+    data = child.get("payload") or {}
+    call = data.get("args") or {}
+    evidence = (child.get("result") or {}).get("evidence") or {}
+    if (data.get("delegated") or data.get("tool") != "datasift_account"
+            or not isinstance(call, dict) or call.get("action") != "map-search"
+            or not isinstance(evidence, dict) or not evidence.get("ok")):
+        return None
+    facts = evidence.get("facts")
+    result = facts.get("result") if isinstance(facts, dict) else None
+    if not isinstance(result, dict) or "total" in result:
+        return None
+    typed, choices = result.get("typed"), result.get("neighborhoods")
+    if (not isinstance(typed, list) or len(typed) != 1 or not isinstance(choices, list)
+            or not choices or not all(isinstance(name, str) and name.strip() for name in choices)):
+        return None
+    # An old or incomplete checkpoint must not fail delivery or drop filters.
+    try:
+        args = call.get("args")
+        if isinstance(args, str):
+            args = json.loads(args)
+        query = args.get("query") if isinstance(args, dict) else None
+        if isinstance(query, str):
+            query = json.loads(query)
+    except ValueError:
+        return None
+    if not isinstance(query, dict):
+        return None
+    # Mirror map_search's optional "ask" wrapper without overwriting any other filters.
+    ask = query.get("ask")
+    query = {**ask, **query} if isinstance(ask, dict) else query.copy()
+    query.pop("ask", None)
+    if query.get("filters") is not None and not isinstance(query["filters"], dict):
+        return None
+    query["filters"] = dict(query.get("filters") or {})
+    for part in (query, query["filters"]):
+        part.pop("neighborhood", None)
+        part.pop("neighborhoods", None)
+    return {"choices": choices, "args": {**args, "query": query}}
 
 
 def _summarize(
@@ -280,9 +309,9 @@ def _summarize(
     label: str,
     raw: str,
     is_error: bool,
-) -> str:
+) -> tuple[str, dict]:
     """Turn tool JSON into a short business answer for text + voice."""
-    from . import llm
+    from . import llm, spend
 
     ask = (ask or "").strip() or f"What did we learn from {label}?"
     clipped = raw if len(raw) <= 6000 else raw[:6000] + " …[truncated]"
@@ -298,6 +327,7 @@ def _summarize(
         f"You looked up: {label}\n"
         f"{'The lookup failed.' if is_error else 'Here is what came back:'}\n{clipped}"
     )
+    usage: dict = {}
     try:
         specs = [agent.model_spec]
         response = llm.complete_with_fallback(
@@ -310,119 +340,58 @@ def _summarize(
         text = "\n".join(
             b.get("text") or "" for b in response.content if b.get("type") == "text"
         ).strip()
+        usage = response.usage()
+        if response.failed:
+            usage["failed_attempts"] = spend.billable(response.failed)
         if text:
-            return text
+            return text, usage
     except Exception as exc:  # noqa: BLE001 — never leave them with raw JSON
-        print(f"[jobs] summarize failed: {type(exc).__name__}: {exc}", flush=True)
+        print(f"[jobs] summarize failed: {type(exc).__name__}", flush=True)
+        if isinstance(exc, llm.LLMError):
+            usage = {"failed_attempts": spend.attempts(exc, agent.name)}
     if is_error:
-        return f"I hit a snag checking {label}. {clipped[:280]}"
-    return f"Got {label} back — check the details I posted. {clipped[:200]}"
+        return f"I couldn't verify {label}.", usage
+    return f"I got {label} back but couldn't summarize it.", usage
 
 
 def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
-    """Worker entry: run the tool, post a human answer, nudge voice."""
-    from . import privacy
-
+    """A result is evidence, never an announcement or an instruction."""
     tool_name = str(payload.get("tool") or "")
     skill = str(payload.get("skill") or "")
-    args = dict(payload.get("args") or {})
-    ask = str(payload.get("ask") or "")
-    channel = str(payload.get("channel_id") or "")
-    reply_to = str(payload.get("reply_to") or "") or None
     tools = {t.name: t for t in skills.tools_for(agent)}
     tool = tools.get(tool_name)
-    if tool is None:
-        msg = f"{agent.label}: I couldn't run that lookup — tool missing."
-        if channel:
-            chat.post_message(channel, msg, agent=agent.name, reply_to=reply_to)
-        return {"ok": False, "error": msg}
-
-    label = outcome_label(tool, args)
-    if channel:
-        chat.post_message(
-            channel,
-            f"{agent.label}: checking **{label}** — I'll answer here when it's ready.",
-            agent=agent.name,
-            reply_to=reply_to,
-        )
-    _nudge(agent.name, f"Checking {label}. Hang on a second.")
-
-    stop = threading.Event()
-    if tool_name not in _QUIET:
-        def pulse() -> None:
-            n = 0
-            while not stop.wait(_PULSE_SECS):
-                n += 1
-                line = f"{agent.label}: still on **{label}**… ({n * int(_PULSE_SECS)}s)"
-                if channel:
-                    chat.post_message(channel, line, agent=agent.name)
-                if n in (1, 3, 6):
-                    _nudge(agent.name, f"Still working on {label}.")
-
-        thread = threading.Thread(target=pulse, name=f"pulse-{tool_name}", daemon=True)
-        thread.start()
-    attachments: list[dict] = []
+    if tool is None or skill != tool.skill:
+        return {"ok": False, "error": f"{agent.label} no longer has that skill installed and routed."}
+    if payload.get("read_only") and tool.name != "datasift_account":
+        return {"ok": False, "error": "Private investigations can only use unmetered account reads."}
+    delegated = bool(payload.get("delegated") or payload.get("read_only"))
     try:
-        out, is_error = skills.run_tool(tool, args, attachments)
-    finally:
-        stop.set()
-
-    answer = _summarize(agent, ask=ask, label=label, raw=out, is_error=is_error)
-    answer = privacy.mask_phones(answer)
-    if posts_muted(agent.name):
-        print(f"[jobs] drop post {tool_name} for {agent.name} — operator said stop", flush=True)
-        return {
-            "ok": not is_error,
-            "tool": tool_name,
-            "skill": skill,
-            "outcome": label,
-            "answer": answer,
-            "error": is_error,
-            "muted": True,
-        }
-    posted_key = f"skill_posted:{agent.name}:{tool_name}:{_args_key(agent.name, tool_name, args)}"
-    already = state.get(posted_key)
-    repeat = (
-        isinstance(already, dict)
-        and time.time() - float(already.get("ts") or 0) < _POST_AGAIN_SECS
-        and tool_name in _QUIET
-    )
-    if channel and repeat:
-        chat.post_message(
-            channel,
-            f"{agent.label}: that's already on the message board.",
-            agent=agent.name,
-            reply_to=reply_to,
-        )
-        return {
-            "ok": not is_error,
-            "tool": tool_name,
-            "skill": skill,
-            "outcome": label,
-            "answer": answer,
-            "error": is_error,
-            "repeat": True,
-        }
-    if channel:
-        chat.post_message(channel, f"{agent.label}: {answer}"[:1900], agent=agent.name, reply_to=reply_to)
-        for item in attachments:
-            text = item.get("text")
-            if text:
-                remaining = privacy.mask_phones(text)
-                while remaining:
-                    chat.post_message(channel, remaining[:1900], agent=agent.name)
-                    remaining = remaining[1900:]
-            file = item.get("file") or {}
-            if file.get("content"):
-                chat.post_files(channel, [file], agent=agent.name)
-        if tool_name in _QUIET and not is_error:
-            state.put(posted_key, {"ts": time.time()})
-    _nudge(agent.name, answer if not is_error else f"Hit a snag on {label}. {answer}"[:_NUDGE_CHARS])
-    return {
-        "ok": not is_error,
-        "tool": tool_name,
-        "skill": skill,
-        "outcome": label,
-        "answer": answer,
-        "error": is_error,
-    }
+        args = scoped_args(tool, payload.get("args") or {}, delegated=delegated)
+    except ValueError as exc:
+        return {"ok": False, "source": tool_name, "error": str(exc)}
+    if tool_name in _ESTIMATES:
+        # Recheck the saved direct request against the actual job inputs. A delegated
+        # instruction, an earlier grant or a changed tool/address cannot authorize a post.
+        request = {"operator_id": payload.get("operator_id"), "text": payload.get("text"), "delegated": delegated}
+        grants = set(payload.get("approvals") or []) & set(approvals(request, args, tool_name))
+        if "post_note" not in grants:
+            args.update(post_note=False, commit_note=False)
+        if args.get("commit_map") and "commit_map" not in grants:
+            return {"ok": False, "source": tool_name, "error": "No direct property usage approval for this address."}
+    label = outcome_label(tool, args)
+    attachments: list[dict] = []
+    out, is_error = skills.run_tool(tool, args, attachments, private=delegated)
+    try:
+        facts = json.loads(out)
+    except ValueError:  # A long result may have been clipped to the prompt budget.
+        facts = out
+    result = dict(ok=not is_error, source=label, tool=tool_name, skill=skill,
+                  facts=privacy.mask_phones(facts), attachments=privacy.mask_phones(attachments))
+    if is_error:
+        reason = facts.get("error") if isinstance(facts, dict) else None
+        result["error"] = str(reason or f"No verified result for {label}.")[:300]
+    # Legacy jobs already in the queue have no waiting owner to synthesize their answer.
+    if not payload.get("owner"):
+        answer, usage = _summarize(agent, ask=payload.get("ask", ""), label=label, raw=out, is_error=is_error)
+        result.update(answer=privacy.mask_phones(answer), usage=usage)
+    return result

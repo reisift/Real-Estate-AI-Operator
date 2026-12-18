@@ -6,7 +6,7 @@ Scans every record on the Lead Management SiftLine board, checks status vs.
 phase vs. task, classifies each into auto-fix / review-needed / no-action,
 and outputs a CSV + summary.
 
-Does NOT write to DataSift. Approval gate is handled by Tyler reviewing
+Does NOT write to DataSift. Approval gate is handled by the operator reviewing
 the summary before the (separate) execute step runs.
 
 Usage:
@@ -382,7 +382,7 @@ def run_audit(
     crm = CRMClient(throttle=throttle)
     cf  = CRMFilters(account=account)
 
-    print(f"Resolving LM board columns…")
+    print("Resolving LM board columns…")
     all_columns = list_lm_columns(account=account)
     all_columns = [c for c in all_columns if c.get("title")]
     all_columns.sort(key=lambda c: c.get("order", 0))
@@ -497,7 +497,7 @@ def print_summary(findings: list[dict], csv_path: Path) -> None:
         print(f"  {issue:20s} {by_issue[issue]}")
 
     print(f"\nCSV saved to: {csv_path}")
-    print("\nNext step: review the CSV, then run the executor with Tyler's approval.")
+    print("\nNext step: review the CSV, then run the executor with the operator's approval.")
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────

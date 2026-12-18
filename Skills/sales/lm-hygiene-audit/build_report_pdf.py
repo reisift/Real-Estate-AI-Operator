@@ -13,17 +13,16 @@ FCRE brand palette (from existing underwriting reports):
   Mid gray:        #7f8c8d
 """
 from __future__ import annotations
-from datetime import date
 from pathlib import Path
 
 from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.units import inch
 from reportlab.lib.colors import HexColor, white
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT
+from reportlab.lib.enums import TA_LEFT
 from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, PageBreak,
-    Table, TableStyle, KeepTogether
+    Table, TableStyle
 )
 
 # ── Brand palette ─────────────────────────────────────────────────────────────
@@ -317,7 +316,7 @@ def build():
     s.append(section_header("What We Fixed — Audit by Audit", color=NAVY))
     s.append(Spacer(1, 12))
     s.append(Paragraph(
-        "The cleanup ran phase-by-phase per Tyler's QC priority order. Each audit produced a CSV trail and "
+        "The cleanup ran phase-by-phase per the operator's QC priority order. Each audit produced a CSV trail and "
         "an explicit approval gate before any writes hit the API.",
         S_BODY))
 
@@ -365,7 +364,7 @@ def build():
     s.append(bordered_table(cold_data, col_widths=[3.0*inch, 0.7*inch, 3.3*inch], font_size=9))
     s.append(Spacer(1, 10))
     s.append(Paragraph("After cleanup: <b>395 records</b> remained in Cold, all properly statused with COLD "
-                       "Follow-Up tasks. Tyler's SiftLine sequences automatically updated statuses (e.g., "
+                       "Follow-Up tasks. The operator's SiftLine sequences automatically updated statuses (e.g., "
                        "<b>listed → lost_deal</b>) and removed cards from the active board when they landed "
                        "on terminal columns — exactly as designed.", S_BODY))
 
@@ -418,7 +417,7 @@ def build():
         ("14",  "→ Terminals",       GRAY),
     ], col_width=1.7*inch))
     s.append(Spacer(1, 12))
-    s.append(Paragraph("Tyler's SiftLine sequences then auto-removed cards from the LM board when they "
+    s.append(Paragraph("The operator's SiftLine sequences then auto-removed cards from the LM board when they "
                        "landed on terminal columns (Lost Deal, Ghosting, Not Interested), keeping the "
                        "active board clean.", S_BODY))
 
@@ -522,7 +521,7 @@ def build():
 
     s.append(Paragraph("Sending records back to LM &nbsp;—  the Acq → LM bypass pattern", S_H2))
     s.append(Paragraph(
-        "Tyler has a <b>Send Back to Lead Management</b> column on Acq with a sequence that routes records "
+        "The operator has a <b>Send Back to Lead Management</b> column on Acq with a sequence that routes records "
         "into LM's Needs Review column for re-triage. For the QA cleanup, we chose a faster pattern: "
         "<b>delete the Acq card directly + create a fresh LM card in the temp-appropriate column</b> "
         "(with the right Cold / Warm / Hot Follow-Up task auto-assigned to Jay). This avoids landing in "
@@ -644,7 +643,7 @@ def build():
     next_data = [
         ["Stream",                                 "Why it matters"],
         ["AI Score Enrichment (account-wide)",
-         "DataFlik IDs are now stamped on 1,046 records across LM + Acq. Tyler runs the SiftMap UI bulk "
+         "DataFlik IDs are now stamped on 1,046 records across LM + Acq. The operator runs the SiftMap UI bulk "
          "filter+download to populate AI scores via the SiftMap → CRM sync. Feeds Layer 2."],
         ["Layer 2: Temperature Audit",
          "With AI scores in place, audit Cold/Warm/Hot leads (LM and Acq) to recommend demotions/promotions "

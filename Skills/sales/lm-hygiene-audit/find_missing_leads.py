@@ -218,7 +218,7 @@ def main():
     OUT_JSON.write_text(json.dumps(sortable, indent=2))
 
     # Stats
-    print(f"\nMissing records summary:")
+    print("\nMissing records summary:")
     print(f"  Total missing:                    {len(missing)}")
     print(f"  Successfully extracted:           {len(sortable)}")
     print(f"  With Date New Lead:               {sum(1 for r in sortable if r.get('date_new_lead'))}")
@@ -228,7 +228,7 @@ def main():
     # Quick status mix
     from collections import Counter
     statuses = Counter(r.get("current_status") for r in sortable)
-    print(f"\nCurrent status mix of missing leads:")
+    print("\nCurrent status mix of missing leads:")
     for s, n in statuses.most_common():
         print(f"  {n:4}  {s}")
 

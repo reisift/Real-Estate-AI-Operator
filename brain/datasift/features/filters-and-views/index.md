@@ -33,6 +33,9 @@ Filters answer "who do I work today?" Save one as a **preset** and it's there to
 - A preset that uses a status keeps the old name if you rename the status. Edit the preset too.
 - Exclude Do Not Market and recently sold from every marketing filter.
 
+## For the AI team
+A preset is how a company saves "who do I call today." `filter-presets` and `filter-preset` read `/api/internal/filter-preset/`. `preset-count` compiles that filter (`POST .../compile/`) and counts records. `preset-records` lists them. `check-filter` tests a filter before `create-filter-preset` saves it. Pass their title. Do not invent a filter key.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 

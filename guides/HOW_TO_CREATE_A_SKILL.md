@@ -100,15 +100,16 @@ Extras a tool result can carry (see `_lead_kpi_qa`):
 
 ### 5. Write the A/B cases
 
-`Skills/<skill>/ab_cases.yaml`:
+`Skills/<category>/<skill>/ab_cases.yaml`:
 
 ```yaml
 agent: diggs                      # the owner
 tool: my_skill
 task_type: Look up / summarize structured data   # from the table in reference/models.md
-baseline: anthropic:claude-sonnet-4-6
+baseline: anthropic:claude-sonnet-5-5
 candidates:
   - openrouter:<the Artificial Analysis pick>    # steps in reference/models.md
+  - openrouter:<challenger from a different model family>
 cases:
   - name: normal request
     prompt: look up 110 Hawkins Rd
@@ -126,7 +127,7 @@ cases:
     checks: [tool_called, no_invented_numbers, { max_chars: 900 }]
 ```
 
-Picking the candidate (full steps in [`reference/models.md`](../reference/models.md)): decide the task type, take the minimum Intelligence Index for it, keep models OpenRouter serves with tool support, rank by intelligence per dollar on https://artificialanalysis.ai/leaderboards/models. Check it live, not from memory.
+Check [Artificial Analysis](https://artificialanalysis.ai/leaderboards/models) live for the task type in [`reference/models.md`](../reference/models.md). Verify exact IDs, tool support and provider eligibility on [OpenRouter](https://openrouter.ai/api/v1/models). Include the eligible current primary, the top qualifying model and a different model family when available. The runtime requires `data_collection: deny` and `require_parameters: true`.
 
 ### 6. A/B test and route it
 
@@ -137,7 +138,7 @@ python scripts/ab_test_skill.py <skill> --apply --tool-cache     # slow skills: 
 ```
 
 - Needs `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY` in `.env`.
-- Every model answers from the same cached tool result. The cheapest model that matches Claude's pass rate wins.
+- Every model answers from the same cached tool result. A Sonnet rescue counts as a failed candidate attempt. Pick the cheapest model that matches Sonnet 5.5 and passes every critical check. Keep `anthropic:claude-sonnet-5-5` as the fallback, and as the primary if none qualify.
 - `--apply` writes `model.primary` / `model.fallback` and a savings comment into `SKILL.md`, logs one row in `reference/models.md`, updates the savings table in `reference/cost-savings.md`, and **deletes its scratch files**. Everything temporary lives in one gitignored folder, `ab-testing/`. A report-only run or a refused `--apply` leaves the report there so you can read the failures.
 - `--apply` refuses if Claude itself fails the checks (fix the prompt or the checks) or a candidate never actually answered (usually a bad/expired OpenRouter key: the log shows `401`).
 

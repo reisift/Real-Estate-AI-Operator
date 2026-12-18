@@ -422,7 +422,7 @@ def build_writeback_message(deal: dict, folder_url: str, *, tier_label: str = ""
         f"Rehab ({recommended}): {_fmt_money(rehab_cost)}",
         f"Market Ceiling: {_fmt_money(market_ceil)}  |  Wholesale Exit: {_fmt_money(ws_exit_price)}",
         "",
-        f"OFFER LADDER (gross contract price to seller):",
+        "OFFER LADDER (gross contract price to seller):",
         f"  Opening Offer:   {_fmt_money(opening)}",
         f"  Target Offer:    {_fmt_money(target)}",
         f"  Walk-Away:       {_fmt_money(walkaway)}",

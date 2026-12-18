@@ -38,6 +38,9 @@ Add five records from SiftMap, tag them, and walk one from New Lead through Cold
 
 Already have an account and want this setup? Ask DataSift support, through Talk to Us, to apply the default build. Read [[datasift/features/getting-started/ready-on-day-one-what-s-built-into-your-account|Ready on Day One]] first, because it explains what gets replaced.
 
+## For the AI team
+The Default Build is already in the account. Read it instead of describing a generic CRM. `siftline` for the boards, `statuses`, `filter-presets`, `task-presets`, and `custom-fields`. `me` is `GET /api/internal/user/` when they ask whose key this is. Time zone, invites, and Auto Update are settings screens, not actions.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 

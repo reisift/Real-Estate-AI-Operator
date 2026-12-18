@@ -27,6 +27,9 @@ Mail, calls and texts have rules. Check Do Not Call lists, register your numbers
 
 See also [[datasift/lead-management]] for what to do when someone says yes.
 
+## For the AI team
+This is a way of using lists, presets, and statuses. It has no route of its own. A calling list is `preset-count` or `system-lists`. The farm those filters should match comes from `market-finder` and `sold-properties`. Do not dial.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 

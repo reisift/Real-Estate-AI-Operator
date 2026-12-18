@@ -32,6 +32,9 @@ Where you manage people and billing. Each person has one role, and the role deci
 - Board access is set on each SiftLine board, separate from the role.
 - For prices and what each plan includes, send people to the pricing page or to Talk to Us in the app. Plans change.
 
+## For the AI team
+`me` is `GET /api/internal/user/` and says who the key belongs to. Seats, roles, and billing have no action. Do not change a plan or invite a user through the API.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 
