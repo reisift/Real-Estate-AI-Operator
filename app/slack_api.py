@@ -52,6 +52,19 @@ def to_mrkdwn(text: str) -> str:
     return re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"<\2|\1>", text)
 
 
+def react(channel_id: str, message_id: str, emoji: str, *, agent: str) -> bool:
+    """Put one emoji on the operator's message. Slack names the fist bump `punch`."""
+    c = client()
+    if c is None or not is_channel_id(channel_id) or not message_id:
+        return False
+    name = {"👊": "punch"}.get(emoji, emoji.strip(":"))
+    try:
+        c.reactions_add(channel=channel_id, name=name, timestamp=message_id)
+    except SlackApiError:
+        return False
+    return True
+
+
 def post_message(channel_id: str, text: str, *, agent: str, reply_to: str | None = None,
                  nonce: str | None = None) -> str | None:
     """The new message's ts when Slack accepted it, else None. `reply_to` is a thread ts."""

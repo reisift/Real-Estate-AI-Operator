@@ -253,6 +253,22 @@ class ModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(denied["messages"][-1]["content"][0]["is_error"])
         self.assertIn("Unknown tool", denied["messages"][-1]["content"][0]["content"])
 
+    def test_restore_keeps_a_plain_text_turn(self):
+        from app import runner
+
+        messages = []
+        runner._restore(
+            {"checkpoint": {"tail": [
+                {"role": "user", "content": "Rank the Duval zips."},
+                {"role": "assistant", "content": [LOOKUP]},
+                {"role": "user", "content": [{"tool_use_id": "lookup_1", "pending": "read-1"}]},
+            ]}, "resume": True, "findings": {"read-1": {"ok": True, "facts": "39 zips"}}},
+            messages, [],
+        )
+        self.assertEqual(messages[0], {"role": "user", "content": "Rank the Duval zips."})
+        self.assertEqual(messages[2]["content"][0]["type"], "tool_result")
+        self.assertIn("39 zips", messages[2]["content"][0]["content"])
+
     def test_agent_pin_and_live_aliases(self):
         self.assertEqual(config.AGENT_MODEL, "claude-sonnet-5-5")
         self.assertEqual(config.model_spec(), SONNET)

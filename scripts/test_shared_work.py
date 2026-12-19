@@ -152,7 +152,8 @@ class Replay:
         self.assertFalse(helper["result"].get("files"))
         self.assertNotIn("777 Fixture Lane", str(self.complete.call_args.kwargs["messages"]))
         self.assertFalse(dispatcher.deliver(helper))
-        self.post.assert_not_called()
+        self.assertEqual([c.args[1] for c in self.post.call_args_list], [work.ASSIGNMENT_FALLBACK])
+        self.post.reset_mock()
         self.files.assert_not_called()
         return board, helper
 
@@ -160,6 +161,9 @@ class Replay:
         link = rooms.join("room", "atlas", CHANNEL, "op")
         task, fixture = self.start_investigation(link)
         board, helper = self.finish_board()
+        brief = rooms.beat(link)["playing"]
+        self.assertEqual(brief["text"], work.ASSIGNMENT_FALLBACK)
+        rooms.played(link, brief, brief["text"])
         self.assertTrue(helper["result"]["evidence"]["ok"])
         self.assertEqual(board["result"]["dataset"]["coverage"]["pages"], 12)
         self.assertEqual(self.row(task)["status"], "waiting")
@@ -217,7 +221,7 @@ class Replay:
         self.assertFalse(self.send(example.DUVAL, link=link))
         self.assertTrue(dispatcher.deliver(ready))
         self.assertFalse(dispatcher.deliver(task))
-        self.post.assert_called_once()
+        self.assertEqual(self.post.call_args.args[1], ready["result"]["text"])
         self.files.assert_called_once()
         self.assertEqual(self.post.call_args.kwargs["agent"], "atlas")
         self.assertEqual(self.files.call_args.kwargs["agent"], "atlas")
@@ -278,7 +282,7 @@ class Replay:
         ready = self.handle()
         self.assertEqual(ready["payload"]["objective"]["status"], "verified")
         self.assertTrue(dispatcher.deliver(ready))
-        self.assertEqual(self.post.call_count, 2)
+        self.assertEqual(self.post.call_count, 3)
         self.files.assert_called_once()
         self.assertEqual(sum(p.endswith("/card/") for p, _, _ in fixture.calls), 12)
         self.assertEqual(len(fixture.conversions), 40)
@@ -690,8 +694,11 @@ class Replay:
             self.assertEqual(json.loads(body["filters"]["neighborhoods"]), ["Oakwood East"])
             self.complete.return_value = response("Fifteen in Oakwood East.")
             self.assertTrue(dispatcher.deliver(self.handle()))
+            spoken = rooms.beat(link)["playing"]
+            self.assertEqual(spoken["text"], work.ASSIGNMENT_FALLBACK)
+            rooms.played(link, spoken, spoken["text"])
             self.assertEqual(rooms.beat(link)["playing"]["text"], "Fifteen in Oakwood East.")
-            self.assertEqual(self.post.call_count, 2)
+            self.assertEqual(self.post.call_args.args[1], "Fifteen in Oakwood East.")
 
     def test_filter_question_keeps_the_neighborhood_choice_open_only_for_that_search(self):
         ask, = self.send("Which neighborhoods match Oakwood in Wake County, NC?", room=TEAM)
@@ -819,7 +826,8 @@ class Replay:
             asyncio.run(run_pair())
         self.assertEqual(worker.call_count, 2)
         self.assertEqual(self.row(parent)["status"], "pending")
-        self.post.assert_not_called()
+        self.assertEqual([c.args[1] for c in self.post.call_args_list], [work.ASSIGNMENT_FALLBACK])
+        self.post.reset_mock()
         self.complete.return_value = response("The ARV is $315,000. It's a warm lead.")
         ready = self.handle()
         self.assertEqual(ready["status"], "ready")
@@ -857,7 +865,8 @@ class Replay:
         work.save(comps, work.start(comps), runner.RunResult(text="", evidence={"ok": True, "facts": {"arv": 315000}}))
         self.complete.return_value = response("Roma estimates $315,000.")
         self.assertEqual(self.handle()["status"], "done")
-        self.post.assert_not_called()
+        self.assertEqual([c.args[1] for c in self.post.call_args_list], [work.ASSIGNMENT_FALLBACK])
+        self.post.reset_mock()
         work.save(pull, started, runner.RunResult(text="", evidence={"ok": True, "facts": {"sales": 23}}))
         self.complete.return_value = response("23 sales. Roma estimates $315,000.")
         ready = self.handle()
@@ -941,7 +950,7 @@ class Replay:
         self.assertTrue(dispatcher.deliver(ready))
         self.assertNotIn("checkpoint", self.row(task)["payload"])
         self.assertEqual(rooms.beat(link)["playing"]["text"], "ARV $315,000; no matching CRM row.")
-        self.post.assert_called_once()
+        self.assertEqual([c.args[1] for c in self.post.call_args_list][-1], "ARV $315,000; no matching CRM row.")
         self.assertNotIn("Private report", self.post.call_args.args[1])
 
     def test_dependent_question_reuses_finished_pull_before_delivery(self):
@@ -966,8 +975,8 @@ class Replay:
             self.assertIn(fragment, sent)
         tool.run.assert_called_once()
         self.assertTrue(dispatcher.deliver(ready))
-        self.post.assert_called_once()
         self.assertEqual(self.post.call_args.args[1], "23 total sales. Nine were investor sales.")
+        self.assertEqual(self.post.call_count, 2)
 
     def test_exhausted_resume_bills_all_rounds_once_even_if_delivery_retries(self):
         task, = self.send("Pull Wake County sold properties.")
@@ -1082,10 +1091,15 @@ class InMemory(Replay, unittest.TestCase):
                 self.change(task, available_at=bus._now(-1))
                 self.assertTrue(dispatcher.deliver(task))
                 written = {"voice": [answers[2]], "linked": [answers[0], answers[2]]}.get(mode, answers)
-                self.assertEqual([c.args[1] for c in self.post.call_args_list], written)
+                posted = [c.args[1] for c in self.post.call_args_list]
+                self.assertEqual(posted[0], work.ASSIGNMENT_FALLBACK)
+                self.assertEqual(posted[1:], written)
                 tool.run.assert_called_once()
                 self.assertEqual(self.complete.call_count, 4)
                 if link:
+                    brief = rooms.beat(link)["playing"]
+                    self.assertEqual(brief["text"], work.ASSIGNMENT_FALLBACK)
+                    rooms.played(link, brief, brief["text"])
                     for expected in answers:
                         item = rooms.beat(link)["playing"]
                         self.assertEqual(item["text"], expected)
@@ -1234,7 +1248,7 @@ class InMemory(Replay, unittest.TestCase):
         self.assertIn("Timed out", str(data["findings"]))
         work.save(owner, data, runner.RunResult(text="No count: the lookup timed out."))
         self.assertTrue(dispatcher.deliver(task))
-        self.post.assert_called_once()
+        self.assertEqual(self.post.call_args.args[1], "No count: the lookup timed out.")
         self.assertFalse(bus.due(bus.OPEN))
 
     def test_failed_delivery_reuses_answer_nonce_and_original_slack_thread(self):

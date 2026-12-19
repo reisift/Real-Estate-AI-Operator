@@ -38,11 +38,16 @@ def post_message(channel_id: str, text: str, *, agent: str, reply_to: str | None
     return api().post_message(channel_id, text, agent=agent, reply_to=reply_to, nonce=nonce)
 
 
-def receipt(channel_id: str, *, agent: str, reply_to: str | None, nonce: str) -> None:
+def receipt(channel_id: str, *, agent: str, reply_to: str | None, nonce: str,
+            message_id: str | None = None) -> None:
+    """Confirm the ask landed. Discord gets a fist bump on their message, plus typing."""
+    marked = bool(message_id) and api().react(channel_id, message_id, "👊", agent=agent)
     if config.CHAT_PLATFORM == "discord":
         api().typing(channel_id, agent=agent)
-    else:
-        post_message(channel_id, "I heard you. One second.", agent=agent, reply_to=reply_to, nonce=nonce)
+        if not marked:
+            post_message(channel_id, "Got it.", agent=agent, reply_to=reply_to, nonce=nonce)
+    elif not marked:
+        post_message(channel_id, "Got it.", agent=agent, reply_to=reply_to, nonce=nonce)
 
 
 def post(channel_id: str, text: str, *, agent: str, reply_to: str | None = None) -> bool:

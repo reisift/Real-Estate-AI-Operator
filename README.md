@@ -103,7 +103,7 @@ One Discord application per employee. API: https://docs.discord.com/developers/r
 
 1. [Discord Developer Portal](https://discord.com/developers/applications) → New Application five times: Atlas, Diggs, Reed, Roma, Quinn.
 2. Each app → **Bot** → Reset Token. Turn on **Message Content Intent**.
-3. OAuth2 → scope `bot`. Permissions integer `70643726273536` covers replies and files in existing threads. Invite all five.
+3. OAuth2 → scope `bot`. Permissions integer `70643726273600` covers replies, reactions, and files in existing threads. Invite all five.
 4. Channels `#atlas`, `#diggs`, `#reed`, `#roma`, `#quinn` (that bot only) and `#general` (every bot). Room names: `channels.yaml`.
 
 Profile pictures: `avatars/*.png`. Set them on each Discord bot in the Developer Portal if you want.

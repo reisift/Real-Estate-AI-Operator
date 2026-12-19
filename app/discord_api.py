@@ -5,6 +5,7 @@ Implements the chat interface in app/chat.py (the Slack side is app/slack_api.py
 from __future__ import annotations
 
 import json
+from urllib.parse import quote
 
 import httpx
 
@@ -61,6 +62,21 @@ def typing(channel_id: str, *, agent: str) -> None:
     token = token_for(agent)
     if token and is_channel_id(channel_id):
         httpx.post(f"{_API}/channels/{channel_id}/typing", headers=_headers(token), timeout=3)
+
+
+def react(channel_id: str, message_id: str, emoji: str, *, agent: str) -> bool:
+    """Put one emoji on the operator's message. False when Discord did not accept it."""
+    token = token_for(agent)
+    if not (token and is_channel_id(channel_id) and is_channel_id(message_id) and emoji):
+        return False
+    try:
+        response = httpx.put(
+            f"{_API}/channels/{channel_id}/messages/{message_id}/reactions/{quote(emoji)}/@me",
+            headers=_headers(token), timeout=3,
+        )
+    except httpx.HTTPError:
+        return False
+    return response.status_code in (200, 204)
 
 
 def post_message(

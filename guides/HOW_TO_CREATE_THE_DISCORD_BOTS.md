@@ -25,10 +25,10 @@ You need a Discord server you own. To make one: Discord → the **+** at the bot
    | Group | Permissions |
    |---|---|
    | General | View Channels, Change Nickname |
-   | Text | Send Messages, Send Messages in Threads, Embed Links, Attach Files, Read Message History, Use External Emojis, Send Voice Messages |
+   | Text | Send Messages, Send Messages in Threads, Embed Links, Attach Files, Read Message History, Add Reactions, Use External Emojis, Send Voice Messages |
    | Voice | Connect, Speak, Use Voice Activity |
 
-   Shortcut: the permissions number for all five bots is `70643726273536`. Roma attaches her spreadsheet as a reply in the original channel or thread. She doesn't need **Create Public Threads**.
+   Shortcut: the permissions number for all five bots is `70643726273600`. Roma attaches her spreadsheet as a reply in the original channel or thread. She doesn't need **Create Public Threads**.
 3. Copy the **Generated URL** at the bottom, open it in your browser, pick your server → **Authorize**.
 
 **Read Message History** matters: the employees read the recent conversation before replying. **Attach Files** is how Roma posts her CSV.

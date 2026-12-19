@@ -355,6 +355,20 @@ class DiscordFlow(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(rooms.beat(self.atlas)["playing"])
         self.assertEqual([t["id"] for t in bus.due(bus.OPEN)], [task["id"]])
 
+    def test_voice_receipt_plays_before_the_assignment_line(self):
+        scope = f"discord:{CHANNEL}:-:123"
+        with bus.transaction(scope) as tx:
+            task = tx.insert("atlas", "operator_message",
+                             {"operator_id": "123", "voice": self.atlas, "text": "Rank Duval."},
+                             "voice", conversation_id=scope, slack_channel=CHANNEL)
+            rooms.enqueue(tx, task, "Got it.", receipt=True)
+            rooms.enqueue(tx, task, "I'll rank Duval sold zips. If that's not right, say so.", brief=True)
+        first = rooms.beat(self.atlas)["playing"]
+        self.assertEqual(first["text"], "Got it.")
+        rooms.played(self.atlas, first, first["text"])
+        second = rooms.beat(self.atlas)["playing"]
+        self.assertEqual(second["text"], "I'll rank Duval sold zips. If that's not right, say so.")
+
     def test_floor_blocks_speech_and_receipt_loses_to_ready_answer(self):
         self.assertTrue(rooms.speech_start(self.atlas, "123", "mic"))
         task = queue(self.roma, "I heard you.", receipt=True)

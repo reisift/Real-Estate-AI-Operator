@@ -126,10 +126,13 @@ def receipt(task):
         tx.save(row)
         tx.event(row["id"], row["target_agent"], "receipt", {"seconds": data["receipt"] - asked_at})
         if data.get("voice"):
-            line = "I'll use that result when it comes back." if data.get("questions") else "I heard you."
+            line = "I'll use that result when it comes back." if data.get("questions") else "Got it."
             rooms.enqueue(tx, row, line, receipt=True)
             return
-    chat.receipt(row["slack_channel"], agent=row["target_agent"], reply_to=row["slack_thread"], nonce=_nonce(row, "ack"))
+    chat.receipt(
+        row["slack_channel"], agent=row["target_agent"], reply_to=row["slack_thread"],
+        nonce=_nonce(row, "ack"), message_id=data.get("first_message_id"),
+    )
 
 
 def _handoff(tx, row, nxt):

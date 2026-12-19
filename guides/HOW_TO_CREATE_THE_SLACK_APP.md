@@ -29,6 +29,7 @@ You need a Slack workspace where you can install apps. On a company workspace, a
          - chat:write
          - chat:write.customize
          - files:write
+         - reactions:write
          - groups:history
          - groups:read
          - users:read
@@ -46,7 +47,7 @@ You need a Slack workspace where you can install apps. On a company workspace, a
 
 4. **Next** → **Create**.
 
-What the scopes allow: reading messages in channels the app is invited to (`*:history`, `*:read`), posting (`chat:write`), posting under each employee's name and icon (`chat:write.customize`), uploading Roma's spreadsheet (`files:write`), and showing your name to the employees (`users:read`). **Socket Mode** means the app connects out to Slack, so you don't need a public web address.
+What the scopes allow: reading messages in channels the app is invited to (`*:history`, `*:read`), posting (`chat:write`), posting under each employee's name and icon (`chat:write.customize`), uploading Roma's spreadsheet (`files:write`), putting a fist bump on your message (`reactions:write`), and showing your name to the employees (`users:read`). **Socket Mode** means the app connects out to Slack, so you don't need a public web address.
 
 ## 2. Get the two tokens
 

@@ -7,14 +7,16 @@ from __future__ import annotations
 
 import re
 import time
+import uuid
 from copy import deepcopy
 
-from . import bus, conversation, jobs, objectives, privacy, rate_queue, spend
+from . import bus, chat, conversation, jobs, objectives, privacy, rate_queue, rooms, spend
 
 LEASE_SECONDS = 90
 MAX_ATTEMPTS = 2
 MAX_BRANCHES = jobs.MAX_BRANCHES
 SPOKEN_FAILURE = "I hit a problem and stopped. I put the reason in the text chat."
+ASSIGNMENT_FALLBACK = "Got it. I'm starting on that. If I have the assignment wrong, say so."
 
 # (pattern in the error, why it stopped, what the operator can do). First match wins.
 _FAILURES = (
@@ -116,6 +118,23 @@ def start(task):
         return data
 
 
+def _publish_brief(tx, row) -> None:
+    """Post the assignment once, while the reads are still running."""
+    data = row["payload"]
+    brief = (data.get("brief") or "").strip()
+    if not brief or data.get("brief_posted") or row["parent_task_id"]:
+        return
+    if data.get("voice"):
+        rooms.enqueue(tx, row, brief, brief=True)
+    posted = chat.post_message(
+        row["slack_channel"], brief, agent=row["target_agent"], reply_to=row["slack_thread"],
+        nonce=str(uuid.uuid5(uuid.UUID(str(row["id"])), "brief")),
+    )
+    if posted:
+        data["brief_posted"] = True
+        tx.save(row)
+
+
 def renew(task):
     with bus.transaction(bus.key(task)) as tx:
         row = tx.task(task["id"])
@@ -188,7 +207,12 @@ def save(task, started, run):
             if len(keys.union(job["retry_key"] for job in run.children)) > MAX_BRANCHES:
                 raise ValueError("Too many parallel assignments")
             data.update(assignment=True, checkpoint=run.checkpoint)
-            # No public 'started' post. Real tool results fill the checkpoint on resume.
+            if (row["task_type"] == "operator_message" and not row["parent_task_id"]
+                    and not data.get("brief")):
+                data["brief"] = privacy.mask_phones(
+                    (run.reply or "").strip()
+                    or ASSIGNMENT_FALLBACK
+                )
             for job in run.children:
                 bus.insert_child(tx, row, job)
         changed = data.get("revision", 0) != started.get("revision", 0)
@@ -197,6 +221,7 @@ def save(task, started, run):
             row.update(status="waiting", claimed_by=None, claimed_at=None, available_at=bus._now())
             tx.save(row)
             tx.event(row["id"], row["target_agent"], "waiting", {"children": len(run.children)})
+            _publish_brief(tx, row)
             bus.wake(tx, row["id"])  # fast child or late follow-up may already be complete
             return False
         if objective := data.get("objective"):

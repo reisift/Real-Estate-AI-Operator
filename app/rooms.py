@@ -125,16 +125,19 @@ def chat_copies(room_id, operator, channel, action):
         return notice
 
 
-def _queue(room, voice, operator, scope, text, *, task_id=None, receipt=True, priority=bus.LIVE):
+def _queue(room, voice, operator, scope, text, *, task_id=None, receipt=True, priority=bus.LIVE, brief=False):
     room["queue"].append(dict(
         id=str(uuid.uuid4()), task_id=task_id, scope=scope, session=voice["session"],
-        agent=voice["agent"], operator=operator, receipt=receipt, priority=priority,
+        agent=voice["agent"], operator=operator, receipt=receipt, brief=brief, priority=priority,
         text=text, expires=time.time() + (5 if receipt and task_id else 300),
     ))
-    room["queue"].sort(key=lambda q: (q["priority"], q["receipt"]))
+    room["queue"].sort(key=lambda q: (
+        q["priority"],
+        0 if q.get("receipt") and q.get("task_id") else 1 if q.get("brief") else 2,
+    ))
 
 
-def enqueue(tx, row, text: str, *, receipt=False, only_if_unmirrored=False) -> bool:
+def enqueue(tx, row, text: str, *, receipt=False, only_if_unmirrored=False, brief=False) -> bool:
     """Decide whether speech can replace a post under the same lock that queues it."""
     payload = row["payload"]
     voice = payload.get("voice")
@@ -150,13 +153,18 @@ def enqueue(tx, row, text: str, *, receipt=False, only_if_unmirrored=False) -> b
     if channel != row["slack_channel"] or (only_if_unmirrored and [operator, channel] in room["chat_copies"]):
         return False
     task_id = str(row["id"])
-    room["queue"] = [item for item in room["queue"] if item["task_id"] != task_id]
-    if not receipt and room.get("playing", {}).get("task_id") == task_id:
+    # Keep an unsaid receipt when the assignment line is queued, and keep that line
+    # until it is spoken. The final answer still replaces an unsaid receipt.
+    room["queue"] = [item for item in room["queue"]
+                     if item["task_id"] != task_id
+                     or item.get("brief")
+                     or (brief and item.get("receipt"))]
+    if not receipt and not brief and room.get("playing", {}).get("task_id") == task_id:
         room["playing"]["cut"] = True
-    if not receipt and payload.get("feedback"):
+    if not receipt and not brief and payload.get("feedback"):
         text = speech.apply_feedback(text, payload["feedback"])
     _queue(room, voice, operator, row["conversation_id"], text, task_id=task_id, receipt=receipt,
-           priority=row["priority"])
+           priority=row["priority"], brief=brief)
     tx.put(_key(voice["room"]), room)
     return True
 
