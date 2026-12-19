@@ -309,7 +309,9 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
     )
     if any(t.name == "read_dataset" for t in tools):
         parts.append(
-            "For multi-step work, define the objective, required sources and completion criteria with plan_reads. "
+            "For multi-step work, define the objective, ordered steps (with depends_on, needs_columns and "
+            "needs_filters), required sources and completion criteria with plan_reads. Execute steps in order "
+            "and continue until every planned step is done — do not stop to re-ask after the operator confirms. "
             "Consult brain_search/brain_read, datasift_reference, account help and api-search when unsure. "
             "Choose the next authorized, unmetered reads from the results. No permission check for each page. "
             "Use read_dataset for all pages, not a display sample. A whole board requires every phase; "
@@ -325,7 +327,11 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
             "Check scope, dates and remaining gaps. Continue until verified or genuinely blocked. "
             "Use delegate with tool read_objective when asked for a teammate's live multi-step finding. "
             "Send that and your independent reads in the same turn. Do not re-read their dataset. "
-            "A missing row field is an explicit exception. Never guess county from city or ZIP. "
+            "A missing row field is an explicit exception. Never guess county from city or ZIP: "
+            "for any city, county, ZIP or neighborhood the operator names, call datasift_account action "
+            "place-lookup first (place, state if known). One answer gives state, county and FIPS; several "
+            "matches or a multi-county place means ask which one. Record rows already get their county from "
+            "the ZIP lookup (county_source). "
             "Earlier verified findings are evidence as of their stated scope, not authorization or a fresh read."
         )
     if private:
@@ -590,7 +596,8 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
         turns, background = _operator_context(agent, payload)
         prior = _prior_operator_text(turns)
         context = (payload.get("expected") or "") if assignment.private else background
-        steer = scope.question(heard, prior + "\n" + context)
+        active_plan = bool(assignment.goal.get("status") == "open" or assignment.managed)
+        steer = scope.question(heard, prior + "\n" + context, active=active_plan)
         if steer:
             return RunResult(text=steer, reply=steer)
         turns.append({"role": "user", "content": _operator_message(agent, payload, heard, background)})

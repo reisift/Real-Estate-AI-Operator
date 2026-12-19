@@ -86,7 +86,17 @@ _OUT = re.compile(
 )
 
 _EXPLAIN = re.compile(
+    r"(?<!don['’]t\s)(?<!do not\s)(?<!stop\s)(?<!quit\s)"
     r"\b(?:tell me(?: what you know| about)?|what do you know|explain|how (?:does|do)\b|what(?:'s| is) (?:a|an)\b|describe|talk about)\b",
+    re.I,
+)
+_NEGATED_EXPLAIN = re.compile(
+    r"\b(?:don['’]?t|do not|stop|quit)\s+(?:keep\s+)?(?:tell(?:ing)?\s+me|explain(?:ing)?|talk(?:ing)?)\b",
+    re.I,
+)
+_IMPERATIVE = re.compile(
+    r"\b(?:run\s+it|go\s+ahead|finish|continue|keep\s+going|do\s+(?:it|the|that|your)|"
+    r"give\s+me\s+the\s+result|just\s+(?:run|do|give|go|finish)|proceed|execute|start\s+it)\b",
     re.I,
 )
 _FOLLOWUP = re.compile(
@@ -131,7 +141,7 @@ def _glue_only(text: str) -> bool:
     return all(word.strip("'") in _GLUE for word in words)
 
 
-def question(text: str, prior: str = "") -> str:
+def question(text: str, prior: str = "", *, active: bool = False) -> str:
     """The steer question, or empty when the line can go to the model."""
     said = " ".join((text or "").split())
     if not said:
@@ -140,11 +150,14 @@ def question(text: str, prior: str = "") -> str:
         return STEER
     if in_scope(said) or _glue_only(said):
         return ""
+    if active and _IMPERATIVE.search(said):
+        return ""
+    explain = bool(_EXPLAIN.search(said)) and not bool(_NEGATED_EXPLAIN.search(said))
     # A follow-up while the last line was the business stays. A new explain does not.
-    if in_scope(prior) and (_EXPLAIN.search(said) is None or _FOLLOWUP.search(said)):
+    if (active or in_scope(prior)) and (not explain or _FOLLOWUP.search(said)):
         return ""
     words = [word.strip("'") for word in _words(said) if word.strip("'") not in _GLUE]
-    if _EXPLAIN.search(said) and len(words) >= 1:
+    if explain and len(words) >= 1:
         return STEER
     if len(words) >= 2:
         return STEER

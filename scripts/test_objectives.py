@@ -68,11 +68,32 @@ class AccountFixture:
         self.discrepancy = 0
         self.omit_page = False
         self.extra = {}  # path suffix → response or callable(path, params)
+        # SiftMap autocomplete hits by search text. Address hits carry owners and must be dropped.
+        self.places = {
+            "32209": [{"searchType": "zip", "zip": "32209", "state": "FL",
+                       "counties": [{"fips": "12031", "county_name": "Duval"}]},
+                      {"searchType": "address", "address": "32209 Elm", "state": "TX",
+                       "owner": {"full_name": "PRIVATE-OWNER"}, "counties": [{"fips": "48061", "county_name": "Cameron"}]}],
+            "72023": [{"searchType": "zip", "zip": "72023", "state": "AR",
+                       "counties": [{"fips": "05119", "county_name": "Pulaski"}, {"fips": "05085", "county_name": "Lonoke"}]}],
+            "Jacksonville": [{"searchType": "municipality", "municipality": "Jacksonville", "state": s,
+                              "counties": [{"fips": f, "county_name": c}]}
+                             for s, f, c in (("FL", "12031", "Duval"), ("NC", "37133", "Onslow"))],
+            "Jacksonville, FL": [{"searchType": "municipality", "municipality": "Jacksonville", "state": "FL",
+                                  "counties": [{"fips": "12031", "county_name": "Duval"}]},
+                                 {"searchType": "municipality", "municipality": "Jacksonville Beach", "state": "FL",
+                                  "counties": [{"fips": "12031", "county_name": "Duval"}]}],
+        }
         self.tasks = [
             {"uuid": ident(i), "title": title, "completed": done, "due_date": "2026-12-18"}
             for i, (title, done) in enumerate([("Visit", False), ("Call", True), ("Visit", False),
                                                ("Email", False), ("Call", False)], 1)
         ]
+
+    def map(self, path, *, method="GET", body=None, params=None, **_):
+        if path.endswith("/properties/search-autocomplete/"):
+            return {"data": self.places.get(body["search"], [])}
+        raise AssertionError(f"Unexpected SiftMap request: {method} {path}")
 
     def request(self, path, *, method="GET", params=None, body=None, method_override=None, **_):
         self.calls.append((path, params, body))
@@ -126,6 +147,7 @@ class ObjectiveTests(unittest.TestCase):
         self.lib = library(self.agent)
         self.fixture = AccountFixture()
         self.enterContext(patch.object(self.lib.Account, "request", side_effect=self.fixture.request))
+        self.enterContext(patch.object(self.lib.Account, "_map", side_effect=self.fixture.map))
         self.enterContext(patch("urllib.request.urlopen", side_effect=AssertionError("unexpected network")))
         self.enterContext(patch("httpx.Client.send", side_effect=AssertionError("unexpected network")))
 
@@ -275,15 +297,20 @@ class ObjectiveTests(unittest.TestCase):
         self.assertEqual(board["coverage"]["duplicates"], 1)
         self.assertEqual(board["coverage"]["phases_checked"], 10)
         self.assertEqual(board["coverage"]["pages"], 13)
-        self.assertEqual(board["coverage"]["missing"]["county"], 2)
+        # The card with ZIP 32209 and no county gets Duval from the ZIP lookup; the one without a ZIP stays blank.
+        self.assertEqual(board["coverage"]["missing"]["county"], 1)
+        self.assertEqual(board["coverage"]["county_from_zip"], 1)
+        filled = next(r for r in board["rows"] if r.get("county_source"))
+        self.assertEqual((filled["zip"], filled["county"], filled["county_fips"]), ("32209", "Duval", "12031"))
         _, sold = self.read(SOLD)
         goal = objectives.contract(DUVAL.replace("ask Roma for", "get"))
         assignment = objectives.Assignment({"text": goal["objective"], "objective": goal, "datasets": [board, sold]})
         facts = assignment.calculate(dict(JOIN, where={"county": "Duval County"}))["verified"]
-        self.assertEqual(facts["matched"], 4)
-        self.assertEqual(facts["unknown"], 2)
+        # The ZIP lookup proved the 32209 card is in Duval, so it matches instead of being unknown.
+        self.assertEqual(facts["matched"], 5)
+        self.assertEqual(facts["unknown"], 1)
         self.assertEqual(facts["excluded"], 2)
-        self.assertEqual(sum(facts["reasons"].values()), 4)
+        self.assertEqual(sum(facts["reasons"].values()), 3)
         self.assertFalse(assignment.gaps())
         answer, evidence, files = assignment.finish("All rows in the top three.", assignment.gaps())
         self.assertTrue(evidence["ok"])
@@ -292,7 +319,7 @@ class ObjectiveTests(unittest.TestCase):
         self.assertIn("Exceptions", answer)
         rows = list(csv.DictReader(io.StringIO(files[0]["content"])))
         self.assertEqual(len(rows), 8)
-        self.assertEqual(sum(bool(r["reason"]) for r in rows), 4)
+        self.assertEqual(sum(bool(r["reason"]) for r in rows), 3)
         self.assertFalse(any(r["rank"] for r in rows if r["reason"]))
         self.assertIn("Phase 0; Phase 1", files[0]["content"])
         self.assertNotIn("Clay", files[0]["content"])
@@ -624,6 +651,105 @@ class ObjectiveTests(unittest.TestCase):
                               "market-neighborhoods")):
             self.assertEqual(objectives.contract(text)["required_data"], [source], text)
         self.assertFalse(objectives.contract("How much equity does 123 Main St have in my records?")["required_data"])
+
+    def test_place_lookup_answers_one_county_and_asks_when_ambiguous(self):
+        account = self.lib.Account()
+        zip_hit = account.place_lookup("32209")
+        self.assertEqual(zip_hit["answer"], {"type": "zip", "state": "FL", "county": "Duval", "fips": "12031"})
+        self.assertNotIn("PRIVATE-OWNER", str(zip_hit))
+        city = account.place_lookup("Jacksonville")
+        self.assertNotIn("answer", city)
+        self.assertEqual({m["state"] for m in city["matches"]}, {"FL", "NC"})
+        self.assertIn("Several places match", city["note"])
+        florida = account.place_lookup("Jacksonville", "Florida")
+        self.assertEqual(florida["answer"]["county"], "Duval")
+        self.assertEqual(len(florida["matches"]), 1)  # Jacksonville Beach is a different city.
+        split = account.place_lookup("72023")
+        self.assertNotIn("answer", split)
+        self.assertIn("several counties", split["note"])
+        self.assertIn("No ZIP, city", account.place_lookup("Nowhere")["note"])
+        with self.assertRaisesRegex(self.lib.CRMError, "not a US state"):
+            account.place_lookup("Jacksonville", "Floridaa")
+
+    def test_ordered_plan_steps_upfront_validation_and_scope_imperatives(self):
+        from app import scope
+
+        # Negated explain & imperatives during an active task never trigger the off-topic steer.
+        self.assertEqual(
+            scope.question("Yeah, I don't want you to tell me about everything. I want you just to go through and just give me the result.",
+                           "Duval Hot Leads", active=True),
+            "",
+        )
+        self.assertEqual(scope.question("I want you to finish your assignment.", "", active=True), "")
+        self.assertEqual(scope.question("What is the weather in Ohio?", "Duval Hot Leads", active=True), scope.STEER)
+
+        # Upfront plan validation catches missing custom_fields, details, wrong source for distressors, bad filters.
+        agent = type("Agent", (), {"name": "atlas"})()
+        assignment = objectives.Assignment({"text": "Hot Leads in Duval, rank zips and top distressor"})
+        with self.assertRaisesRegex(ValueError, "custom_fields = true"):
+            assignment.plan({
+                "objective": "Average custom asking price",
+                "required_data": ["records"],
+                "completion_criteria": "average",
+                "steps": [{"id": "r1", "source": "records", "args": {"filters": {"property_type": "clean"}},
+                           "needs_columns": ["custom.Asking Price"]}],
+            })
+        with self.assertRaisesRegex(ValueError, "details = true"):
+            assignment.plan({
+                "objective": "Beds and equity on records",
+                "required_data": ["records"],
+                "completion_criteria": "avg beds",
+                "steps": [{"id": "r1", "source": "records", "args": {"filters": {"property_type": "clean"}},
+                           "needs_columns": ["beds", "equity_percent"]}],
+            })
+        with self.assertRaisesRegex(ValueError, "use sold-properties instead"):
+            assignment.plan({
+                "objective": "Top distressor by zip",
+                "required_data": ["sold-zips"],
+                "completion_criteria": "top distressor",
+                "steps": [{"id": "s1", "source": "sold-zips",
+                           "args": {"county": "Duval", "state": "FL", "last_months": 6},
+                           "needs_columns": ["distressors"]}],
+            })
+        with self.assertRaisesRegex(ValueError, "does not support filter"):
+            assignment.plan({
+                "objective": "High score sales",
+                "required_data": ["sold-properties"],
+                "completion_criteria": "sales",
+                "steps": [{"id": "s1", "source": "sold-properties",
+                           "args": {"county": "Duval", "state": "FL", "last_months": 6,
+                                    "filters": {"investor_score": 90}}}],
+            })
+
+        # Ordered steps enforce depends_on at read_dataset time.
+        children = []
+        plan_out = assignment.plan({
+            "objective": "Read Hot Leads first, then pull Duval Sold Properties with distressors",
+            "required_data": ["column-cards", "sold-properties"],
+            "operations": ["group", "rank"],
+            "completion_criteria": "verified zip rank and top distressor",
+            "steps": [
+                {"id": "hot_leads", "source": "column-cards", "args": {"column_uuid": "Hot Leads"},
+                 "needs_columns": ["zip", "address"]},
+                {"id": "duval_sales", "source": "sold-properties",
+                 "args": {"county": "Duval", "state": "FL", "last_months": 6},
+                 "depends_on": ["hot_leads"], "needs_columns": ["zip", "distressors"]},
+            ],
+        })
+        self.assertTrue(plan_out["ok"])
+        collect = next(t for t in assignment.tools(agent, children) if t.name == "read_dataset").run
+        with self.assertRaisesRegex(ValueError, "Step 'duval_sales' cannot run yet; complete 'hot_leads'"):
+            collect({"source": "sold-properties", "args": {"county": "Duval", "state": "FL", "last_months": 6}})
+        # Step 1 is allowed to run.
+        first = collect({"source": "column-cards", "args": {"column_uuid": "Hot Leads"}})
+        self.assertIn("pending", first)
+        # Once step 1 completes in tables, step 2 is unblocked and gaps only lists step 2.
+        assignment.tables.append({"id": "column-cards-1", "source": "column-cards", "rows": [{"zip": "32218"}],
+                                  "scope": {"column": "Hot Leads"}, "issues": []})
+        self.assertIn("step 'duval_sales' (sold-properties)", assignment.gaps())
+        self.assertNotIn("step 'hot_leads' (column-cards)", assignment.gaps())
+        second = collect({"source": "sold-properties", "args": {"county": "Duval", "state": "FL", "last_months": 6}})
+        self.assertIn("pending", second)
 
 
 if __name__ == "__main__":

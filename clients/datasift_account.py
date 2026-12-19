@@ -224,6 +224,69 @@ def _titles(rows: list) -> list[dict]:
     return [{"uuid": r.get("uuid"), "title": r.get("title")} for r in rows]
 
 
+_STATE_CODES = {
+    "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR", "california": "CA", "colorado": "CO",
+    "connecticut": "CT", "delaware": "DE", "district of columbia": "DC", "florida": "FL", "georgia": "GA",
+    "hawaii": "HI", "idaho": "ID", "illinois": "IL", "indiana": "IN", "iowa": "IA", "kansas": "KS",
+    "kentucky": "KY", "louisiana": "LA", "maine": "ME", "maryland": "MD", "massachusetts": "MA",
+    "michigan": "MI", "minnesota": "MN", "mississippi": "MS", "missouri": "MO", "montana": "MT",
+    "nebraska": "NE", "nevada": "NV", "new hampshire": "NH", "new jersey": "NJ", "new mexico": "NM",
+    "new york": "NY", "north carolina": "NC", "north dakota": "ND", "ohio": "OH", "oklahoma": "OK",
+    "oregon": "OR", "pennsylvania": "PA", "rhode island": "RI", "south carolina": "SC", "south dakota": "SD",
+    "tennessee": "TN", "texas": "TX", "utah": "UT", "vermont": "VT", "virginia": "VA", "washington": "WA",
+    "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY",
+}
+# SiftMap autocomplete hit type → the field holding its name. Address hits carry owners; never kept.
+_PLACE_TYPES = {"zip": "zip", "municipality": "municipality", "county": "county", "neighborhood": "neighborhood"}
+
+
+def state_code(state: str) -> str:
+    text = re.sub(r"\s+", " ", str(state or "")).strip()
+    return text.upper() if len(text) == 2 else _STATE_CODES.get(text.casefold(), "")
+
+
+def resolve_place(account, place: str, state: str = "") -> dict:
+    """Which state and county a ZIP, city, county or neighborhood belongs to, from SiftMap autocomplete.
+
+    One exact match in one county is an answer. Anything else is a choice for the operator, never a guess.
+    """
+    name = re.sub(r"\s+", " ", str(place or "")).strip(" ,")
+    if not name:
+        raise CRMError("Give a ZIP, city, county or neighborhood.")
+    code = state_code(state)
+    if state and not code:
+        raise CRMError(f"{state} is not a US state.")
+    wanted = re.sub(r"\s+county$", "", name, flags=re.I).casefold()
+    query = f"{name}, {code}" if code and not re.fullmatch(r"\d{5}", name) else name
+    got = account._call("POST", "/properties/search-autocomplete/", body={"search": query, "limit": 25}, base="map")
+    rows = got.get("data", []) if isinstance(got, dict) else got if isinstance(got, list) else []
+    matches = []
+    for row in rows:
+        kind = row.get("searchType") if isinstance(row, dict) else None
+        if kind not in _PLACE_TYPES or (code and row.get("state") != code):
+            continue
+        label = str(row.get(_PLACE_TYPES[kind]) or "")
+        if label.casefold() != wanted:
+            continue
+        counties = [{"county": c.get("county_name"), "fips": str(c.get("fips") or "")}
+                    for c in row.get("counties") or [] if isinstance(c, dict) and c.get("fips")]
+        hit = {"type": "city" if kind == "municipality" else kind, "name": label, "state": row.get("state"),
+               "counties": counties}
+        if hit not in matches:
+            matches.append(hit)
+    out = {"place": name, "state": code or None, "matches": matches}
+    if len(matches) == 1 and len(matches[0]["counties"]) == 1:
+        only = matches[0]
+        out["answer"] = {"type": only["type"], "state": only["state"], **only["counties"][0]}
+    elif not matches:
+        out["note"] = "No ZIP, city, county or neighborhood by that exact name. Ask for the spelling or the state."
+    elif len(matches) > 1:
+        out["note"] = "Several places match. Ask which state or type, never guess."
+    else:
+        out["note"] = "This place spans several counties. Ask which one, or check each record's own county."
+    return out
+
+
 def _finder_items(got: Any) -> list[dict]:
     if isinstance(got, list):
         return [r for r in got if isinstance(r, dict)]
@@ -2223,6 +2286,10 @@ class Account:
     def map_autocomplete(self, search: str, limit: int = 10) -> list[dict]:
         got = self._call("POST", "/properties/search-autocomplete/", body={"search": search, "limit": max(1, min(int(limit), 25))}, base="map")
         return _rows(got)
+
+    @action("place-lookup", "SiftMap", "Which state and county a ZIP, city, county or neighborhood is in, with the county FIPS. Free. Several matches mean ask which one.")
+    def place_lookup(self, place: str, state: str = "") -> dict:
+        return resolve_place(self, place, state)
 
     @action("map-find", "SiftMap", "Find one address in SiftMap, to get its property id")
     def map_find(self, address: str) -> dict:

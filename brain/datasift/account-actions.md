@@ -43,6 +43,7 @@ Open the matching feature page. For multi-step reads: `plan_reads` → `read_dat
 | **Sold Properties** — list hit rate, score bands, distressor mix, sale addresses | `sold-properties` with `state`. Add `county` only when they named one. Leave it blank for the whole state. Plus the filters below. `top` is how many address rows (default 8). | `sales` is the address table from `back-testing/properties/`: address, county, sale amount, sale date, investor score, distressors. `totals.list_hit_rate` is investor sales already on the DataSift list. `investor_score` on the totals is the score-band mix. Buyer and seller names stay off. Not doors per deal. |
 | Saved SiftMap filter / what it matches now | `map-filters` → `map-filter-search` | |
 | Look up one address on the map (basic facts) | `map-find` | Free basics. |
+| What county / state is this city, ZIP or county in | `place-lookup` with `place` (and `state` if known) | Free. One match gives county and FIPS. Several matches: ask which. Never guess from a city name. |
 | Full SiftMap property dossier | `map-detail` | Direct pulls can spend property usage up to `detail_opens_per_pull` (default 1000). Do not split a larger pull, use this to count, or delegate a charge. |
 | Add map hits into the account | `add-from-map` | Quote/preview only. No import. |
 | Post on the message board | `add-note` | Preview only. There is no general posting skill. Roma's comps and rehab can post only their own report, on an explicit direct request for that property and skill on this turn. |

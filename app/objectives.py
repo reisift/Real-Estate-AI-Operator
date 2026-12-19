@@ -306,12 +306,28 @@ class Assignment:
         if self.goal.get("helper") == payload.get("owner") and not self.private:
             self.goal.pop("helper", None)
         self.calculation, self.rows, self.spec = {}, [], {}
+        self._sync_steps()
         if saved.get("calculation"):
             try:
                 self.calculate(saved["calculation"])
             except ValueError:
                 # The inputs may have been retired by a correction. Require new proof.
                 pass
+
+    def _sync_steps(self):
+        """Mark planned steps done when a verified dataset for their source is already in self.tables."""
+        steps = self.goal.get("steps")
+        if not isinstance(steps, list):
+            return
+        verified = [t for t in self.tables if not t.get("issues")]
+        for step in steps:
+            if step.get("status") == "done":
+                continue
+            match = next((t for t in verified if t.get("source") == step.get("source")), None)
+            if match:
+                step["status"] = "done"
+                step["dataset_id"] = match.get("id")
+                step["row_count"] = len(match.get("rows") or [])
 
     @property
     def managed(self):
@@ -320,18 +336,55 @@ class Assignment:
         )
 
     def plan(self, args):
-        needs, steps = args.get("required_data"), args.get("operations", [])
+        needs, ops = args.get("required_data"), args.get("operations", [])
         if (not isinstance(needs, list) or not needs or not all(isinstance(n, str) and n in SOURCES for n in needs)
-                or not isinstance(steps, list) or not all(isinstance(s, str) and s in OPERATIONS for s in steps)
+                or not isinstance(ops, list) or not all(isinstance(s, str) and s in OPERATIONS for s in ops)
                 or not all(isinstance(args.get(k), str) and args[k].strip() for k in ("objective", "completion_criteria"))):
             raise ValueError("Give the objective, actual source names and the result that will satisfy the request.")
+        raw_steps = args.get("steps")
+        planned_steps = []
+        if raw_steps is not None:
+            if not isinstance(raw_steps, list) or not raw_steps:
+                raise ValueError("steps must be a non-empty list of ordered read steps.")
+            seen_ids: set[str] = set()
+            for item in raw_steps:
+                if not isinstance(item, dict):
+                    raise ValueError("Each step must be an object with id, source and args.")
+                sid = item.get("id")
+                if not isinstance(sid, str) or not sid.strip() or sid in seen_ids:
+                    raise ValueError(f"Each step needs a unique id (problem with {sid!r}).")
+                deps = item.get("depends_on") or []
+                if not isinstance(deps, list) or not all(isinstance(d, str) and d in seen_ids for d in deps):
+                    raise ValueError(f"Step '{sid}' depends_on must reference earlier step ids.")
+                source = item.get("source")
+                step_args = item.get("args") if isinstance(item.get("args"), dict) else {}
+                normalized_args = datasets.validate_step(
+                    source, step_args,
+                    needs_columns=item.get("needs_columns"),
+                    needs_filters=item.get("needs_filters"),
+                    deferred=bool(deps),
+                )
+                seen_ids.add(sid)
+                planned_steps.append({
+                    "id": sid, "source": source, "args": normalized_args,
+                    "depends_on": list(deps),
+                    "needs_columns": list(item.get("needs_columns") or []),
+                    "needs_filters": list(item.get("needs_filters") or []),
+                    "status": "pending",
+                })
+                if source not in needs:
+                    needs = [*needs, source]
         self.goal.setdefault("objective", self.payload["text"])
+        ordered_needs = list(dict.fromkeys([*self.goal.get("required_data", []), *needs]))
         self.goal.update(
             plan=args["objective"][:600], plan_criteria=args["completion_criteria"][:600], status="open",
-            required_data=sorted(set(self.goal.get("required_data", [])) | set(needs)),
-            operations=sorted(set(self.goal.get("operations", [])) | set(steps)),
+            required_data=ordered_needs,
+            operations=sorted(set(self.goal.get("operations", [])) | set(ops)),
         )
-        return {"ok": True, "requirements": self.goal, "note": "The plan is not a result. Run the reads now."}
+        if planned_steps:
+            self.goal["steps"] = planned_steps
+            self._sync_steps()
+        return {"ok": True, "requirements": self.goal, "note": "The plan is not a result. Run the first ready step now."}
 
     def calculate(self, spec):
         self.calculation, self.rows, self.spec = {}, [], {}
@@ -357,6 +410,21 @@ class Assignment:
                     check = dict(check, last_months=6)
                 if issue := _scope_error(self.goal, source, check):
                     raise ValueError(f"This assignment needs {issue}.")
+            steps = self.goal.get("steps")
+            if isinstance(steps, list) and steps:
+                self._sync_steps()
+                by_id = {s["id"]: s for s in steps}
+                pending_for_source = [s for s in steps if s.get("source") == source and s.get("status") != "done"]
+                if pending_for_source:
+                    ready = [s for s in pending_for_source
+                             if all(by_id[d].get("status") == "done" for d in s.get("depends_on", []))]
+                    if not ready:
+                        blocked = pending_for_source[0]
+                        dep_id = next(d for d in blocked["depends_on"] if by_id[d].get("status") != "done")
+                        dep = by_id[dep_id]
+                        raise ValueError(
+                            f"Step '{blocked['id']}' cannot run yet; complete '{dep['id']}' ({dep['source']}) first."
+                        )
             needs = self.goal.setdefault("required_data", [])
             if source not in needs:
                 needs.append(source)
@@ -371,11 +439,20 @@ class Assignment:
 
         string = {"type": "string"}
         return [
-            _tool("plan_reads", "Define the evidence and operations needed for any multi-step account question. "
-                  "Use alongside the first reads. Use dataset source names for exhaustive requests; otherwise "
-                  "name the unmetered account actions required. Never substitute a sample.",
+            _tool("plan_reads", "Define the evidence, ordered steps, filters, columns and operations needed for any "
+                  "multi-step account question. Use alongside the first ready read. Pass steps in execution order "
+                  "with depends_on, needs_columns and needs_filters so dependencies, details/custom_fields flags "
+                  "and valid filters are verified upfront. Never substitute a sample.",
                   {"objective": string, "required_data": {"type": "array", "items": {"type": "string", "enum": sorted(SOURCES)}},
                    "operations": {"type": "array", "items": {"type": "string", "enum": sorted(OPERATIONS)}},
+                   "steps": {"type": "array", "items": {"type": "object", "properties": {
+                       "id": string,
+                       "source": {"type": "string", "enum": sorted(datasets.SOURCES)},
+                       "args": {"type": "object"},
+                       "depends_on": {"type": "array", "items": string},
+                       "needs_columns": {"type": "array", "items": string},
+                       "needs_filters": {"type": "array", "items": string},
+                   }, "required": ["id", "source", "args"]}},
                    "completion_criteria": string}, ["objective", "required_data", "completion_criteria"], self.plan),
             _tool("datasift_reference", "Read the team's API reference: routes, filters, pagination and usage rules.",
                   {}, [], reference),
@@ -515,6 +592,10 @@ class Assignment:
                 missing.append("rank by investor_transactions descending")
             if calc.get("coverage_gaps"):
                 missing.append("complete base dataset")
+        self._sync_steps()
+        for step in self.goal.get("steps") or []:
+            if step.get("status") != "done":
+                missing.append(f"step '{step['id']}' ({step['source']})")
         return list(dict.fromkeys(missing))
 
     def problems(self):

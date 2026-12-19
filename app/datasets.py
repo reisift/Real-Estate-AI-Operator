@@ -144,6 +144,66 @@ def validate(request: dict) -> tuple[str, dict]:
     return source, args
 
 
+DETAIL_ONLY_COLUMNS = frozenset({
+    "lists", "system_lists", "tags", "county", "latitude", "longitude",
+    "beds", "baths", "sqft", "year", "year_built", "equity_percent", "estimate_value",
+    "owner_age", "owner_deceased",
+})
+SOLD_FILTER_KEYS = frozenset({
+    "zips", "neighborhoods", "property_types", "exclude_property_types", "distressors",
+    "equity_min", "equity_max", "beds_min", "beds_max", "baths_min", "baths_max",
+    "value_min", "value_max", "year_built_min", "year_built_max",
+    "lot_sqft_min", "lot_sqft_max", "in_my_records",
+})
+SALE_ONLY_COLUMNS = frozenset({
+    "distressors", "distressor_count", "sale_amount", "sale_date",
+    "property_type_group", "is_in_my_records",
+})
+
+
+def validate_step(source: str, args: dict, *, needs_columns=None, needs_filters=None, deferred: bool = False) -> dict:
+    """Validate a planned read step's source, filters and column requirements before execution."""
+    if not isinstance(source, str) or source not in SOURCES or not isinstance(args, dict):
+        raise ValueError(f"Choose a supported dataset ({', '.join(SOURCES)}) and pass its args as an object.")
+    allowed = set(SOURCES[source]) | _OPTIONAL.get(source, set())
+    extra = set(args) - allowed
+    if extra:
+        raise ValueError(f"{source} does not accept {', '.join(sorted(extra))}. Allowed: {', '.join(sorted(allowed))}.")
+    if not deferred:
+        _, args = validate({"source": source, "args": args})
+    else:
+        if "filters" in args and not isinstance(args["filters"], dict):
+            raise ValueError("Pass filters as a JSON object.")
+        if any(type(args[k]) is not bool for k in ("details", "custom_fields") if k in args):
+            raise ValueError("Use true or false for details and custom_fields.")
+    if source in SOLD_SETS and isinstance(args.get("filters"), dict):
+        bad_filters = set(args["filters"]) - SOLD_FILTER_KEYS
+        if bad_filters:
+            raise ValueError(f"{source} does not support filter(s): {', '.join(sorted(bad_filters))}.")
+    if needs_filters:
+        if not isinstance(needs_filters, list) or not all(isinstance(f, str) and f.strip() for f in needs_filters):
+            raise ValueError("needs_filters must be a list of filter names.")
+        if source in SOLD_SETS:
+            bad = {f.strip() for f in needs_filters} - SOLD_FILTER_KEYS
+            if bad:
+                raise ValueError(f"{source} does not support filter(s): {', '.join(sorted(bad))}.")
+    if needs_columns:
+        if not isinstance(needs_columns, list) or not all(isinstance(c, str) and c.strip() for c in needs_columns):
+            raise ValueError("needs_columns must be a list of column names.")
+        cols = {c.strip() for c in needs_columns}
+        if source in LOCATIONS:
+            if any(c.startswith("custom.") for c in cols) and not args.get("custom_fields"):
+                raise ValueError(f"{source} needs args.custom_fields = true for custom field columns.")
+            need_detail = sorted(cols & DETAIL_ONLY_COLUMNS)
+            if need_detail and not args.get("details"):
+                raise ValueError(f"{source} needs args.details = true for {', '.join(need_detail)}.")
+        if source in ZIP_SETS:
+            sale_cols = sorted(cols & SALE_ONLY_COLUMNS)
+            if sale_cols:
+                raise ValueError(f"{source} does not carry {', '.join(sale_cols)}; use sold-properties instead.")
+    return args
+
+
 def branch(agent, request, text) -> dict:
     source, args = validate(request)
     key = jobs._args_key(agent.name, "read_dataset", {"source": source, "args": args})
@@ -555,8 +615,8 @@ def _listing(lib, account, source, args):
     if source in LOCATIONS and not issues and (args.get("details") or args.get("custom_fields")):
         _details(lib, account, rows, bool(args.get("custom_fields")), issues, stats)
     elif source in LOCATIONS:
-        # List rows carry no county. Never infer county from a city or ZIP. Fill sparse
-        # records only through the free CRM read and respect the per-record ceiling.
+        # List rows carry no county. Never guess it from a city. Fill sparse records through the
+        # free CRM read within the per-record ceiling; _zip_counties then looks up the rest by ZIP.
         reads = 0
         for item in rows:
             if all(item.get(k) for k in ("address", "county", "state", "zip")):
@@ -575,9 +635,48 @@ def _listing(lib, account, source, args):
                 item.update({k: v for k, v in fresh.items() if v not in (None, "", []) and not item.get(k)})
         stats["enrichments"] = reads
     if source in LOCATIONS:
+        _zip_counties(lib, account, rows, issues, stats)
         stats["duplicates"] = stats["fetched"] - len(rows)
         stats["missing"] = {k: sum(not r.get(k) for r in rows) for k in ("address", "county", "state", "zip")}
     return {"scope": scope, "rows": rows, "coverage": stats, "issues": issues}
+
+
+ZIP_LOOKUPS = 60
+
+
+def _zip_counties(lib, account, rows, issues, stats):
+    """County from SiftMap's ZIP lookup, only when the ZIP lies in one county of the row's own state.
+
+    A city name is never used. A ZIP spanning counties leaves the county blank and says why.
+    """
+    wanted = sorted({r["zip"] for r in rows if not r.get("county") and r.get("zip") and r.get("state")})
+    if not wanted:
+        return
+    found, split, failed = {}, [], 0
+    for code in wanted[:ZIP_LOOKUPS]:
+        try:
+            got = lib.resolve_place(account, code)
+        except lib.CRMError as exc:
+            if re.search(r"\b(?:401|402|403|429)\b", str(exc)):
+                raise
+            failed += 1
+            continue
+        zips = [m for m in got["matches"] if m["type"] == "zip"]
+        if len(zips) == 1 and len(zips[0]["counties"]) == 1:
+            found[code] = (zips[0]["state"], zips[0]["counties"][0])
+        elif zips:
+            split.append(code)
+    filled = 0
+    for row in rows:
+        hit = found.get(row.get("zip")) if not row.get("county") else None
+        if hit and hit[0] == row.get("state"):
+            row.update(county=_county(hit[1]["county"]), county_fips=hit[1]["fips"], county_source="zip lookup")
+            filled += 1
+    stats["county_from_zip"] = filled
+    if split:
+        stats["multi_county_zips"] = split[:20]
+    if failed or len(wanted) > ZIP_LOOKUPS:
+        stats["county_lookup_skipped"] = failed + max(0, len(wanted) - ZIP_LOOKUPS)
 
 
 def _catalog(lib, account, source):
