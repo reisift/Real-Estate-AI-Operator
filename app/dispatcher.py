@@ -10,6 +10,7 @@ import asyncio
 import os
 import socket
 import time
+import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -54,6 +55,11 @@ async def handle(agent: Agent, task: dict) -> None:
         ready = await asyncio.to_thread(work.save, task, payload, run)
     except Exception as exc:
         print(f"[dispatcher] {task['id']} {task['task_type']} failed: {type(exc).__name__}", flush=True)
+        # Code bugs only: frames and message, never provider or DataSift response text.
+        if isinstance(exc, (AttributeError, TypeError, KeyError, IndexError)):
+            frames = traceback.extract_tb(exc.__traceback__)[-6:]
+            where = " <- ".join(f"{os.path.basename(f.filename)}:{f.lineno} {f.name}" for f in reversed(frames))
+            print(f"[dispatcher] {task['id']} {type(exc).__name__}: {str(exc)[:200]} at {where}", flush=True)
         calls = exc.calls if isinstance(exc, llm.LLMError) else run.calls if run else []
         await asyncio.to_thread(work.failed, task, work.explain(exc, agent.label, timeout), calls, started=payload)
         ready = True
