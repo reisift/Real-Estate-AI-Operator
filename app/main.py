@@ -18,7 +18,18 @@ from .skills import tools_for
 
 app = FastAPI(title="Real Estate AI Operator Bootcamp", version="0.2.0")
 _SIFTOS = Path(__file__).parent / "static" / "siftos"
-app.mount("/os/static", StaticFiles(directory=_SIFTOS), name="siftos")
+
+
+class _Revalidated(StaticFiles):
+    """Every deploy changes siftos.js; browsers must not run yesterday's copy against today's API."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/os/static", _Revalidated(directory=_SIFTOS), name="siftos")
 
 
 def _siftos_allowed(request: Request) -> bool:
@@ -32,7 +43,7 @@ def _siftos_allowed(request: Request) -> bool:
 
 @app.get("/os")
 def siftos_page():
-    return FileResponse(_SIFTOS / "index.html")
+    return FileResponse(_SIFTOS / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/os/api/state")

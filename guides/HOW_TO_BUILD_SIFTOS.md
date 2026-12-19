@@ -43,7 +43,13 @@ We looked at how AI agent workspaces lay out their sidebars in 2026 (Microsoft C
 | Connections / settings | Which accounts are linked | **Connections**: which keys are set, never the values | `.env` / Fly secrets |
 | Help | How it works | **How SiftOS is built** | — |
 
-The Inbox is the one every product puts near the top: it's where agents ask you for things. In SiftOS, the **Needs you** tab is empty on purpose until Shihan ships. Today those asks come to you in chat.
+The Inbox is the one every product puts near the top: it's where agents ask you for things. In SiftOS, **Needs you** (and the badge next to Inbox) lists every conversation from the last 3 days whose latest turn ended on you:
+
+- **Needs \<input\>**: the employee stopped to ask for something it can't guess, like an address or a board.
+- **Which job?**: you said "change that" with more than one job running.
+- **Failed**: the task stopped with an error.
+
+It leaves the list the moment you reply in that chat thread. You answer in Discord or Slack; the page only reads. `bus.needs_you()` builds the list from the task bus.
 
 ## 3. The design
 
@@ -95,6 +101,6 @@ Ask your AI: "Add a Markets page to SiftOS following guides/HOW_TO_BUILD_SIFTOS.
 
 These are planned, not built. Don't tell an employee it can do them yet.
 
-1. **Inbox: Needs you.** Confirm codes, clarifying questions and blocked tasks already exist on the task bus. They'll show here with Approve and Answer buttons.
+1. **Answer from the Inbox.** Needs you already lists the asks. Next is an Answer box on each one that posts your reply into the same thread, which is the same path as the Ask Shihan step below.
 2. **Ask Shihan.** A chat box that puts your message on the task bus, the same way a Discord message does. The web server still never runs the agent; the dispatcher does. This changes the "web never runs agents" rule to "web only enqueues", so it needs Tyler's sign-off first.
 3. **Shihan builds agents with you.** It drafts a new employee's `agent.yaml`, `CLAUDE.md` and lane pages, then hands skills to the normal path: A/B test, then `scripts/install_skill.py`. Nothing skips the test.

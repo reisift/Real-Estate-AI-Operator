@@ -636,6 +636,65 @@ def active(limit: int = 40) -> list[dict]:
             return [dict(r) for r in cur.fetchall()]
 
 
+def _asks_operator(row: dict) -> str:
+    if row["status"] == "failed":
+        return "failed"
+    if row["status"] != "done":
+        return ""
+    if row.get("awaiting"):
+        return "input"
+    return "which" if row.get("clarify") else ""
+
+
+def needs_you(hours: int = 72, limit: int = 20) -> list[dict]:
+    """Conversations whose latest turn ended on the operator: a missing input, a "which one?", or a failure."""
+    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    if _use_memory():
+        with _lock:
+            latest: dict[str, dict] = {}
+            for t in _mem_tasks:
+                if t.get("parent_task_id") or timestamp(t["created_at"]) < since.timestamp():
+                    continue
+                scope = t.get("conversation_id") or str(t["thread_id"])
+                if scope not in latest or timestamp(t["created_at"]) >= timestamp(latest[scope]["created_at"]):
+                    latest[scope] = t
+            rows = []
+            for t in latest.values():
+                payload, result = t.get("payload") or {}, t.get("result") or {}
+                rows.append({
+                    "id": str(t["id"]), "agent": t["target_agent"], "status": t["status"],
+                    "created_at": t["created_at"], "source": t.get("source"), "error": t.get("error") or "",
+                    "awaiting": (payload.get("objective") or {}).get("awaiting") or "",
+                    "clarify": bool(payload.get("clarify")),
+                    "text": str(payload.get("text") or "")[:240],
+                    "reply": str(result.get("reply") or result.get("text") or "")[:300],
+                })
+    else:
+        with _pg() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """select distinct on (coalesce(conversation_id, thread_id::text))
+                              id::text as id, target_agent as agent, status, created_at, source,
+                              coalesce(error, '') as error,
+                              coalesce(payload->'objective'->>'awaiting', '') as awaiting,
+                              payload ? 'clarify' as clarify,
+                              left(coalesce(payload->>'text', ''), 240) as text,
+                              left(coalesce(result->>'reply', result->>'text', ''), 300) as reply
+                       from tasks where parent_task_id is null and created_at > %s
+                       order by coalesce(conversation_id, thread_id::text), created_at desc""",
+                    (since,),
+                )
+                rows = [dict(r) for r in cur.fetchall()]
+    picked = []
+    for row in rows:
+        kind = _asks_operator(row)
+        if kind:
+            row["kind"] = kind
+            row["error"] = str(row.get("error") or "")[:160]
+            picked.append(row)
+    return sorted(picked, key=lambda r: timestamp(r["created_at"]), reverse=True)[:limit]
+
+
 def memory_snapshot() -> dict:
     """Never publish prompts, signed tool transcripts or private row sets on the debug endpoint."""
     with _lock:

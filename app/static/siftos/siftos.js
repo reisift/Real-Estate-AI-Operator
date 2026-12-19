@@ -47,6 +47,16 @@ function agentLabel(name) {
   return (data?.agents.find((a) => a.name === name) || {}).label || name;
 }
 
+function needLine(n) {
+  const [pill, label] = {
+    input: ["pill-warn", `Needs ${n.awaiting}`],
+    which: ["pill-blue", "Which job?"],
+    failed: ["pill-danger", "Failed"],
+  }[n.kind];
+  const detail = n.kind === "failed" ? n.error : n.reply;
+  return `<span class="pill ${pill}">${esc(label)}</span>${detail ? `<div class="muted">${esc(detail)}</div>` : ""}`;
+}
+
 function busy(name) {
   return (data?.work || []).some((w) => w.agent === name);
 }
@@ -61,6 +71,7 @@ const PAGES = {
       const live = new Set(data.agents.flatMap((a) => a.skills.filter((s) => s.live).map((s) => s.name)));
       const api = data.budget.api || {};
       const stats = [
+        [data.needs_you.length, "Need you"],
         [data.agents.length, "AI employees"],
         [live.size, "Live skills"],
         [data.work.length, "In flight"],
@@ -86,13 +97,19 @@ const PAGES = {
     subtitle: () => "What needs you, what is running, and what is waiting on the API.",
     render: () => {
       const tabs = [
-        ["needs", "Needs you", 0],
+        ["needs", "Needs you", data.needs_you.length],
         ["flight", "In flight", data.work.length],
         ["queued", "Queued", data.queue.length],
       ];
       let body = "";
       if (inboxTab === "needs") {
-        body = `<div class="empty">Approvals and questions from your employees will land here once ${esc(data.os.platform_agent)} is live. Today they come to you in ${esc(data.os.chat === "slack" ? "Slack" : "Discord")}.</div>`;
+        const chat = data.os.chat === "slack" ? "Slack" : "Discord";
+        body = data.needs_you.length
+          ? `<p class="section-title">Answer in ${esc(chat)}, in the same thread. This page only reads.</p>` +
+            table(["Employee", "You asked", "They need", "When"], data.needs_you.map((n) => [
+              esc(agentLabel(n.agent)), esc(n.text || "—"), needLine(n), esc(ago(n.created_at)),
+            ]))
+          : `<div class="empty">Nothing is waiting on you. When an employee stops to ask for an input, asks which job you meant, or a task fails, it shows here for 3 days or until you reply.</div>`;
       } else if (inboxTab === "flight") {
         body = data.work.length
           ? table(["Employee", "Ask", "Status", "Started"], data.work.map((w) => [
@@ -299,7 +316,7 @@ function renderRoster() {
       <span class="nav-text">${esc(a.label)}</span>
       <span class="status-dot ${busy(a.name) ? "is-working" : ""}" title="${busy(a.name) ? "Working" : "Idle"}"></span>
     </a>`).join("");
-  const waiting = data.queue.length + data.work.length;
+  const waiting = data.needs_you.length;
   const badge = document.getElementById("inbox-badge");
   badge.hidden = !waiting;
   badge.textContent = waiting;

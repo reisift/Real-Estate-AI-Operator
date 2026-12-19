@@ -100,6 +100,11 @@ def state() -> dict[str, Any]:
     for row in work:
         row["text"] = privacy.mask_text(row.get("text") or "")
         row["created_at"] = str(row.get("created_at") or "")
+    asks, asks_error = _safely(bus.needs_you, [])
+    for row in asks:
+        for field in ("text", "reply", "error"):
+            row[field] = privacy.mask_text(row.get(field) or "")
+        row["created_at"] = str(row.get("created_at") or "")
     queue, queue_error = _safely(rate_queue.list_queue, [])
     costs, cost_error = _safely(_costs, {"days": 7, "total_usd": 0.0, "by_agent": {}})
     budget, budget_error = _safely(DEFAULT_RATE_BUDGET.status, {})
@@ -117,6 +122,7 @@ def state() -> dict[str, Any]:
         "agents": [_agent(a) for _, a in sorted(agents.items())],
         "brain": _brain(agents),
         "work": work,
+        "needs_you": asks,
         "queue": [
             {"id": q.get("id"), "agent": q.get("agent"), "ask": privacy.mask_text(str(q.get("ask") or ""))[:240],
              "group": q.get("group"), "calls_needed": q.get("calls_needed"), "queued_at": q.get("queued_at")}
@@ -124,6 +130,6 @@ def state() -> dict[str, Any]:
         ],
         "budget": budget,
         "costs": costs,
-        "errors": {k: v for k, v in {"work": work_error, "queue": queue_error, "costs": cost_error,
+        "errors": {k: v for k, v in {"work": work_error, "needs_you": asks_error, "queue": queue_error, "costs": cost_error,
                                        "budget": budget_error}.items() if v},
     }

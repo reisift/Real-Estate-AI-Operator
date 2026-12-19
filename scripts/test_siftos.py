@@ -40,8 +40,29 @@ class SiftOSTests(unittest.TestCase):
         finally:
             bus.complete(parent["id"], {"reply": "done"})
 
+    def test_needs_you_lists_open_asks_until_the_operator_replies(self):
+        scope = "test-needs-you"
+        asked = bus.enqueue("roma", "operator_message",
+                            {"text": "Comp it, call 865-555-0134", "objective": {"awaiting": "address"}},
+                            "test", conversation_id=scope)
+        bus.complete(asked["id"], {"reply": "Which address?"})
+        broke = bus.enqueue("atlas", "operator_message", {"text": "Map Duval"}, "test", conversation_id="test-failed")
+        bus.fail(broke["id"], "DataSift did not return a usable response.")
+        rows = {r["id"]: r for r in siftos.state()["needs_you"]}
+        self.assertEqual(rows[str(asked["id"])]["kind"], "input")
+        self.assertEqual(rows[str(asked["id"])]["awaiting"], "address")
+        self.assertNotIn("865-555-0134", rows[str(asked["id"])]["text"])
+        self.assertEqual(rows[str(broke["id"])]["kind"], "failed")
+
+        answer = bus.enqueue("roma", "operator_message", {"text": "12 Oak St"}, "test", conversation_id=scope)
+        bus.complete(answer["id"], {"reply": "Comped."})
+        ids = {r["id"] for r in bus.needs_you()}
+        self.assertNotIn(str(asked["id"]), ids)
+        self.assertNotIn(str(answer["id"]), ids)
+
     def test_api_needs_a_key_off_this_computer(self):
         self.assertEqual(self.client.get("/os").status_code, 200)
+        self.assertEqual(self.client.get("/os/static/siftos.js").headers["cache-control"], "no-cache")
         with patch.object(config, "SIFTOS_TOKEN", ""):
             self.assertEqual(self.client.get("/os/api/state").status_code, 403)
         with patch.object(config, "SIFTOS_TOKEN", "letmein"):
