@@ -32,7 +32,7 @@ A property on several lists is **stacked**. More than one reason to sell usually
 - List, tag and status aren't the same thing. The status is where the lead is right now, and there's only one.
 
 ## For the AI team
-`system-lists` is DataSift's built-in lists and already has the count (`GET /api/internal/system-list/`). `lists` and `tags` are the ones the account made (`/list/`, `/tag/`). Account absentee is `{"any_lists": ["Absentee Owners"]}` on `record-count`. That is not SiftMap `absentee: true`. `phone-tags` is `/api/internal/phone/tag/`.
+`system-lists` is DataSift's built-in lists and already has the count (`GET /api/internal/system-list/`). `lists` and `tags` are the ones the account made (`/list/`, `/tag/`). Account absentee is `{"any_system_lists": ["Absentee Owners"]}` on `record-count`. That is not SiftMap `absentee: true`. `phone-tags` is `/api/internal/phone/tag/`.
 
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles

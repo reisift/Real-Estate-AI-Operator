@@ -45,6 +45,7 @@ _DOMAIN = re.compile(
     r"sold|price|prices|bed|beds|bath|baths|sq\.?\s*ft|lot|acre|"
     r"presets?|filter|filters|tag|tags|status|statuses|boards?|columns?|phases?|tasks?|cards?|"
     r"usage|credit|credits|api|endpoint|account|screen|page|feature|"
+    r"tool|tools|branch|branches|limit|limits|error|errors|blocked|"
     r"address|addresses|score|scores|prediction|transaction|transactions|"
     r"follow[\s-]?up|cadence|objection|appointment|script|motivation|"
     r"seller\s+financ\w*|negotiat\w*|wholesale|assignment|"

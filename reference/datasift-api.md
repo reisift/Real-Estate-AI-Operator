@@ -67,6 +67,7 @@ These are capabilities of the Python client and API key (same spec, 2026-12-09),
 | Records filter preset and folder | `POST /api/internal/filter-preset/` and `/api/internal/filter-preset-folder/` on the CRM base |
 | Custom field, group, option, and a record's values | `POST /api/internal/custom-fields/`, `PATCH /api/internal/property/{uuid}/custom-field/update-values/` |
 | Task: create, list, complete, presets, which records a task is on | `/api/internal/task/` and `/api/internal/task/{uuid}/property/` |
+| Search or count records already in the account | `POST /api/internal/property/` with the GET override. Filters in `query.must`. Keys: [`records-filters.md`](records-filters.md) |
 | Create a property | `POST /api/internal/property/` |
 | Skip trace a property | `POST /api/internal/property/skip-trace/` |
 
@@ -96,7 +97,7 @@ Property Usage is one monthly allowance shared by uploads, SiftMap, the API, and
 - Once the allowance is gone the API returns 402, unless Auto-use (pay with credits) is on. Auto top-up buys more credits. Both are in Settings, then Credits, for an owner, super admin, or admin. The API calls them Auto Use and Auto Add. Agents cannot change either.
 - Records added before about January 2026 may lack DataSift's property id, so SiftMap can charge for them once more.
 
-Rules: https://intercom.help/reisift/en/articles/17603450-understanding-property-usage · https://developers.datasift.ai/guides/property-usage-and-credits · SiftMap filter keys: [`siftmap-filters.md`](siftmap-filters.md)
+Rules: https://intercom.help/reisift/en/articles/17603450-understanding-property-usage · https://developers.datasift.ai/guides/property-usage-and-credits · SiftMap filter keys: [`siftmap-filters.md`](siftmap-filters.md) · Records filter keys: [`records-filters.md`](records-filters.md)
 
 ---
 

@@ -10,7 +10,7 @@ description: >
   Shared by every employee. A write is previewed first and not sent until the
   operator says so.
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-18: 97.8% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.00889175 → $0.00019246).
+# A/B result 2026-12-19: 94.5% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.00296726 → $0.0001625).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:meta/muse-ember-1.1
@@ -40,7 +40,8 @@ Core map (also in the prompt as `datasift/account-actions.md`):
 | How many records are in the Ready to Call preset? | `preset-count` with `{"preset": "Ready to Call"}` |
 | Count every preset in a folder | `preset-counts` with `{"folder": "00 Niche Sequential Marketing"}` |
 | How many records are on Probate and not tagged Dead? | `record-count` with `{"filters": {"any_lists": ["Probate"], "must_not": {"any_tags": ["Dead"]}}}` |
-| How many absentee owners in my account? | `system-lists` or `record-count` with `{"filters": {"any_lists": ["Absentee Owners"]}}` — **not** `{"absentee": true}` |
+| How many absentee owners in my account? | `system-lists` or `record-count` with `{"filters": {"any_system_lists": ["Absentee Owners"]}}` — **not** `{"absentee": true}` |
+| How many 3-bed / ZIP / value / neighborhood / status / board records in my account? | `record-filter-keys`, then `record-count` with Records keys (`bedrooms`, `any_zip5`, `estimate_value`, `any_neighborhood`, `any_property_status`, `any_boards`). Titles work for lists, tags, statuses, boards, and system lists. |
 | Zip breakdown of a list | `records` with that list filter; group from address zips (paginate if needed) |
 | Which lists have over 500 records? | `lists` with `{"min_records": 500}` |
 | Built-in lists (Absentee, Free & Clear, …) | `system-lists` |
@@ -80,6 +81,8 @@ Titles work wherever an id does. If two things share a title, the tool lists bot
 - Out of usage: it resets on the 1st. To go on sooner, an owner, super admin, or admin turns on Auto-use, and Auto top-up if credits are low, in Settings, then Credits. Do not retry.
 - "Why is my usage high?" Use `usage-history`.
 - Before you build a SiftMap filter, read `map-filter-keys`. A misspelled key is ignored and matches too much.
+- Before you build a Records filter, read `record-filter-keys`. Account questions use Records keys (`bedrooms`, `any_zip5`). SiftMap keys (`beds_min`) and Sold Properties keys (`beds_min`) are different searches.
+- What's already in the account is a Records search. SiftMap `in_my_account_mode` and Sold Properties `in_my_records` only flag market rows that are already in the account.
 
 ## Counting
 

@@ -34,7 +34,7 @@ Filters answer "who do I work today?" Save one as a **preset** and it's there to
 - Exclude Do Not Market and recently sold from every marketing filter.
 
 ## For the AI team
-A preset is how a company saves "who do I call today." `filter-presets` and `filter-preset` read `/api/internal/filter-preset/`. `preset-count` compiles that filter (`POST .../compile/`) and counts records. `preset-records` lists them. `check-filter` tests a filter before `create-filter-preset` saves it. Pass their title. Do not invent a filter key.
+A preset is how a company saves "who do I call today." `filter-presets` and `filter-preset` read `/api/internal/filter-preset/`. `preset-count` compiles that filter (`POST .../compile/`) and counts records. `preset-records` lists them. `check-filter` tests a filter before `create-filter-preset` saves it. Pass their title. Records keys are in `reference/records-filters.md`. Do not invent a filter key. SiftMap keys are a different list.
 
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles

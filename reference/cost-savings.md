@@ -12,7 +12,7 @@ What each skill saves by running on its A/B winner instead of the Claude baselin
 <!-- savings:current:start -->
 | Skill | Agent | Tested | Baseline | Winner | Quality (winner vs baseline) | Skill step | Skill step savings | Whole run | Whole run savings | Saved per 1,000 runs | Sample |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `datasift-account` | quinn | 2026-12-18 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 50% | $0.00889175 → $0.00019246 | 97.8% | — | — | $8.70 (skill only) | 4 cases × 2 trials |
+| `datasift-account` | quinn | 2026-12-19 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 50% | $0.00296726 → $0.0001625 | 94.5% | — | — | $2.80 (skill only) | 5 cases × 2 trials |
 | `datasift-record-lookup` | diggs | 2026-12-18 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 50% | $0.007403 → $0.000363149 | 95.1% | — | — | $7.04 (skill only) | 3 cases × 2 trials |
 | `doors-to-deal` | atlas | 2026-12-18 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 67% | $0.003226667 → $0.00030493 | 90.5% | — | — | $2.92 (skill only) | 3 cases × 2 trials |
 | `lead-management-kpi-qa` | roma | 2026-12-18 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 33% | $0.024655 → $0.000223171 | 99.1% | — | — | $24.43 (skill only) | 3 cases × 2 trials |
@@ -39,4 +39,5 @@ Every `--apply`, oldest first. A rerun on the same day replaces that day's row.
 | 2026-12-18 | `rehab-estimator` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 99.5% | — | $42.27 (skill only) |
 | 2026-12-18 | `real-estate-comping` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 99.1% | — | $21.65 (skill only) |
 | 2026-12-18 | `doors-to-deal` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 90.5% | — | $2.92 (skill only) |
+| 2026-12-19 | `datasift-account` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 94.5% | — | $2.80 (skill only) |
 <!-- savings:history:end -->

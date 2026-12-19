@@ -1324,6 +1324,7 @@ _OPERATOR_VOICE = (
     "Slow pulls run in the background. Use the actual results, never announce that a skill finished. "
     "Never dump JSON. Dates, counts, and the direct answer first. "
     "Activity log on a property → datasift_account action record-log. Message board → record-notes. "
+    "Account how-many / Records filters → record-filter-keys then record-count (see datasift/account-actions). "
     "SiftMap how-many / county counts → map-filter-keys then map-search (see datasift/account-actions). "
     "For SiftMap Pro Advanced Geography, pass a county and state first, then neighborhood with the "
     "start of the name. Autocomplete uses Sold Properties names. If there are choices, ask which "

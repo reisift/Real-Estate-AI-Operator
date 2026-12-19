@@ -112,6 +112,16 @@ class AccountFixture:
             return {"count": len(self.tasks), "results": rows}
         if path.endswith(f"/filter-preset/{ident(888)}/"):
             return {"title": "Open", "uuid": ident(888), "filters": {"must": {"property_type": "clean"}}}
+        if path.endswith("/list/"):
+            return {"count": 1, "results": [{"uuid": ident(51), "title": "Probate"}]}
+        if path.endswith("/system-list/"):
+            return {"count": 1, "results": [{"uuid": ident(52), "title": "Absentee Owners"}]}
+        if path.endswith("/tag/"):
+            return {"count": 1, "results": [{"uuid": ident(53), "title": "Dead"}]}
+        if path.endswith("/phone/tag/"):
+            return {"count": 1, "results": [{"uuid": ident(54), "title": "Wife"}]}
+        if path.endswith("/global-status/"):
+            return {"count": 1, "results": [{"uuid": ident(50), "title": "New Lead"}]}
         if path.endswith("/siftline/board/"):
             return {"count": 1, "results": [self.board]}
         if path.endswith(f"/siftline/board/{ident(99)}/"):
@@ -834,6 +844,68 @@ class ObjectiveTests(unittest.TestCase):
         self.assertIn("1 of 3 sold properties are already in your records.", answer)
         self.assertIn("Absentee (2 sales; 2 of your records on Absentee Owners)", answer)
         self.assertIn("High equity (1 sale; 1 of your records on High Equity)", answer)
+
+    def test_records_filters_holds_steer_and_partial_finish(self):
+        from app import scope
+
+        self.assertFalse(objectives.held("How many 3 beds do I have in the account? Do not use bedrooms."))
+        self.assertFalse(objectives.held("Check if I have records in Duval."))
+        self.assertTrue(objectives.held("Don't count the records."))
+        self.assertEqual(scope.question("What is a tool branch limit?", "Duval Hot Leads", active=True), "")
+        records_ask = "Filter the records page for the Lead Management board, all phases, beds 3 or more."
+        self.assertNotIn("board", objectives.contract(records_ask)["required_data"])
+        self.assertEqual(
+            objectives.contract("Read every address on the Intake board.")["required_data"],
+            ["board"],
+        )
+        assignment = objectives.Assignment({
+            "text": "How many 3-bedroom records are in the account?",
+            "objective": {"objective": "count", "required_data": ["records"], "operations": [], "status": "open"},
+        })
+        assignment.reads.append({"action": "record-count", "ok": True, "facts": {"count": 160}})
+        answer, proof, _ = assignment.finish("There are 160 three-bed records.", ["analyze_data: filter"])
+        blocked = objectives.Assignment({
+            "text": "Rank the board.",
+            "objective": {"objective": "rank", "required_data": ["board"], "operations": [], "status": "open"},
+        })
+        dropped, _, _ = blocked.finish("We ranked everyone first.", ["complete board data"])
+        self.assertNotIn("ranked everyone", dropped)
+        self.assertFalse(proof["ok"])
+        self.assertIn("160", answer)
+        self.assertIn("couldn't verify", answer)
+
+        account = self.lib.Account()
+        ready = account._ids_for_titles({
+            "any_lists": ["Probate"],
+            "any_system_lists": ["Absentee Owners"],
+            "any_property_status": ["New Lead"],
+            "any_boards": ["Lead Management"],
+            "any_structure_type": ["SFR"],
+            "must_not": {"any_tags": ["Dead"]},
+        })
+        self.assertEqual(ready["any_lists"], [ident(51)])
+        self.assertEqual(ready["any_system_lists"], [ident(52)])
+        self.assertEqual(ready["any_property_status"], [ident(50)])
+        self.assertEqual(ready["any_boards"], [ident(99)])
+        self.assertEqual(ready["any_structure_type"], ["Single Family Residential"])
+        self.assertEqual(ready["must_not"]["any_tags"], [ident(53)])
+        checked = account.check_filter({"any_system_lists": ["Absentee Owners"], "bedrooms": [3, None]})
+        self.assertEqual(checked["filter"]["any_system_lists"], [ident(52)])
+        mapped = self.lib.normalize_map_query({
+            "county": "Okaloosa", "state": "FL", "in_my_account_mode": "in",
+        })
+        self.assertEqual(mapped["filters"]["in_my_account_mode"], "in")
+        keys = account.record_filter_keys()
+        self.assertIn("`any_zip5`", keys)
+        self.assertIn("`bedrooms`", keys)
+        self.assertIn("`any_system_lists`", keys)
+        self.assertNotRegex(keys, r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+        self.fixture.extra[f"/siftline/board/{ident(99)}/"] = dict(self.fixture.board)
+        self.fixture.extra["/column/"] = {"count": len(self.fixture.phases), "results": self.fixture.phases}
+        title, phases = account.board_phases("Lead Management")
+        self.assertEqual(title, "Lead Management")
+        self.assertEqual(len(phases), 10)
 
 
 if __name__ == "__main__":

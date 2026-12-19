@@ -54,13 +54,28 @@ from throttle import DEFAULT_RATE_BUDGET, DEFAULT_THROTTLE, RateLimitError, Thro
 
 PORTAL_URL = "https://developers.datasift.ai/"
 SIFTMAP_FILTERS = Path(__file__).resolve().parents[1] / "reference" / "siftmap-filters.md"
+RECORDS_FILTERS = Path(__file__).resolve().parents[1] / "reference" / "records-filters.md"
 CATALOG_FILE = Path(__file__).resolve().parent / "datasift_catalog.json"
 API = "/api/internal"
 FINDER = "/api/internal/market-finder"
 UUID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.I)
 MAX_ROWS = 5000          # most rows one listing will page through
 MAX_PER_RECORD = 20      # DataSift: more records than this belongs in a bulk job, not single calls
-TITLE_FILTERS = {"any_tags": "tag", "all_tags": "tag", "any_lists": "list", "all_lists": "list"}
+TITLE_FILTERS = {
+    "any_tags": "tag", "all_tags": "tag", "any_lists": "list", "all_lists": "list",
+    "any_phone_tags": "phone tag", "all_phone_tags": "phone tag",
+    "any_property_status": "status", "any_boards": "board",
+}
+SYSTEM_LIST_FILTERS = {"any_system_lists", "all_system_lists"}
+COLUMN_FILTERS = {"any_columns"}
+# Spoken structure-type shorts → the title Records stores.
+_STRUCTURE_ALIASES = {
+    "sfr": "Single Family Residential",
+    "single family": "Single Family Residential",
+    "single-family": "Single Family Residential",
+    "single_family": "Single Family Residential",
+    "house": "Single Family Residential",
+}
 
 # POST routes that only read.
 READ_POSTS = (
@@ -638,15 +653,15 @@ def _end_of_day(timezone: str) -> str:
 
 # Shorthand operators (and models) invent → real list / tag filters.
 _FILTER_ALIASES = {
-    "absentee": ("any_lists", "Absentee Owners"),
-    "absentee_owner": ("any_lists", "Absentee Owners"),
-    "absentee_owners": ("any_lists", "Absentee Owners"),
-    "owner_occupied": ("any_lists", "Owner Occupied"),
-    "free_and_clear": ("any_lists", "Free & Clear"),
-    "free_clear": ("any_lists", "Free & Clear"),
-    "senior": ("any_lists", "Senior Homeowners"),
-    "senior_owner": ("any_lists", "Senior Homeowners"),
-    "senior_homeowners": ("any_lists", "Senior Homeowners"),
+    "absentee": ("any_system_lists", "Absentee Owners"),
+    "absentee_owner": ("any_system_lists", "Absentee Owners"),
+    "absentee_owners": ("any_system_lists", "Absentee Owners"),
+    "owner_occupied": ("any_system_lists", "Owner Occupied"),
+    "free_and_clear": ("any_system_lists", "Free & Clear"),
+    "free_clear": ("any_system_lists", "Free & Clear"),
+    "senior": ("any_system_lists", "Senior Homeowners"),
+    "senior_owner": ("any_system_lists", "Senior Homeowners"),
+    "senior_homeowners": ("any_system_lists", "Senior Homeowners"),
 }
 
 
@@ -877,6 +892,12 @@ def normalize_map_query(query: dict) -> dict:
     for key in list(filters):
         if key in _MAP_FRIENDLY:
             filters.pop(key, None)
+    # Official keys such as in_my_account_mode and beds_min belong in filters.
+    for key, value in query.items():
+        if key in ("addresses", "polygon", "filters") or key in _MAP_FRIENDLY:
+            continue
+        if key not in filters and value not in (None, ""):
+            filters[key] = value
     out: dict = {}
     if addresses:
         out["addresses"] = addresses
@@ -1171,6 +1192,7 @@ class Account:
             "list": "/list/", "list folder": "/list-folder/", "tag": "/tag/", "tag folder": "/tag-folder/",
             "phone tag": "/phone/tag/", "filter preset": "/filter-preset/", "filter folder": "/filter-preset-folder/",
             "board": "/siftline/board/", "task group": "/task-group/", "task preset": "/task-preset/",
+            "status": "/global-status/", "system list": "/system-list/",
         }
         if kind not in self._cache:
             self._cache[kind] = self._all(API + paths[kind])
@@ -1225,6 +1247,10 @@ class Account:
         if got:
             return got
         raise CRMError(f"No {kind} titled '{name}'.")
+
+    def resolve_system_list(self, name: str) -> str:
+        """A system-list uuid. Records filters use any_system_lists, not any_lists."""
+        return self.resolve("system list", name)
 
     def resolve_record(self, record: str) -> str:
         """A record uuid for an address already in the account."""
@@ -1313,11 +1339,18 @@ class Account:
     # ── Records page: counts and filters ─────────────────────────────────────
 
     def _ids_for_titles(self, must: dict) -> dict:
-        """Tag and list titles become ids, including inside must_not. DataSift only takes ids."""
+        """Titles become ids, including inside must_not. DataSift only takes ids for these keys."""
         out = {}
         for key, value in must.items():
+            values = value if isinstance(value, list) else _many(value)
             if key in TITLE_FILTERS:
-                out[key] = [self.resolve(TITLE_FILTERS[key], v) for v in (value if isinstance(value, list) else _many(value))]
+                out[key] = [self.resolve(TITLE_FILTERS[key], v) for v in values]
+            elif key in SYSTEM_LIST_FILTERS:
+                out[key] = [self.resolve_system_list(v) for v in values]
+            elif key in COLUMN_FILTERS:
+                out[key] = [self.resolve_column(v) for v in values]
+            elif key == "any_structure_type":
+                out[key] = [_STRUCTURE_ALIASES.get(_fold(v), v) for v in values]
             elif key == "must_not" and isinstance(value, dict):
                 out[key] = self._ids_for_titles(value)
             else:
@@ -1883,7 +1916,7 @@ class Account:
             choices = ", ".join(str(b.get("title")) for b in matches[:8])
             raise CRMError(f"Which board? Matches: {choices}." if matches else "No matching board. Which board title should I use?")
         board = matches[0]
-        phases = self._board_columns(board, strict=True)
+        phases = self._board_columns(board, strict=False)
         if (not isinstance(phases, list) or not phases or not board.get("title")
                 or not all(isinstance(c, dict) and c.get("title") and UUID.fullmatch(str(c.get("uuid"))) for c in phases)
                 or len({c["uuid"] for c in phases}) != len(phases)):
@@ -2145,6 +2178,10 @@ class Account:
     @action("map-filter-keys", "SiftMap", "DataSift's list of SiftMap filter keys. Read it before building a filter")
     def map_filter_keys(self) -> str:
         return SIFTMAP_FILTERS.read_text(encoding="utf-8")
+
+    @action("record-filter-keys", "Records", "Records-page filter keys for properties already in the account. Read it before building a records filter")
+    def record_filter_keys(self) -> str:
+        return RECORDS_FILTERS.read_text(encoding="utf-8")
 
     # SiftMap needs a world polygon when searching by property ids (same as the map UI).
     _MAP_WORLD = (

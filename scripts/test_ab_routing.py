@@ -31,6 +31,7 @@ GOOD = {
         "Absentee North: 3,450 records; Probate East: 920.",
         "No custom fields are set up.",
         "Preview only: an empty list named Orchard Watch. Nothing has been created.",
+        "160 records in the account.",
     ],
     "doors-to-deal": [
         "Work senior owner + high equity in Example County: 10.5 doors per deal with 126 left.",

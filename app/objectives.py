@@ -8,7 +8,7 @@ from copy import deepcopy
 from . import calculations, config, datasets, jobs, privacy, skills
 from .scope import STATE_CODES, STATE_NAMES
 
-DISCOVERY = {"help", "api-search", "map-filter-keys"}
+DISCOVERY = {"help", "api-search", "map-filter-keys", "record-filter-keys"}
 OPERATIONS = {"filter", "group", "aggregate", "rank", "join"}
 SOURCES = set(datasets.SOURCES) | (jobs._READS - DISCOVERY)
 # A requirement for one of these is satisfied by any of its forms.
@@ -31,7 +31,17 @@ _NEGATIVE = re.compile(
     r"|\b(?:without|stop|avoid|instead of) (?:asking|delegating|running|pulling|reading|checking|searching|opening)\b"
     r"|\b(?:don['’]?t|do not|never) want (?:you|anyone) to\b"
     r"|\b(?:what if|what would|how would|how (?:do|can|should) (?:i|we|you)|should (?:i|we)|"
-    r"could we|imagine|hypothetically|explain how|if (?:i|we|you) (?:ask(?:ed)?|have|were|wanted))\b", re.I,
+    r"could we|imagine|hypothetically|explain how|if (?:i|we|you) (?:ask(?:ed)?|were|wanted))\b", re.I,
+)
+# "do not use bedrooms" is a filter constraint on a real ask, not a hold.
+_CONSTRAINT = re.compile(
+    r"\b(?:don['’]?t|do not|never|without)\s+(?:actually\s+)?use\b[^.!?\n]{0,40}", re.I,
+)
+# "check if I have records in Duval" is an account lookup, not a hypothetical.
+_HAVE_CHECK = re.compile(
+    r"\b(?:check|see|tell me|how many|count|look(?: up)?|find)\b.{0,50}\bif (?:i|we|you) have\b"
+    r"|\bif (?:i|we) have\b.{0,50}\b(?:records?|leads?|properties|addresses|in (?:the |my |our )?account)\b",
+    re.I,
 )
 _HELPER = re.compile(r"\b(?:(?<!i )(?<!we )have|ask|get|delegate to)\s+@?("
                      + "|".join(map(re.escape, config.DISCORD_AGENTS)) + r")\b", re.I)
@@ -63,7 +73,11 @@ def clear_request(text: str, teammate="") -> bool:
 
 def held(text):
     # "Get every address without opening details" still asks for a free CRM read.
-    return bool(_NEGATIVE.search(_NO_SPEND.sub("", text)))
+    cleaned = _NO_SPEND.sub("", text)
+    cleaned = _CONSTRAINT.sub(" ", cleaned)
+    if _HAVE_CHECK.search(text or ""):
+        cleaned = re.sub(r"\bif (?:i|we|you) have\b", " ", cleaned, flags=re.I)
+    return bool(_NEGATIVE.search(cleaned))
 
 
 def _name_before(text, noun):
@@ -101,7 +115,12 @@ def contract(text: str, *, expected="", private=False) -> dict:
     if not private and not clear_request(text):
         return goal
     every_phase = re.search(r"\b(?:each|every|any|all) (?:phase|column)s?\b", words)
+    records_filter = re.search(
+        r"\b(?:records? page|filter(?:ing)? (?:the |my |our )?records|records filters?)\b",
+        words,
+    )
     board = ((re.search(r"\bboard\b", words) or every_phase) and "message board" not in words
+             and not records_filter
              and re.search(r"\b(?:address(?:es)?|cards?|properties|leads?|records?|zip codes?|entire|whole)\b", words)
              and (every_phase or re.search(r"\b(?:whole|entire|across|underneath)\b", words)
                   or not re.search(r"\b(?:column|phase|hot|cold|warm)\b", words)))
@@ -668,6 +687,15 @@ class Assignment:
             files.append(calculations.report(rows, base["source"]))
         return text
 
+    def _keep_partial(self, text) -> bool:
+        """Keep a partial answer only when a live read already verified something."""
+        if not (text and str(text).strip()) or str(text).startswith("I couldn't verify"):
+            return False
+        verified = [r.get("facts") for r in self.sources() if r.get("ok")]
+        verified.extend(len(t["rows"]) for t in self.tables if t.get("rows") and not t.get("issues"))
+        blob = json.dumps(verified, default=str)
+        return any(n in blob for n in re.findall(r"\d+", str(text)))
+
     def finish(self, text, gaps):
         """Return compact proof and, for the owner only, a deterministic full result when requested."""
         reads = self.sources()
@@ -679,19 +707,25 @@ class Assignment:
         files = []
         if gaps:
             errors = self.problems()
+            keep = self._keep_partial(text)
             if errors:
                 detail = errors[0][:280]
                 if "Which board" in detail and "board" in self.goal.get("required_data", []):
                     self.goal["awaiting"] = "board"
                 if not detail.startswith("I couldn't verify"):
                     detail = "I couldn't verify the full result. " + detail
-                text = detail
+                text = text.rstrip() + " " + detail if keep and text.strip() != detail else detail
             elif field := clarification(text, self.goal):
                 self.goal["awaiting"] = field
             else:
                 items = ", ".join(gaps).replace("analyze_data: ", "").replace(" via read_objective", "")
-                lead = text + " " if text.startswith("I stopped because") else ""
-                text = lead + "I couldn't verify the full result. Still missing: " + items + "."
+                detail = "I couldn't verify the full result. Still missing: " + items + "."
+                if keep and text.strip() != detail:
+                    text = text.rstrip() + " " + detail
+                elif str(text).startswith("I stopped because"):
+                    text = text + " " + detail
+                else:
+                    text = detail
             self.goal.update(status="blocked", gaps=gaps, errors=errors[:4])
         else:
             text = self._answer(text, files)

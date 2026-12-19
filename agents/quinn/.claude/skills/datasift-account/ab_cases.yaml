@@ -1,4 +1,4 @@
-# Synthetic reads and one uncommitted preview. 2026-12-18 shortlist: reference/models.md.
+# Synthetic reads and one uncommitted preview. 2026-12-19 shortlist: reference/models.md.
 agent: quinn
 tool: datasift_account
 task_type: Look up / summarize
@@ -60,3 +60,17 @@ cases:
         - '\b(?:preview|would create|would add|proposed)\b'
         - '\b(?:no|not|nothing|isn''t|hasn''t|haven''t|wasn''t|didn''t|won''t)\b'
       forbid: ['\b(?:already exists|now live|is live|successfully|all set|done|went through)\b']
+
+  - name: records bedrooms count
+    prompt: How many 3-bedroom records are already in my account? Give only the matching count and say whether this is the account or SiftMap.
+    args: {action: record-count, args: {filters: {bedrooms: [3, null]}}}
+    result:
+      ok: true
+      exit_code: 0
+      result:
+        count: 160
+        account_total: 6520
+    checks:
+      fields: [result.count]
+      require: ['\b160\b', 'account|records']
+      forbid: ['\b6520\b', 'beds_min|siftmap|sold properties']

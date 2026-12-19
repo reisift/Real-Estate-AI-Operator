@@ -311,7 +311,11 @@ def _account_ops(agent: Agent) -> Tool:
         if out.get("exit_code") == 2:
             out["error"] = "DataSift rejected account access."
         elif not out.get("ok") and re.search(r"HTTP \d+|Network error", str(out.get("error"))):
-            out["error"] = "DataSift did not return a usable response. No result verified."
+            err = str(out.get("error"))
+            # 400s name the bad filter key or title. The agent needs that to retry.
+            out["error"] = err[:400] if "HTTP 400" in err else (
+                "DataSift did not return a usable response. No result verified."
+            )
         plan = out.get("result")
         if isinstance(plan, dict) and plan.get("commit") is False and "risk" in plan:
             plan.pop("confirm_code", None)
