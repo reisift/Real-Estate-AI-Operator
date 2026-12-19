@@ -49,8 +49,6 @@ CHAT_DEBOUNCE_SECONDS = float(os.environ.get("CHAT_DEBOUNCE_SECONDS") or os.envi
 # Delivered turns per operator and channel/thread, in addition to open assignments.
 CHAT_HISTORY_MESSAGES = int(os.environ.get("CHAT_HISTORY_MESSAGES") or os.environ.get("DISCORD_HISTORY_MESSAGES") or "20")
 
-# SiftOS dashboard (/os). Read-only. Open on this computer; anywhere else it needs ?key=<this value>.
-SIFTOS_TOKEN = os.environ.get("SIFTOS_TOKEN", "").strip()
 
 WORKER_POLL_SECONDS = float(os.environ.get("WORKER_POLL_SECONDS", "2"))
 # Team-wide pin. An old AGENT_MODEL secret must not override the agent or skill fallback.

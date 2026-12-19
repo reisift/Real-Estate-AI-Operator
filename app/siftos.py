@@ -1,4 +1,4 @@
-"""SiftOS: one read-only picture of the operator's AI team for the dashboard at /os.
+"""SiftOS: one read-only picture of the operator's AI team. The public app does not serve it.
 
 It reads the same files and tables the employees use. It never runs an agent, enqueues a
 task, or calls DataSift; the rate numbers come from our own kv_state counter.

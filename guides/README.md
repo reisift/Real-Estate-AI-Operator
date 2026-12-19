@@ -44,7 +44,6 @@ New? Open [`START_HERE.md`](../START_HERE.md) in the main folder.
 | [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md) | Hand a skill from one employee to another |
 | [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md) | Make a skill run on its own at a time of day, or change an existing schedule |
 | [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md) | Hire a new employee |
-| [`HOW_TO_BUILD_SIFTOS.md`](HOW_TO_BUILD_SIFTOS.md) | Open SiftOS (the team's dashboard), see why each sidebar item is there, and add your own page |
 
 ## Reference (for the AI and the curious)
 

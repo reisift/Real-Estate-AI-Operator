@@ -1,4 +1,4 @@
-"""SiftOS dashboard: read-only, closed to the internet without a key. Run: python scripts/test_siftos.py"""
+"""SiftOS backend: read-only, and not served by the public app. Run: python scripts/test_siftos.py"""
 from __future__ import annotations
 
 import os
@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 with patch("dotenv.load_dotenv", return_value=False), patch.dict(os.environ, {"MEMORY_BUS": "1"}):
     from fastapi.testclient import TestClient
 
-    from app import bus, config, main, siftos
+    from app import bus, main, siftos
 
 
 class SiftOSTests(unittest.TestCase):
@@ -60,15 +60,10 @@ class SiftOSTests(unittest.TestCase):
         self.assertNotIn(str(asked["id"]), ids)
         self.assertNotIn(str(answer["id"]), ids)
 
-    def test_api_needs_a_key_off_this_computer(self):
-        self.assertEqual(self.client.get("/os").status_code, 200)
-        self.assertEqual(self.client.get("/os/static/siftos.js").headers["cache-control"], "no-cache")
-        with patch.object(config, "SIFTOS_TOKEN", ""):
-            self.assertEqual(self.client.get("/os/api/state").status_code, 403)
-        with patch.object(config, "SIFTOS_TOKEN", "letmein"):
-            self.assertEqual(self.client.get("/os/api/state?key=wrong").status_code, 403)
-            self.assertEqual(self.client.get("/os/api/state?key=letmein").status_code, 200)
-            self.assertEqual(self.client.get("/os/api/state", headers={"x-siftos-key": "letmein"}).status_code, 200)
+    def test_public_app_does_not_serve_siftos(self):
+        for path in ("/os", "/os/api/state", "/os/static/siftos.js"):
+            self.assertEqual(self.client.get(path).status_code, 404, path)
+        self.assertEqual(self.client.get("/health").status_code, 200)
 
 
 if __name__ == "__main__":

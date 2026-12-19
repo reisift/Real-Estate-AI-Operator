@@ -85,4 +85,4 @@ Building or fixing a user's county pull: read [`guides/COUNTY_EDGE_CASES.md`](gu
 - Secrets in `.env` / Fly only. Never commit or print them. Operator pastes keys into `.env` themselves.
 - Before every commit: `ruff check .` and `python scripts/check.py`. Push to `main` deploys when Actions + Fly are connected.
 - Beginners: OS-specific commands, one step at a time, say when something needs their approval.
-- Web never runs agents — only `/health`, task inspection and the read-only SiftOS dashboard (`/os`, `app/siftos.py`, [`guides/HOW_TO_BUILD_SIFTOS.md`](guides/HOW_TO_BUILD_SIFTOS.md)).
+- Web never runs agents — only `/health` and task inspection.
