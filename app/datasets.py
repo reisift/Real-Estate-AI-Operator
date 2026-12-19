@@ -498,6 +498,11 @@ def _details(lib, account, rows, custom, issues, stats):
         issues.append(f"Full record details are limited to {DETAIL_ROWS} records per read; this set has "
                       f"{len(rows)}. Narrow the filter, or use the columns every row already has.")
         return
+    calls_needed = len(rows) * (2 if custom else 1) + (1 if custom else 0)
+    budget_warning = lib.DEFAULT_RATE_BUDGET.estimate_check("api", calls_needed)
+    if budget_warning:
+        issues.append(budget_warning)
+        return
     labels = {}
     if custom:
         schema = account.custom_fields()

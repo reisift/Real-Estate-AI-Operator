@@ -27,6 +27,7 @@ _INLINE = frozenset({
 _FAST_ACCOUNT_ACTIONS = frozenset({
     "help",
     "me",
+    "api-rate-status",
     "usage",
     "usage-history",
     "activity",

@@ -50,7 +50,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from datasift_auth import BASE_URLS, DataSiftAuthError, get_headers
-from throttle import DEFAULT_THROTTLE, Throttle
+from throttle import DEFAULT_RATE_BUDGET, DEFAULT_THROTTLE, RateLimitError, Throttle
 
 PORTAL_URL = "https://developers.datasift.ai/"
 SIFTMAP_FILTERS = Path(__file__).resolve().parents[1] / "reference" / "siftmap-filters.md"
@@ -1024,6 +1024,10 @@ class Account:
         """One HTTP call on the CRM base. Named methods and _call sit on this."""
         if pace:
             self._throttle.wait()
+            try:
+                DEFAULT_RATE_BUDGET.record("api")
+            except RateLimitError as e:
+                raise CRMError(str(e)) from e
 
         url = self._base + path
         if params:
@@ -1081,6 +1085,10 @@ class Account:
 
     def _map(self, path: str, *, method: str = "GET", body: dict | None = None, params: dict | list[tuple] | None = None) -> Any:
         self._throttle.wait()
+        try:
+            DEFAULT_RATE_BUDGET.record("map")
+        except RateLimitError as e:
+            raise CRMError(str(e)) from e
         url = BASE_URLS["map"] + path
         if params:
             url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
@@ -2385,6 +2393,10 @@ class Account:
     @action("me", "Account", "Who the API key belongs to")
     def me(self) -> Any:
         return self._get(f"{API}/user/")
+
+    @action("api-rate-status", "Account", "How many DataSift API calls we used in the last minute and hour")
+    def api_rate_status(self) -> dict:
+        return DEFAULT_RATE_BUDGET.status()
 
     @action("usage", "Account", "Property usage left, credits, and whether Auto Use and Auto Add are on")
     def usage_left(self) -> dict:
