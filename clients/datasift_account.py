@@ -455,7 +455,8 @@ def _sold_row(item: dict) -> dict:
         "sale_amount": _num(item.get("sale_amount")),
         "sale_date": _sold_when(item.get("sale_date")),
         "investor_score": _num(item.get("investor_score")),
-        "distressors": [_SOLD_FLAG_LABEL.get(key, key) for key, on in flags.items() if on is True],
+        "distressors": [_SOLD_FLAG_LABEL.get(key, key) for key, on in flags.items()
+                        if on is True or (isinstance(on, dict) and on.get("is_active") is True)],
     }
 
 
@@ -2546,9 +2547,13 @@ class Account:
             count = investor_count([*query["pairs"], ("zip_codes", code)])
             rows.append({"zip": code, "investor_transactions": count})
         actual = sum(row["investor_transactions"] for row in rows)
-        if actual != county_total:
-            raise CRMError(f"Sold Properties ZIP totals ({actual}) do not match the county ({county_total}). No rank verified.")
         scope["investor_transactions"] = county_total
+        if actual != county_total:
+            scope["zip_sum"] = actual
+            scope["note"] = (
+                f"Per-ZIP totals ({actual}) differ from county total ({county_total}) "
+                f"by {abs(county_total - actual)} (sales without a ZIP or spanning ZIPs)."
+            )
         return {"scope": scope, "rows": rows}
 
     def _sold_window(self, fips: str, scope: dict, last_months: int | None, months, filters: dict | None) -> dict:

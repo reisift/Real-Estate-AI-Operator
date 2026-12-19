@@ -351,7 +351,8 @@ def _sale(lib, row: dict) -> dict:
         "street": street, "city": city, "state": _state(state), "zip": code, "county": _county(row.get("county")),
         "neighborhood": _label(row.get("neighborhood")),
         "distressors": [lib._SOLD_FLAG_LABEL.get(k) or k.removeprefix("is_").replace("_", " ").capitalize()
-                        for k, on in flags.items() if on is True],
+                        for k, on in flags.items()
+                        if on is True or (isinstance(on, dict) and on.get("is_active") is True)],
     }
     out["distressor_count"] = len(out["distressors"])
     skip = {"transaction_id", "dataflik_id", "property_address", "property_city", "state", "property_zip",

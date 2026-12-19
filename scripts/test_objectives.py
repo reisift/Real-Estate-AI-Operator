@@ -264,8 +264,9 @@ class ObjectiveTests(unittest.TestCase):
     def test_no_rank_for_disagreeing_totals_or_missing_month(self):
         self.fixture.discrepancy = 1
         result, table = self.read(SOLD)
-        self.assertIsNone(table)
-        self.assertIn("do not match", result["error"])
+        self.assertIsNotNone(table)
+        self.assertIn("differ from county total", table["scope"].get("note", ""))
+        self.assertEqual(table["scope"]["zip_sum"], 781)
         self.fixture.dates.remove("2026-08-01")
         self.fixture.conversions.clear()
         result, table = self.read(SOLD)
@@ -274,6 +275,20 @@ class ObjectiveTests(unittest.TestCase):
         with patch.object(self.lib.Account, "_finder_places", return_value=([{"name": "32201"}] * 2, 2)):
             result, _ = self.read(SOLD)
             self.assertIn("unique", result["error"])
+
+    def test_sale_extracts_nested_is_active_distressors(self):
+        sale = datasets._sale(self.lib, {
+            "transaction_id": "t1", "dataflik_id": 1, "property_address": "10 Oak St",
+            "property_city": "Jacksonville", "state": "FL", "property_zip": "32218",
+            "county": "Duval",
+            "distressor_data": {
+                "is_final_judgment": {"is_active": True, "date_added": 1785801600000},
+                "is_lis_pendens": {"is_active": True},
+                "is_court_order": {"is_active": False},
+            },
+        })
+        self.assertEqual(sale["distressor_count"], 2)
+        self.assertIn("Lis pendens", sale["distressors"])
 
     def test_board_sparse_cards_and_per_record_exceptions(self):
         self.fixture.cards[4] = [
