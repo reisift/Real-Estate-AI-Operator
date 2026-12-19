@@ -1167,6 +1167,7 @@ def check_replays() -> None:
         "test_ab_routing",
         "test_llm.ModelTests",
         "test_llm.BrainTierTests",
+        "test_llm.SkillTierTests",
         "test_shared_work.InMemory",
         "test_objectives.ObjectiveTests",
         "test_agent_access.Access",

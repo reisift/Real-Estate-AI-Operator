@@ -200,7 +200,10 @@ def _where(agent: Agent, payload: dict) -> str:
     return f"#{room}, a shared channel{with_whom}. You were the one addressed, so answer as yourself only."
 
 
-def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_off_by: str | None) -> str:
+def _chat_system(
+    agent: Agent, payload: dict, tools: list[skills.Tool], handed_off_by: str | None,
+    open_skills: frozenset[str] | set[str] = frozenset(),
+) -> str:
     where = _where(agent, payload)
     private = payload.get("kind") == "read_objective"
     if private:
@@ -294,8 +297,17 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
     if persona:
         parts.append("# Your CLAUDE.md\n\n" + persona)
     for name, doc in skills.skill_docs(agent):
-        if not private or name == "datasift-account":
+        if private and name != "datasift-account":
+            continue
+        if name in open_skills or skills.loads_inline(agent, name):
             parts.append(f"# Skill: {name} (SKILL.md)\n\n{doc.strip()}")
+        else:
+            parts.append(
+                f"# Skill: {name} (summary)\n\n{skills.skill_summary(agent, name)}\n\n"
+                "The first time you call this skill's tool in a conversation, the tool returns its full "
+                "SKILL.md instead of running. Read it, then call again. Decide from this summary whether "
+                "the ask needs the skill at all."
+            )
     parts.append(_BRAIN_WINS)
     parts.append(
         "Execution policy overrides skill examples, defaults and older instructions. "
@@ -780,15 +792,28 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
             or u["name"] == "delegate" and (u.get("input") or {}).get("tool") == "read_objective"
             for u in tool_uses
         )
+        opened_before = skills.opened_skills(messages)
+        opening: set[str] = set()
+        held = 0
         for use in tool_uses:
             tool = by_name.get(use.get("name"))
             inp = dict(use.get("input") or {})
             denied = _permission(tool, inp, payload, heard, prior, managed=read_batch) if tool else ""
             pending = ""
+            gated = bool(tool and not denied and tool.skill and tool.skill not in opened_before
+                         and not skills.loads_inline(agent, tool.skill))
             if tool is None:
                 out, is_error = f"Unknown tool {use.get('name')}", True
             elif denied:
                 out, is_error = denied, True
+            elif gated and tool.skill in opening:
+                held += 1
+                out, is_error = (f"Not run yet. Read the {tool.skill} SKILL.md returned above in this batch, "
+                                 f"then call {tool.name} again."), False
+            elif gated:
+                held += 1
+                opening.add(tool.skill)
+                out, is_error = skills.open_skill(agent, tool.skill, tool.name), False
             elif tool.name in {"delegate", "read_dataset"}:
                 out, is_error = skills.run_tool(tool, inp)
                 if not is_error:
@@ -814,7 +839,7 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
             if assignment.managed:
                 combined = True
                 models, current_skill = [agent.model_spec], ""
-            if tool and tool.skill and not denied:
+            if tool and tool.skill and not denied and not gated:
                 calls[-1].setdefault("skill", tool.skill)
                 current_skill = "" if combined else tool.skill
                 if current_skill and not spoken:
@@ -840,6 +865,8 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                 }
             )
         messages.append({"role": "user", "content": results})
+        if held and held == len(tool_uses):
+            rounds -= 1  # Reading a runbook is not a step toward the answer.
         if children:
             if any(job["target_agent"] != agent.name for job in children):
                 current_skill = ""  # The owner combines specialist results on Claude.
@@ -878,7 +905,7 @@ def _scheduled_skill(agent: Agent, payload: dict, skill_models: list[str] | None
         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "scheduled_1", "content": out}]},
     ]
     models = skill_models or skills.skill_models(agent, skill)
-    system = _chat_system(agent, payload, tools + summary_tools, None)
+    system = _chat_system(agent, payload, tools + summary_tools, None, open_skills={skill})
     calls: list[dict] = []
     reply = ""
     for rounds in range(3):

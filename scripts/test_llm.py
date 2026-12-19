@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import unittest
+from copy import deepcopy
 from functools import partial
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -545,6 +546,57 @@ class BrainTierTests(unittest.TestCase):
         note = self.brain.opened_note(ask, skip=skip, can_search=False)
         self.assertTrue(note.startswith("Opened from the brain"))
         self.assertFalse(any(f"## {rel}\n" in note for rel in skip))
+
+
+class SkillTierTests(unittest.TestCase):
+    """A long SKILL.md is a summary until its tool is first called, then the runbook comes back first."""
+
+    def setUp(self):
+        from app import runner, skills
+
+        self.runner, self.skills = runner, skills
+        self.roma = registry.load_agents()["roma"]
+
+    def test_long_runbooks_are_summaries_and_short_ones_stay(self):
+        system = self.runner._chat_system(self.roma, {"channel_id": "x"}, self.skills.tools_for(self.roma), None)
+        self.assertIn("# Skill: datasift-account (SKILL.md)", system)
+        self.assertIn("# Skill: real-estate-comping (summary)", system)
+        self.assertNotIn("# Skill: real-estate-comping (SKILL.md)", system)
+        scheduled = self.runner._chat_system(self.roma, {"channel_id": "x"}, [], None,
+                                             open_skills={"lead-management-kpi-qa"})
+        self.assertIn("# Skill: lead-management-kpi-qa (SKILL.md)", scheduled)
+        atlas = registry.load_agents()["atlas"]
+        self.assertTrue(self.skills.loads_inline(atlas, "doors-to-deal"))
+
+    def test_first_call_returns_the_runbook_and_the_second_runs(self):
+        run = Mock(return_value={"ok": True, "arv": 315000})
+        tool = self.skills.Tool("real_estate_comping", "real-estate-comping",
+                                {"name": "real_estate_comping", "input_schema": {"type": "object"}}, run)
+        use = {"type": "tool_use", "name": tool.name, "input": {"address": "1 Main St"}}
+        replies = [
+            llm.LLMResponse(content=[use | {"id": "a"}], stop_reason="tool_use", model=SONNET),
+            llm.LLMResponse(content=[use | {"id": "b"}], stop_reason="tool_use", model=SONNET),
+            llm.LLMResponse(content=[ANSWER], stop_reason="end_turn", model=SONNET),
+        ]
+        sent: list[list[dict]] = []
+
+        def complete(agent, models, calls, **request):
+            sent.append(deepcopy(request["messages"]))
+            calls.append({"cost_usd": 0.0, "model": SONNET})
+            return replies.pop(0)
+
+        payload = {"text": "Run comps on 1 Main St", "channel_id": ""}
+        with patch.object(self.skills, "tools_for", return_value=[tool]), \
+                patch.object(self.runner.jobs, "is_background_tool", return_value=False), \
+                patch.object(self.runner, "_operator_context", return_value=([], "")), \
+                patch.object(self.runner, "_complete", side_effect=complete), \
+                patch.object(config, "ANTHROPIC_API_KEY", "test"):
+            result = self.runner._operator_reply(self.roma, payload)
+        self.assertEqual(result.reply, "Five sales.")
+        run.assert_called_once()
+        first_result = sent[1][-1]["content"][0]["content"]
+        self.assertTrue(first_result.startswith("SKILL.md opened: real-estate-comping"))
+        self.assertEqual(self.skills.opened_skills(sent[2]), {"real-estate-comping"})
 
 
 if __name__ == "__main__":

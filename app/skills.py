@@ -737,6 +737,55 @@ def skill_docs(agent: Agent, *, require_routing: bool = True) -> list[tuple[str,
     ]
 
 
+# Every employee calls this on most turns, so its full runbook stays in the prompt.
+# A runbook at or under OPEN_CHARS also stays; reading it costs less than the extra round.
+# Any longer skill shows its description until its tool is first called in a conversation.
+ALWAYS_OPEN = frozenset({"datasift-account"})
+OPEN_CHARS = 8_000
+_OPENED = "SKILL.md opened: "
+
+
+def loads_inline(agent: Agent, skill: str) -> bool:
+    if skill in ALWAYS_OPEN:
+        return True
+    try:
+        return (agent.skills_dir / skill / "SKILL.md").stat().st_size <= OPEN_CHARS
+    except OSError:
+        return True
+
+
+def skill_summary(agent: Agent, skill: str) -> str:
+    try:
+        description = skill_frontmatter(agent, skill).get("description") or ""
+    except (OSError, yaml.YAMLError):
+        description = ""
+    return " ".join(str(description).split())
+
+
+def opened_skills(messages: list[dict]) -> set[str]:
+    """Skills whose SKILL.md was already returned in this conversation, including resumed turns."""
+    found: set[str] = set()
+    for message in messages:
+        content = message.get("content")
+        if message.get("role") != "user" or not isinstance(content, list):
+            continue
+        for block in content:
+            text = block.get("content") if block.get("type") == "tool_result" else None
+            if isinstance(text, str) and text.startswith(_OPENED):
+                found.add(text[len(_OPENED):].split("\n", 1)[0].strip())
+    return found
+
+
+def open_skill(agent: Agent, skill: str, tool_name: str) -> str:
+    """The tool result for a first call: the runbook, and nothing run yet."""
+    doc = (agent.skills_dir / skill / "SKILL.md").read_text(encoding="utf-8").strip()
+    return (
+        f"{_OPENED}{skill}\n"
+        f"Not run yet. This is the {skill} SKILL.md. Read it, then call {tool_name} again "
+        "with arguments that follow it. Nothing was charged or changed.\n\n" + doc
+    )
+
+
 def run_tool(tool: Tool, args: dict, attachments: list[dict] | None = None, *, private=False) -> tuple[str, bool]:
     """Run a tool; return (JSON text for the model, is_error).
 

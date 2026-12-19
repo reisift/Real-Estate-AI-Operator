@@ -46,7 +46,7 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 
 **Layers:** agent (employee) owns skills; a skill is `SKILL.md` + tool adapter + Python script; bolt-on **apps** (SMS / dialer / scrapers) are separate machines, not skills. Teach operators this before they build: [`guides/HOW_THE_PIECES_FIT.md`](guides/HOW_THE_PIECES_FIT.md).
 
-System prompt per agent: `agent.yaml` + root `TEAM.md` + brain (`brain/datasift/` + filled operator pages) + `agents/<name>/CLAUDE.md` + installed `SKILL.md`.
+System prompt per agent: `agent.yaml` + root `TEAM.md` + core brain + the agent's lane pages + `agents/<name>/CLAUDE.md` + installed skills. A `SKILL.md` over 8,000 characters shows only its description; the first call to its tool in a conversation returns the full runbook instead of running, then the agent calls again (`app/skills.py` `loads_inline`). `datasift-account` and short runbooks stay in full. The shared prefix is sent as Anthropic cache blocks (`llm.CACHE_BREAK`).
 
 ---
 
