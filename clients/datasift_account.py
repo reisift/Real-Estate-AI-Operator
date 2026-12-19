@@ -1066,6 +1066,8 @@ class Account:
                 text = str(e)
                 if "HTTP 402" in text:
                     raise CRMError(f"{OUT_OF_USAGE} ({text})") from e
+                if "hourly budget reached" in text:
+                    raise
                 wait = re.search(r"available in (\d+)", text)
                 if "HTTP 429" in text and attempt < 3 and int(wait.group(1) if wait else 5) <= 60:
                     time.sleep(int(wait.group(1)) + 1 if wait else 5)

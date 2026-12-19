@@ -43,6 +43,7 @@ class ThrottleAndRateBudgetTests(unittest.TestCase):
         self.assertEqual(ctx.exception.group, "api")
         self.assertEqual(ctx.exception.used, 3)
         self.assertGreater(ctx.exception.retry_after, 3500)
+        self.assertIn("HTTP 429", str(ctx.exception))
         # Once the oldest call ages past 3600s, a new slot opens.
         budget.record("api", now=4601)
         self.assertEqual(budget.status("api", now=4601)["used_hour"], 3)

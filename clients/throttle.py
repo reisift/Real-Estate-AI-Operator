@@ -15,10 +15,13 @@ and stops before exhausting the account's hourly limit (default soft cap: 4,500/
 
 from __future__ import annotations
 
+import logging
 import random
 import threading
 import time
 from dataclasses import dataclass, field
+
+_log = logging.getLogger(__name__)
 
 
 class RateLimitError(RuntimeError):
@@ -31,7 +34,7 @@ class RateLimitError(RuntimeError):
         self.retry_after = max(1, int(retry_after))
         mins = max(1, (self.retry_after + 59) // 60)
         super().__init__(
-            f"DataSift {group} API hourly budget reached ({used}/{limit} calls in the last hour). "
+            f"HTTP 429: DataSift {group} API hourly budget reached ({used}/{limit} calls in the last hour). "
             f"Capacity frees up in ~{mins} min. Batch or schedule the remaining work so other "
             f"API calls on this account aren't locked out."
         )
@@ -84,9 +87,15 @@ class RateBudget:
         self.use_state = use_state
         self._lock = threading.Lock()
         self._mem: dict[str, list[int]] = {"api": [], "map": []}
+        self._warned_fallback = False
 
     def _key(self, group: str) -> str:
         return f"datasift:rate:{group}"
+
+    def _warn_state_fallback(self, op: str, exc: Exception) -> None:
+        if not self._warned_fallback:
+            self._warned_fallback = True
+            _log.warning("[throttle] kv_state %s failed (%s); falling back to per-process rate tracking", op, exc)
 
     def _read(self, group: str, now: int) -> list[int]:
         cutoff = now - 3600
@@ -96,7 +105,8 @@ class RateBudget:
             if st is not None:
                 try:
                     raw = st.get(self._key(group))
-                except Exception:
+                except Exception as exc:
+                    self._warn_state_fallback("get", exc)
                     raw = None
         if not isinstance(raw, list):
             raw = self._mem.get(group, [])
@@ -109,8 +119,8 @@ class RateBudget:
             if st is not None:
                 try:
                     st.put(self._key(group), stamps)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    self._warn_state_fallback("put", exc)
 
     def record(self, group: str = "api", *, now: float | None = None) -> None:
         """Record one outbound request; sleep if per-minute cap is full, raise if hourly soft cap is full."""
