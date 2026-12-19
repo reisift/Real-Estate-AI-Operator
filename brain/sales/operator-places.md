@@ -1,5 +1,10 @@
 ---
 type: concept
+see_when:
+  - training mode
+  - roleplay
+  - role play
+  - practice call
 ---
 # Operator places
 

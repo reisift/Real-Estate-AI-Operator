@@ -16,6 +16,12 @@ introduction: >
   text, call, or write the record. Roma, you're up.
 next_teammate: roma
 model: claude-sonnet-5-5
+# Brain pages always in Reed's prompt, on top of the core. Other pages open when needed.
+brain:
+  - sales/index
+  - sales/operator-places
+  - datasift/lead-management
+  - datasift/operator-mindset
 # One SiftMap detail pull may open this many properties with no confirm code.
 # The next pull starts over. Past this, that pull asks first.
 # Out of monthly usage still stops the pull unless Auto-use credits is on.

@@ -229,26 +229,37 @@ def check_routing() -> None:
     if not rendered.startswith("## index.md"):
         problem("brain render should open with index.md, the map")
     for needle in (
-        "datasift/what-is-datasift.md",
-        "datasift/courses.md",
-        "datasift/bootcamp.md",
-        "datasift/glossary.md",
-        "datasift/lead-management.md",
-        "datasift/acquisitions.md",
-        "datasift/account-actions.md",
+        "## datasift/what-is-datasift.md",
+        "## datasift/glossary.md",
+        "## datasift/account-actions.md",
         "Pro Advanced Geography: neighborhood",
-        "datasift/features/index.md",
-        "datasift/case-studies/index.md",
-        "anti-ai-style.md",
-        "soul.md",
+        "## datasift/features/index.md",
+        "## anti-ai-style.md",
+        "## soul.md",
         "CEO / Chief Product Officer",
+        "[[datasift/methodology-comps]]",
+        "[[datasift/case-studies/index]]",
     ):
         if needle not in rendered:
-            problem(f"brain render is missing {needle}; every agent should get the core pages")
-    if len(rendered) > 80_000:
-        problem(f"the brain is {len(rendered):,} characters in every prompt; move pages into a library folder")
+            problem(f"brain render is missing {needle}; every agent should get the core pages and the map")
+    for shelf in ("## datasift/methodology-comps.md", "## datasift/bootcamp.md", "## datasift/why-its-cool.md",
+                  "## interview.md", "## sales/index.md"):
+        if shelf in rendered:
+            problem(f"brain core carries {shelf}; lane and shelf pages open only for the agent or message that needs them")
+    if len(rendered) > 45_000:
+        problem(f"the core brain is {len(rendered):,} characters in every prompt; move pages to a lane or the shelf")
     if "type: help-article" in rendered:
         problem("a help article is in every prompt; library pages should open only when needed")
+    from app.registry import load_agents as _load_agents
+
+    for _agent in _load_agents().values():
+        for _page in brain.missing_lane_pages(_agent.brain):
+            problem(f"agents/{_agent.name}/agent.yaml: brain page {_page!r} does not exist")
+    _roma = _load_agents().get("roma")
+    if _roma and "## datasift/methodology-comps.md" not in brain.render_lane(_roma.brain):
+        problem("Roma's lane should carry datasift/methodology-comps.md; she runs comps")
+    if "## datasift/glossary.md" in brain.opened_note("what does the glossary say", skip=brain.loaded()):
+        problem("a page already in the prompt should not be opened a second time")
     for question, page in (
         ("how do I swap an owner", "datasift/features/owners-and-phonebook/how-to-update-owner-information.md"),
         ("how to connect google calendar", "datasift/features/tasks-and-appointments/google-calendar-integration.md"),
@@ -1155,6 +1166,7 @@ def check_replays() -> None:
     suite = unittest.defaultTestLoader.loadTestsFromNames([
         "test_ab_routing",
         "test_llm.ModelTests",
+        "test_llm.BrainTierTests",
         "test_shared_work.InMemory",
         "test_objectives.ObjectiveTests",
         "test_agent_access.Access",

@@ -309,6 +309,18 @@ class ModelTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(body["thinking"], {"type": "adaptive"})
             self.assertGreater(body["max_tokens"], 1200)
             self.assertFalse({"temperature", "top_k", "top_p", "fallbacks"} & body.keys())
+            self.assertEqual(body["system"], [{"type": "text", "text": "agent", "cache_control": {"type": "ephemeral"}}])
+
+    def test_cache_break_splits_anthropic_system_and_vanishes_for_openrouter(self):
+        system = "shared brain" + llm.CACHE_BREAK + "lane" + llm.CACHE_BREAK + "persona"
+        blocks = llm._system_blocks(system)
+        self.assertEqual([b["text"] for b in blocks], ["shared brain", "lane", "persona"])
+        self.assertTrue(all(b["cache_control"] == {"type": "ephemeral"} for b in blocks))
+        many = llm.CACHE_BREAK.join(f"part {i}" for i in range(6))
+        self.assertEqual(sum("cache_control" in b for b in llm._system_blocks(many)), 4)
+        sent = llm._to_openai_messages(system, [])[0]["content"]
+        self.assertNotIn("cache-break", sent)
+        self.assertEqual(sent, "shared brain\n\nlane\n\npersona")
 
     def test_voice_pause_is_not_a_completed_answer(self):
         blocks = [THINKING, {"type": "server_tool_use", "id": "search", "name": "web_search", "input": {"query": "Wake"}}]
@@ -495,6 +507,44 @@ class ModelTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([attempt["model"] for attempt in error.exception.failed], [ROUTER, SONNET])
             self.assertIn("repeated", str(error.exception))
         self.assertEqual(len(self.sent), 4)
+
+
+class BrainTierTests(unittest.TestCase):
+    """Core goes to everyone, a lane to one agent, and the shelf opens only when asked for."""
+
+    def setUp(self):
+        from app import brain, runner
+
+        self.brain, self.runner = brain, runner
+        self.agents = registry.load_agents()
+
+    def test_lane_pages_reach_only_their_agent(self):
+        roma = "\n".join(self.runner._shared_context(self.agents["roma"]))
+        atlas = "\n".join(self.runner._shared_context(self.agents["atlas"]))
+        self.assertIn("## datasift/methodology-comps.md", roma)
+        self.assertNotIn("## datasift/methodology-comps.md", atlas)
+        self.assertIn("[[datasift/methodology-comps]]", atlas)
+        core = self.brain.render()
+        self.assertTrue(roma.startswith(atlas.split(llm.CACHE_BREAK)[0]))
+        self.assertIn(llm.CACHE_BREAK, atlas)
+        self.assertNotIn("## datasift/acquisitions.md", core)
+
+    def test_pitch_gets_its_page_and_shelf_opens_for_outside_lanes(self):
+        pitch = "\n".join(self.runner._shared_context(self.agents["atlas"], extra=("datasift/why-its-cool.md",)))
+        self.assertIn("## datasift/why-its-cool.md", pitch)
+        atlas_skip = self.brain.loaded(self.agents["atlas"].brain)
+        roma_skip = self.brain.loaded(self.agents["roma"].brain)
+        ask = "How do you comp a house for ARV?"
+        self.assertIn("## datasift/methodology-comps.md", self.brain.opened_note(ask, skip=atlas_skip))
+        self.assertNotIn("## datasift/methodology-comps.md", self.brain.opened_note(ask, skip=roma_skip))
+
+    def test_room_without_tools_opens_the_best_search_hit(self):
+        ask = "Operator: what happens with heirs on an inherited house?"
+        skip = self.brain.loaded()
+        self.assertEqual(self.brain.opened_note("hey", skip=skip, can_search=False), "")
+        note = self.brain.opened_note(ask, skip=skip, can_search=False)
+        self.assertTrue(note.startswith("Opened from the brain"))
+        self.assertFalse(any(f"## {rel}\n" in note for rel in skip))
 
 
 if __name__ == "__main__":

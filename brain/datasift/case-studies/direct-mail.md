@@ -5,7 +5,7 @@ see_when:
   - is mail worth it
   - worth mailing
 ---
-# Direct mail
+# Direct mail stories
 
 Back to [[datasift/case-studies/index]]. Results are what each person reported in the video. They aren't typical or promised.
 

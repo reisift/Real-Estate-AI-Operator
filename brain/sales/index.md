@@ -1,5 +1,12 @@
 ---
 type: index
+see_when:
+  - sales script
+  - cold call
+  - cold calling
+  - prospecting call
+  - seller conversation
+  - talk to a seller
 ---
 # Sales
 

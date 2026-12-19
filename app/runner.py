@@ -103,7 +103,7 @@ def _pitch_datasift(agent: Agent, payload: dict) -> RunResult:
     persona = _read(config.REPO_ROOT / "agents" / agent.name / "CLAUDE.md")
     system = "\n\n---\n\n".join(
         [
-            *_shared_context(),
+            *_shared_context(agent, extra=("datasift/why-its-cool.md",)),
             (
                 f"You are {agent.label}, {agent.role} on the Real Estate AI Operator team.\n"
                 f"Your job: {agent.job_for_operator.strip()}\n"
@@ -251,7 +251,7 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
             "Use it when the answer needs that, then say what you found. "
         )
     tool_line += (
-        "The core brain pages are already in this prompt. Answering from a brain page is not a live pull. "
+        "The core brain pages and your lane pages are already in this prompt. Answering from a brain page is not a live pull. "
         "A message already in this channel is not a live record. Tasks, assignee, and status come from a skill you run on this turn. "
         "datasift/account-actions maps operator language to datasift_account actions "
         "(activity log → record-log, message board → record-notes, SiftMap counts → map-search). "
@@ -277,7 +277,7 @@ def _chat_system(agent: Agent, payload: dict, tools: list[skills.Tool], handed_o
         )
 
     parts = [
-        *_shared_context(),
+        *_shared_context(agent),
         (
             f"You are {agent.label}, {agent.role}, on a real estate operator's AI team.\n"
             f"Your job: {agent.job_for_operator.strip()}\n"
@@ -414,7 +414,7 @@ def _operator_message(agent, payload, heard, background):
         prefix += "This answers your clarification. Resume the original objective using the supplied input and saved reads.\n"
     if ledger := spend.note(heard, speaker=agent.name):
         prefix += ledger + "\n\n"
-    if opened := brain.opened_note(heard):
+    if opened := brain.opened_note(heard, skip=brain.loaded(agent.brain)):
         prefix += opened + "\n\n"
     return f"{prefix}Operator: {heard}"
 
@@ -1335,8 +1335,15 @@ def _voice_rules() -> str:
     )
 
 
-def _shared_context() -> list[str]:
-    """Voice, team, and the full brain. Every speak path starts with this."""
+def _lane(agent: Agent | None, extra: tuple[str, ...] = ()) -> list[str]:
+    return [*(agent.brain if agent else []), *extra]
+
+
+def _shared_context(agent: Agent | None = None, extra: tuple[str, ...] = ()) -> list[str]:
+    """Voice, team, the core brain, then this agent's lane pages. Every speak path starts with this.
+
+    Everything before the cache break is the same for every agent, so Anthropic serves it from cache.
+    """
     parts: list[str] = []
     voice = _voice_rules()
     if voice:
@@ -1348,14 +1355,19 @@ def _shared_context() -> list[str]:
     if brain_text:
         parts.append(
             "# Operator brain\n\n"
-            "These are the core pages. index.md is first and is the map. The library (a page for each "
-            "DataSift feature, the help articles, and customer case studies) is not printed here. "
-            "Pages that match the operator's message are opened next to it. "
+            "These are the core pages. index.md is first and is the map: it names every page. "
+            "Your lane pages follow. Every other page (each DataSift feature, the help articles, "
+            "customer stories, and teammates' lane pages) is on the shelf: pages that match the "
+            "operator's message are opened next to it, and brain_search / brain_read open the rest. "
             "Do not invent what is not here. "
             "A page that says it is not filled in is an empty interview form. It does not override "
             "the page it links to. Update the brain with update_brain when you learn something durable.\n\n"
             + brain_text
+            + llm.CACHE_BREAK
         )
+    lane = brain.render_lane(_lane(agent, extra))
+    if lane:
+        parts.append("# Your lane pages (brain)\n\n" + lane)
     return parts
 
 
@@ -1405,8 +1417,8 @@ def _team_system(agent: Agent, payload: dict) -> str:
         where = (
             f"#{room}, with the operator{with_others}. The operator sees every reply. Everyone answers. "
             f"You are {agent.label}, {agent.role}. Speak in your voice. "
-            "The brain above is shared, so answer from all of it, not only your job line. "
-            "Do not chop the product into lanes. If a teammate already made a point in this turn, "
+            "Answer from the brain above and the pages opened for this message, not only your job line. "
+            "Do not split the product up by job. If a teammate already made a point in this turn, "
             "don't repeat it — add what they left out. A hello is one or two sentences. "
             "If they ask what you know, say it. No tools on this turn. "
             "A live lookup still belongs to whoever has that tool. Don't invent numbers. "
@@ -1414,7 +1426,7 @@ def _team_system(agent: Agent, payload: dict) -> str:
             "Answer your share from those figures. Never say you don't have cost tracking."
         )
     parts = [
-        *_shared_context(),
+        *_shared_context(agent),
         (
             f"You are {agent.label}, {agent.role}, on a real estate operator's AI team.\n"
             f"You are in {where}\n"
@@ -1442,7 +1454,7 @@ def _team_reply(agent: Agent, payload: dict, *, calls: list[dict] | None = None)
     ledger = spend.note(payload.get("text") or "")
     if ledger:
         chunks.append(ledger)
-    opened = brain.opened_note(transcript)
+    opened = brain.opened_note(transcript, skip=brain.loaded(agent.brain), can_search=False)
     if opened:
         chunks.append(opened)
     if earlier:
@@ -1598,7 +1610,7 @@ def voice_messages(
     system = _chat_system(agent, payload, voice_tools, None) + "\n\n" + _OPERATOR_VOICE + "\n\n" + _SPOKEN_FLOW
     turns = list(talk or [])
     ledger = spend.note(heard, speaker=agent.name)
-    opened = brain.opened_note(heard)
+    opened = brain.opened_note(heard, skip=brain.loaded(agent.brain))
     said = f"They are speaking out loud.\n\nOperator: {heard}"
     thread = _prior_operator_text(talk)
     if thread:

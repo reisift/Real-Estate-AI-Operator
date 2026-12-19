@@ -16,7 +16,7 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 
 ---
 
-**Brain:** every agent gets the core [`brain/`](brain/) pages in every channel: soul, anti-AI style, the interview, and the DataSift training pages (including methodology like comps/rehab — those pages name the live skill). The library (features + case studies) opens when needed via `brain_search` / `brain_read`. Clear ask → run the skill; unclear → ask what they expect; when done → “anything else?” then wait. Nothing in brain is private. Agents may `update_brain` durable facts into `kv_state`. DataSift staff refresh the library from `datasift-team/` (gitignored).
+**Brain:** three shelves. **Core** is in every agent's prompt in every channel: the operator pages at `brain/*.md` (soul, anti-AI style, the map) plus pages marked `load: always` (product, people, voice, glossary, account actions, feature index). A **lane** page is in one agent's prompt, listed under `brain:` in its `agent.yaml` (Roma carries comps/rehab/offer math, which name her live skills). Everything else is the **shelf**: it opens next to a matching message, or via `brain_search` / `brain_read`. A new page goes on the shelf unless every agent needs it every turn. Clear ask → run the skill; unclear → ask what they expect; when done → “anything else?” then wait. Nothing in brain is private. Agents may `update_brain` durable facts into `kv_state`. DataSift staff refresh the library from `datasift-team/` (gitignored).
 
 **First live demo in chat:** `how cool is DataSift` in `#general` (pitch chain from `brain/datasift/`), then `hello world`. **Then** walk [`brain/interview.md`](brain/interview.md) for *their* company.
 

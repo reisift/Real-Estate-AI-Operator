@@ -16,6 +16,11 @@ introduction: >
   beautiful chaos. That's the team.
 next_teammate: null
 model: claude-sonnet-5-5
+# Brain pages always in Quinn's prompt, on top of the core. Other pages open when needed.
+brain:
+  - datasift/bootcamp
+  - datasift/courses
+  - datasift/in-person-event
 # One SiftMap detail pull may open this many properties with no confirm code.
 # The next pull starts over. Past this, that pull asks first.
 # Out of monthly usage still stops the pull unless Auto-use credits is on.

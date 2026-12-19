@@ -1,5 +1,6 @@
 ---
 type: concept
+load: always
 see_when:
   - glossary
   - what does

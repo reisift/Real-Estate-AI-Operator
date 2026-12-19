@@ -1,5 +1,6 @@
 ---
 type: concept
+load: always
 see_when:
   - how do you talk
   - what voice

@@ -14,31 +14,34 @@ This is the map. Start here, then follow the links. One fact lives on one page. 
 - How to talk: [[soul]], [[anti-ai-style]], [[datasift/voice]]. [[voice]] is empty until the interview.
 
 ## Every page
+Three shelves. **Core** is in every prompt. A **lane** page is in one employee's prompt (their `agent.yaml` `brain:` list). Everything else is on the **shelf**: it opens next to a message that matches it, or with brain_search and brain_read. A page you don't see printed still exists. Open it before you say the brain doesn't cover something.
+
+### Core (every prompt)
 - [[index]] — this map
 - [[soul]] — how to work with the operator
 - [[anti-ai-style]] — banned voice
-- [[interview]] — questions that fill the operator pages
 - [[user]] — operator name and role (empty until the interview)
 - [[voice]] — operator's own voice (empty; use [[datasift/voice]])
 - [[roles]] — human team (empty)
 - [[bio]] — company bio (empty)
 - [[business]] — company facts (empty)
-- [[datasift/README]] — what the course vault is
 - [[datasift/what-is-datasift]] — product
-- [[datasift/why-its-cool]] — pitch
 - [[datasift/people]] — Tyler and Ty
 - [[datasift/voice]] — course voice
-- [[datasift/operator-mindset]] — what we teach
-- [[datasift/bootcamp]] — this course
-- [[datasift/courses]] — older courses and the method stack
-- [[datasift/lead-management]] — STAB'M and the board (+ Roma KPI skill)
-- [[datasift/acquisitions]] — offers, comps, rehab, follow-up, and the acquisitions board
-- [[datasift/methodology-comps]] — why/how we comp (+ Roma `real-estate-comping`)
-- [[datasift/methodology-rehab]] — why/how we estimate rehab (+ Roma `rehab-estimator`)
-- [[datasift/methodology-offer-math]] — MAO / 70% / fee floors (anonymized underwriting math)
-- [[datasift/account-actions]] — operator language → `datasift_account` actions (activity log, boards, SiftMap counts)
-- [[datasift/features/index]] — every DataSift feature and its help articles (opened when needed). SiftMap’s More Filters live on [[datasift/features/siftmap/index]]
-- [[datasift/case-studies/index]] — customer stories and testimonials (opened when needed)
 - [[datasift/glossary]] — words
-- [[datasift/in-person-event]] — the room
-- [[sales/index]] — Reed's sales shelf (the job, one turn, the situations)
+- [[datasift/account-actions]] — operator language → `datasift_account` actions (activity log, boards, SiftMap counts, Sold Properties filters)
+- [[datasift/features/index]] — every DataSift feature and its help articles. SiftMap's More Filters live on [[datasift/features/siftmap/index]]
+
+### Lanes
+- Roma: [[datasift/lead-management]] — STAB'M and the board (+ KPI skill) · [[datasift/acquisitions]] — offers, comps, rehab, follow-up, the acquisitions board · [[datasift/methodology-comps]] — why/how we comp (+ `real-estate-comping`) · [[datasift/methodology-rehab]] — why/how we estimate rehab (+ `rehab-estimator`) · [[datasift/methodology-offer-math]] — MAO / 70% / fee floors
+- Reed: [[sales/index]] — the sales shelf (the job, one turn, the situations) · [[sales/operator-places]] — where training mode exists · [[datasift/lead-management]] · [[datasift/operator-mindset]] — what we teach
+- Quinn: [[datasift/bootcamp]] — this course · [[datasift/courses]] — older courses and the method stack · [[datasift/in-person-event]] — the room
+- Atlas and Diggs: core only. Their runbooks are their skills.
+
+### Shelf (opened when needed)
+- [[interview]] — questions that fill the operator pages
+- [[datasift/README]] — what the course vault is and how to add to it
+- [[datasift/why-its-cool]] — the pitch
+- [[datasift/case-studies/index]] — customer stories and testimonials
+- Any lane page above, for an employee outside that lane
+- Every folder under [[datasift/features/index]] and [[sales/index]]

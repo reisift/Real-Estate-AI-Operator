@@ -2,16 +2,21 @@
 
 Nothing in this folder is private. Every agent, in every channel, can open all of it.
 
-Two shelves. The core (brain/*.md, brain/datasift/*.md, and the index.md of each folder in
-brain/datasift/) is in every prompt. The library (everything deeper: feature pages, help
-articles, case studies) is opened when it is needed, because sending it with every message
-would cost more than the rest of the conversation.
+Three shelves, so a prompt carries only what the turn can use:
 
-`index.md` is the map. Pages point at each other with [[wikilinks]]. An empty interview
-page is not a fact and does not override the page it links to.
+- Core, in every prompt for every agent: the operator pages at brain/*.md and any page whose
+  frontmatter says `load: always`. A root page that says `load: open` is not core.
+- Lane, in one agent's prompt: the pages listed under `brain:` in that agent's agent.yaml.
+  Roma's methodology pages ride with Roma, not with Atlas.
+- Shelf, everything else: opened next to the message when its `see_when` phrases match,
+  or found with brain_search and opened with brain_read.
+
+`index.md` is the map and is core, so every agent can see what exists before opening it.
+Pages point at each other with [[wikilinks]]. An empty interview page is not a fact and
+does not override the page it links to.
 
 `open_for` pulls the pages whose `see_when` phrases match the operator's message, so the
-linked page sits next to the question. `search` finds a library page from any words.
+linked page sits next to the question. `search` finds a page from any words.
 
 Learnings — `kv_state` key `brain:learned` (survives Fly); optional local `brain/learned.md`.
 
@@ -78,11 +83,44 @@ def _all_pages() -> list[tuple[str, str]]:
 
 
 def is_library(rel: str) -> bool:
-    """A page that is opened when needed instead of being sent with every message."""
+    """A page below a top folder: a feature page, help article or case study."""
     parts = rel.split("/")
     if len(parts) <= 2:
         return False
     return not (len(parts) == 3 and parts[2] == "index.md")
+
+
+def is_core(rel: str, text: str) -> bool:
+    """In every prompt: a root operator page, or a page marked `load: always`."""
+    load = str(_frontmatter(text).get("load") or "").strip().lower()
+    if load:
+        return load == "always"
+    return "/" not in rel
+
+
+def lane_pages(lane: list[str] | tuple[str, ...]) -> list[tuple[str, str]]:
+    """The agent.yaml `brain:` pages that exist, as (path, text). Core pages are skipped."""
+    bodies = dict(_all_pages())
+    found: list[tuple[str, str]] = []
+    for entry in lane or ():
+        path = _resolve(str(entry))
+        if path is None:
+            continue
+        rel = path.relative_to(_root()).as_posix()
+        text = bodies.get(rel, "")
+        if text and not is_core(rel, text) and rel not in dict(found):
+            found.append((rel, text))
+    return found
+
+
+def missing_lane_pages(lane: list[str] | tuple[str, ...]) -> list[str]:
+    return [str(entry) for entry in lane or () if _resolve(str(entry)) is None]
+
+
+def loaded(lane: list[str] | tuple[str, ...] = ()) -> set[str]:
+    """Every page already in an agent's prompt, so a turn does not open it twice."""
+    core = {rel for rel, text in _all_pages() if is_core(rel, text)}
+    return core | {rel for rel, _ in lane_pages(lane)}
 
 
 def _frontmatter(text: str) -> dict[str, Any]:
@@ -244,8 +282,12 @@ def _feature_articles(text: str, pages: list[tuple[str, str]]) -> list[tuple[str
     return pages
 
 
-def opened_note(text: str) -> str:
-    """The linked pages for this message, ready to sit next to the question."""
+def opened_note(text: str, *, skip: set[str] | frozenset[str] = frozenset(), can_search: bool = True) -> str:
+    """The linked pages for this message, ready to sit next to the question.
+
+    `skip` is what the prompt already carries. A room with no tools (`can_search` False)
+    cannot call brain_search, so a question that matched no phrase opens the best search hit.
+    """
     pages = open_for(text)
     # A how-to question gets its help article too. Rooms where the agents have no tools can't search.
     if _HOW_TO.search(text or "") and not any(_is_article(rel) for rel, _ in pages):
@@ -254,6 +296,16 @@ def opened_note(text: str) -> str:
         if article:
             pages.append((article, bodies[article]))
     pages = _feature_articles(text, pages)
+    pages = [(rel, body) for rel, body in pages if rel not in skip]
+    if not pages and not can_search and "?" in (text or ""):
+        bodies = dict(_all_pages())
+        for hit in search(text, limit=4):
+            if hit["path"] in skip:
+                continue
+            body = bodies.get(hit["path"], "")
+            if body and len(body) <= OPEN_CHARS:
+                pages.append((hit["path"], body))
+                break
     if not pages:
         return ""
     chunks = [
@@ -265,22 +317,27 @@ def opened_note(text: str) -> str:
     return "\n\n".join(chunks)
 
 
+def _prompt_page(rel: str, text: str) -> str:
+    # Search phrases are for open_for(), not instructions on every turn.
+    # Keep the full page body, its revision date and all operator interview fields.
+    if rel.startswith(("datasift/", "sales/")):
+        meta = _frontmatter(text)
+        if meta.get("type") in ("map", "concept", "person", "index") and not (
+            meta.keys() - {"type", "created", "updated", "tags", "see_when", "load"}
+        ):
+            date = meta.get("updated") or meta.get("created")
+            text = (f"Updated: {date}\n" if date else "") + _FRONT.sub("", text)
+    return f"## {rel}\n\n{text}"
+
+
+def render_lane(lane: list[str] | tuple[str, ...]) -> str:
+    """One agent's lane pages from agent.yaml `brain:`. Empty when it has none."""
+    return "\n\n".join(_prompt_page(rel, text) for rel, text in lane_pages(lane))
+
+
 def render() -> str:
-    """The core pages, index first, then learnings. Library pages are opened when needed."""
-    chunks = []
-    for rel, text in _all_pages():
-        if is_library(rel):
-            continue
-        # Search phrases are for open_for(), not instructions on every turn.
-        # Keep the full page body, its revision date and all operator interview fields.
-        if rel.startswith("datasift/"):
-            meta = _frontmatter(text)
-            if meta.get("type") in ("map", "concept", "person") and not (
-                meta.keys() - {"type", "created", "updated", "tags", "see_when"}
-            ):
-                date = meta.get("updated") or meta.get("created")
-                text = (f"Updated: {date}\n" if date else "") + _FRONT.sub("", text)
-        chunks.append(f"## {rel}\n\n{text}")
+    """The core pages, index first, then learnings. Lane and shelf pages are opened when needed."""
+    chunks = [_prompt_page(rel, text) for rel, text in _all_pages() if is_core(rel, text)]
 
     notes = _notes()
     if notes:

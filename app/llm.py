@@ -36,6 +36,22 @@ _STATIC_PRICES = {
 
 _price_cache: dict[str, tuple[float, float]] | None = None
 
+# Put this between system-prompt sections that stay the same across calls. Anthropic caches
+# everything up to each break; other providers get a blank line instead.
+CACHE_BREAK = "\n\n<!-- cache-break -->\n\n"
+_MAX_CACHE_BREAKS = 4
+
+
+def _system_blocks(system: str) -> str | list[dict]:
+    parts = [part.strip() for part in (system or "").split(CACHE_BREAK)]
+    parts = [part for part in parts if part]
+    if not parts:
+        return system
+    blocks: list[dict] = [{"type": "text", "text": part} for part in parts]
+    for block in blocks[-_MAX_CACHE_BREAKS:]:
+        block["cache_control"] = {"type": "ephemeral"}
+    return blocks
+
 
 class LLMError(RuntimeError):
     def __init__(self, message: str, usage: dict | None = None, *, failed: list[dict] | None = None):
@@ -251,7 +267,7 @@ def _anthropic_body(model, system, messages, tools, tool_choice, max_tokens, *, 
         history.append(message)
     body: dict = {
         "model": model,
-        "system": system,
+        "system": _system_blocks(system),
         "messages": history,
         # Thinking shares the output limit. Sonnet 5.5 rejects a separate budget_tokens.
         "max_tokens": min(128_000, max_tokens + (512 if voice else 4096)),
@@ -312,7 +328,7 @@ def _anthropic(spec, model, system, messages, tools, tool_choice, max_tokens, ti
 # ── OpenRouter ────────────────────────────────────────────────────────────────
 
 def _to_openai_messages(system: str, messages: list[dict], model: str = "") -> list[dict]:
-    out: list[dict] = [{"role": "system", "content": system}]
+    out: list[dict] = [{"role": "system", "content": (system or "").replace(CACHE_BREAK, "\n\n")}]
     for m in messages:
         content = m["content"]
         if isinstance(content, str):

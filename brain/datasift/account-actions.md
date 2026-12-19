@@ -1,5 +1,6 @@
 ---
 type: map
+load: always
 ---
 # DataSift account → what to call
 

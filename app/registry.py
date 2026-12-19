@@ -25,6 +25,7 @@ class Agent:
     next_teammate: str | None = None
     skills_path: Path | None = None  # override for A/B tests run before a skill is installed
     schedules: list[dict] = field(default_factory=list)  # see app/scheduler.py
+    brain: list[str] = field(default_factory=list)  # lane pages always in this agent's prompt
 
     @property
     def label(self) -> str:
@@ -80,6 +81,7 @@ def _load_one(folder: Path) -> Agent | None:
         introduction=data.get("introduction", ""),
         next_teammate=data.get("next_teammate"),
         schedules=list(data.get("schedules") or []),
+        brain=[str(page) for page in data.get("brain") or []],
     )
 
 
