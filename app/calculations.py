@@ -9,6 +9,7 @@ import csv
 import io
 import itertools
 import math
+import re
 import statistics
 from collections import Counter
 from datetime import date
@@ -370,18 +371,11 @@ def analyze(tables: list[dict], spec: dict) -> tuple[dict, list[dict]]:
         facts["groups"] = rows[:10]
     rows = [*rows, *unranked, *unknown]
     gaps = Counter(r["reason"] for r in rows if r.get("reason"))
-    if spec.get("limit"):
-        rows = rows[:spec["limit"]]
-        facts["limit"] = spec["limit"]
-    facts.update(operations=operations, output_rows=len(rows), reasons=dict(gaps),
-                 coverage_gaps=left["issues"][:6], preview_only=rows[:5])
-    if specs:
-        facts["metric_names"] = [name for _, _, name in specs]
-    if left["source"] in datasets.PROPERTY_ROWS and not keys:
-        facts["missing_addresses"] = sum(not r.get("address") for r in rows)
+    # Counts describe the full match. A top-N limit only trims the returned rows.
+    matched_rows = rows
     if right:
         facts.update(join=right["source"], comparison=right["id"], on=on,
-                     matched=sum(1 for r in rows if not r.get("reason")))
+                     matched=sum(1 for r in matched_rows if not r.get("reason")))
     if rank:
         facts.update(ranked_against=len(comparison), ties="competition: 1, 2, 2, 4")
         if unranked:
@@ -392,12 +386,21 @@ def analyze(tables: list[dict], spec: dict) -> tuple[dict, list[dict]]:
         if rank:
             facts["top"] = [{k: r[k] for k in ("zip", rank, "rank")} for r in comparison[:3]]
             if right:
-                hits = Counter(r["zip"] for r in rows if "rank" in r)
+                hits = Counter(r["zip"] for r in matched_rows if "rank" in r)
                 matches = [{"zip": r["zip"], "rank": r["rank"], rank: r[rank], "leads": hits[r["zip"]]}
                            for r in comparison if r["zip"] in hits]
                 facts.update(matching_zips=len(matches), first_matches=matches[:10])
                 if matches:
                     facts["last_match"] = matches[-1]
+    if left["source"] in datasets.PROPERTY_ROWS and not keys:
+        facts["missing_addresses"] = sum(not r.get("address") for r in matched_rows)
+    if spec.get("limit"):
+        rows = rows[:spec["limit"]]
+        facts["limit"] = spec["limit"]
+    facts.update(operations=operations, output_rows=len(rows), reasons=dict(gaps),
+                 coverage_gaps=left["issues"][:6], preview_only=rows[:5])
+    if specs:
+        facts["metric_names"] = [name for _, _, name in specs]
     return facts, rows
 
 
@@ -411,7 +414,52 @@ def window(market):
     return ", ".join(labels)
 
 
-def rank_summary(facts):
+# Sold Properties labels → DataSift system list titles.
+_LIST_FOR = {
+    "absentee": "Absentee Owners",
+    "free and clear": "Free & Clear",
+    "high equity": "High Equity",
+    "senior": "Senior Homeowners",
+    "tired landlord": "Tired Landlord",
+    "vacant": "Vacant",
+    "tax delinquent": "Tax Delinquent",
+    "heirs": "Estate and Heirs",
+    "probate": "Probate",
+    "lis pendens": "Pre-Foreclosures - Lis Pendens",
+    "low income": "Low Income",
+    "bad credit": "Low Credit Score",
+    "hoa lien": "HOA Liens",
+    "obituary property": "Obituary",
+    "divorce property": "Divorce",
+}
+
+
+def _norm(value):
+    return re.sub(r"[^a-z0-9]+", " ", str(value).casefold()).strip()
+
+
+def _rank_phrase(row, metric):
+    unit = metric.replace("_", " ")
+    if row[metric] == 1 and unit.endswith("transactions"):
+        unit = unit.removesuffix("s")
+    return f"ZIP {row['zip']} ranks {row['rank']} with {row[metric]:,} {unit}"
+
+
+def distressor_overlap(sales, records):
+    """Top sold-property distressors, and how many of our records carry the matching system list."""
+    sold = Counter(flag for row in sales for flag in row.get("distressors") or [])
+    listed = Counter(_norm(name) for row in records for name in row.get("system_lists") or [])
+    rows = []
+    for flag, count in sold.most_common(5):
+        system = _LIST_FOR.get(_norm(flag))
+        rows.append({
+            "distressor": flag, "sales": count, "system_list": system,
+            "records": listed.get(_norm(system), 0) if system else None,
+        })
+    return rows
+
+
+def rank_summary(facts, *, tables=None, objective=""):
     """The operator gets the same verified numbers as the attachment, even after a terse model reply."""
     market = facts["market"]
     source = "Sold Properties" if "sold-zips" in (facts["base"], facts.get("join")) else "Market Finder"
@@ -419,29 +467,61 @@ def rank_summary(facts):
     if not county.casefold().endswith(" county"):
         county += " County"
     metric = facts["rank_by"]
-    groups = facts.get("first_matches", facts["top"])
+    tables = tables or []
     lines = []
     if facts.get("join"):
-        lines.append(f"I ranked {facts['matched']} of {facts['selected']} confirmed {county} properties "
-                     f"against {facts['ranked_against']} ZIPs.")
+        noun = "records" if facts["base"] in {"records", "preset-records"} else "properties"
+        total = facts["selected"] + facts["excluded"] + facts.get("unknown", 0)
+        lines.append(f"You have {total:,} {noun}.")
         if facts["excluded"]:
-            lines.append(f"{facts['excluded']} properties fell outside the filters.")
-        if facts["matching_zips"] > 5:
+            lines.append(f"{facts['excluded']:,} are outside {county}.")
+        lines.append(f"{facts['selected']:,} are in {county}.")
+        matches = facts.get("first_matches") or []
+        if facts.get("matching_zips") == 1 and matches:
+            lines.append(f"All {matches[0]['leads']:,} of those are in ZIP {matches[0]['zip']}.")
+        elif facts.get("matching_zips"):
+            lines.append(f"Those {noun} sit in {facts['matching_zips']:,} ZIPs.")
+        lines.append(f"{county} has {facts['ranked_against']:,} ZIPs with investor sales.")
+        if facts.get("top"):
+            lines.append("; ".join(_rank_phrase(row, metric) for row in facts["top"]) + ".")
+        shown = matches if facts.get("matching_zips", 0) <= 5 else [matches[0], facts["last_match"]]
+        if facts.get("matching_zips", 0) > 5:
             lines.append(f"Your leads span {facts['matching_zips']} ZIPs. Here are the highest and lowest ranks.")
-            groups = [groups[0], facts["last_match"]]
+        named = {row["zip"] for row in facts.get("top") or []}
+        for row in shown:
+            if facts.get("matching_zips") != 1:
+                lines.append(f"{row['leads']:,} of your {noun} are in ZIP {row['zip']}, which ranks {row['rank']}.")
+            if row["zip"] not in named:
+                lines.append(_rank_phrase(row, metric) + ".")
     else:
         lines.append(f"I ranked {facts['ranked_against']} ZIPs in {county}.")
-    if groups:
-        examples = []
-        for row in groups:
-            unit = metric.replace("_", " ")
-            if row[metric] == 1 and unit.endswith("transactions"):
-                unit = unit.removesuffix("s")
-            examples.append(f"ZIP {row['zip']} ranks {row['rank']} with {row[metric]:,} {unit}")
-        lines.append("; ".join(examples) + ".")
+        if facts.get("top"):
+            lines.append("; ".join(_rank_phrase(row, metric) for row in facts["top"]) + ".")
     lines.append(f"{source}, {market['state']}, {window(market)}.")
     if market.get("filters"):
         lines.append("Filtered by " + ", ".join(k.replace("_", " ") for k in market["filters"]) + ".")
+    sales = next((t["rows"] for t in tables if t.get("source") == "sold-properties" and not t.get("issues")), None)
+    records = next((t["rows"] for t in tables if t.get("source") == facts.get("base") and not t.get("issues")), None)
+    if sales is not None:
+        held = sum(1 for row in sales if row.get("is_in_my_records") in (True, "true", "True", 1))
+        lines.append(f"{held:,} of {len(sales):,} sold properties are already in your records.")
+    asked = objective.casefold()
+    if sales is not None and records is not None and ("distress" in asked or "system list" in asked):
+        county_records = [r for r in records if _norm(r.get("county", "")).removesuffix(" county")
+                          == _norm(market["county"]).removesuffix(" county")]
+        if county_records and not any("system_lists" in row for row in county_records):
+            lines.append("The records were read without system lists, so I can't compare those.")
+        else:
+            bits = []
+            for row in distressor_overlap(sales, county_records or records):
+                sales_word = "sale" if row["sales"] == 1 else "sales"
+                if row["system_list"] is None:
+                    bits.append(f"{row['distressor']} ({row['sales']:,} {sales_word}; no matching system list)")
+                else:
+                    bits.append(f"{row['distressor']} ({row['sales']:,} {sales_word}; "
+                                f"{row['records']:,} of your records on {row['system_list']})")
+            if bits:
+                lines.append("Most common sold distressors: " + "; ".join(bits) + ".")
     return " ".join(lines)
 
 

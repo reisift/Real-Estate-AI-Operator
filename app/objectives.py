@@ -124,7 +124,7 @@ def contract(text: str, *, expected="", private=False) -> dict:
         if match_leads and not board:
             if re.search(r"\bpreset\b", words):
                 goal["required_data"].append("preset-records")
-            elif re.search(r"\b(?:tag|list)\b", words) and "list of" not in words:
+            elif re.search(r"\b(?:tags?|lists?|records?)\b", words) and "list of" not in words:
                 goal["required_data"].append("records")
         source = "sold-zips" if "sold properties" in words else "market-zips"
         if "\nCorrection:" in text:
@@ -143,6 +143,10 @@ def contract(text: str, *, expected="", private=False) -> dict:
         spans = re.findall(r"\b(\d{1,3}|" + "|".join(_MONTHS[1:]) + r")[ -]months?\b", words)
         if spans:
             goal["last_months"] = int(spans[-1]) if spans[-1].isdigit() else _MONTHS.index(spans[-1])
+        if re.search(r"distress", words) and "sold-properties" not in goal["required_data"]:
+            goal["required_data"].append("sold-properties")
+        if re.search(r"\bsystem lists?\b", words):
+            goal["details"] = True
     aggregate = bool(_AGGREGATE.search(words))
     if not goal["required_data"]:
         if (re.search(r"\b(?:every|all)\s+(?:open |completed )?tasks?\b", words)
@@ -567,6 +571,11 @@ class Assignment:
                     and (not calc or t["id"] == calc.get("dataset"))]
             if not any("custom_fields" in t.get("coverage", {}) for t in used):
                 missing.append("read the records with custom_fields: true")
+        if self.goal.get("details"):
+            used = [t for t in tables if t["source"] in datasets.LOCATIONS
+                    and (not calc or t["id"] == calc.get("dataset"))]
+            if used and not all(t.get("coverage", {}).get("details") for t in used):
+                missing.append("read the records with details: true")
         if calc:
             if (base := self.goal.get("base")) and calc["base"] != base:
                 missing.append(f"use {base} as the base dataset")
@@ -617,7 +626,7 @@ class Assignment:
         noun = datasets.NOUNS.get(base["source"], "rows") if base else "rows"
         metrics = "; ".join(calculations.metric_text(n, r) for n, r in calc.get("metrics", {}).items())
         if calc.get("market") and calc.get("rank_by"):
-            text = calculations.rank_summary(calc)
+            text = calculations.rank_summary(calc, tables=tables, objective=self.goal.get("objective", ""))
         elif calc.get("join"):
             text = f"I matched {calc['matched']} of {calc['selected']} qualifying {noun} by {calc['on']}."
             if metrics:

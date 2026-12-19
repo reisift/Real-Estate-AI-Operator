@@ -239,6 +239,13 @@ class ObjectiveTests(unittest.TestCase):
         goal = objectives.contract(text)
         self.assertEqual(goal["required_data"], ["preset-records", "sold-zips"])
         self.assertIn("join", goal["operations"])
+        overlap = (
+            "Take our records page and the system lists on those records. Cross-check Duval County "
+            "sold properties for the last 6 months, rank the top zip codes, and compare distressor combinations."
+        )
+        asked = objectives.contract(overlap)
+        self.assertIn("sold-properties", asked["required_data"])
+        self.assertTrue(asked.get("details"))
 
     def test_county_totals_distinct_sources_and_same_month_window(self):
         evidence, sold = self.read(SOLD)
@@ -258,6 +265,8 @@ class ObjectiveTests(unittest.TestCase):
         self.assertEqual(b["ranked_against"], 39)
         self.assertEqual([r["rank"] for r in sold_rows[:4]], [1, 2, 2, 4])
         self.assertEqual((sold_rows[0]["zip"], market_rows[0]["zip"]), ("32201", "32239"))
+        limited, trimmed = calculations.analyze([sold], dict(dataset="sold-zips", limit=2, **by))
+        self.assertEqual((limited["ranked_against"], limited["output_rows"], len(trimmed)), (39, 2, 2))
         self.assertNotIn("rows", evidence["facts"])
         self.assertEqual(len(evidence["facts"]["preview_only"]), 3)
 
@@ -765,6 +774,66 @@ class ObjectiveTests(unittest.TestCase):
         self.assertNotIn("step 'hot_leads' (column-cards)", assignment.gaps())
         second = collect({"source": "sold-properties", "args": {"county": "Duval", "state": "FL", "last_months": 6}})
         self.assertIn("pending", second)
+
+    def test_join_limit_keeps_the_full_match_and_the_answer_walks_the_assignment(self):
+        records = {
+            "id": "records-1", "source": "records", "issues": [],
+            "scope": {}, "coverage": {"details": 4}, "as_of": "2026-12-19T19:32:06+00:00",
+            "rows": [
+                {"zip": "32218", "county": "Duval", "state": "FL", "system_lists": ["Absentee Owners", "High Equity"]},
+                {"zip": "32218", "county": "Duval", "state": "FL", "system_lists": ["Absentee Owners"]},
+                {"zip": "32218", "county": "Duval", "state": "FL", "system_lists": ["Senior Homeowners"]},
+                {"zip": "32547", "county": "Okaloosa", "state": "FL", "system_lists": ["Vacant"]},
+            ],
+        }
+        sold = {
+            "id": "sold-zips-1", "source": "sold-zips", "issues": [], "as_of": "2026-12-19T19:29:44+00:00",
+            "scope": {"county": "Duval", "state": "FL", "months": ["2026-05-01", "2026-10-01"],
+                      "last_months": 6, "filters": {}},
+            "rows": [{"zip": "32209", "investor_transactions": 260},
+                     {"zip": "32218", "investor_transactions": 257},
+                     {"zip": "32210", "investor_transactions": 220}],
+        }
+        sales = {
+            "id": "sold-properties-1", "source": "sold-properties", "issues": [],
+            "as_of": "2026-12-19T19:29:17+00:00",
+            "scope": {"county": "Duval", "state": "FL", "last_months": 6, "filters": {}},
+            "rows": [
+                {"zip": "32218", "distressors": ["Absentee", "High equity"], "is_in_my_records": False},
+                {"zip": "32209", "distressors": ["Absentee"], "is_in_my_records": False},
+                {"zip": "32210", "distressors": ["Senior"], "is_in_my_records": True},
+            ],
+        }
+        facts, rows = calculations.analyze(
+            [records, sold],
+            {"dataset": "records", "join": "sold-zips", "on": "zip", "rank_by": "investor_transactions",
+             "where": {"county": "Duval", "state": "FL"}, "limit": 1},
+        )
+        self.assertEqual((facts["selected"], facts["excluded"], facts["matched"], facts["output_rows"]), (3, 1, 3, 1))
+        self.assertEqual(facts["first_matches"][0]["leads"], 3)
+        self.assertEqual(len(rows), 1)
+        text = (
+            "Take our records page and the system lists on those records. Cross-check Duval County "
+            "sold properties for the last 6 months, rank the top zip codes, and compare distressor combinations."
+        )
+        goal = objectives.contract(text)
+        assignment = objectives.Assignment({"text": text, "objective": goal, "datasets": [records, sold, sales]})
+        assignment.calculate({"dataset": "records", "join": "sold-zips", "on": "zip",
+                              "rank_by": "investor_transactions", "where": {"county": "Duval", "state": "FL"},
+                              "limit": 1})
+        self.assertFalse(assignment.gaps())
+        answer, proof, _ = assignment.finish("Done.", assignment.gaps())
+        self.assertTrue(proof["ok"])
+        self.assertIn("You have 4 records.", answer)
+        self.assertIn("1 are outside Duval County.", answer)
+        self.assertIn("3 are in Duval County.", answer)
+        self.assertIn("All 3 of those are in ZIP 32218.", answer)
+        self.assertIn("Duval County has 3 ZIPs with investor sales.", answer)
+        self.assertIn("ZIP 32218 ranks 2 with 257 investor transactions", answer)
+        self.assertNotIn("3 of your records are in ZIP 32218", answer)
+        self.assertIn("1 of 3 sold properties are already in your records.", answer)
+        self.assertIn("Absentee (2 sales; 2 of your records on Absentee Owners)", answer)
+        self.assertIn("High equity (1 sale; 1 of your records on High Equity)", answer)
 
 
 if __name__ == "__main__":
