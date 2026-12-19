@@ -607,6 +607,35 @@ def tasks_for_thread(thread_id: str) -> list[dict]:
     return rows
 
 
+OPEN_STATUSES = ("pending", "claimed", "running", "waiting", "ready")
+
+
+def active(limit: int = 40) -> list[dict]:
+    """Top-level tasks still in flight, newest first. Only the fields a dashboard shows."""
+    if _use_memory():
+        with _lock:
+            rows = [
+                {
+                    "id": str(t["id"]), "agent": t["target_agent"], "type": t["task_type"],
+                    "status": t["status"], "created_at": t["created_at"], "source": t.get("source"),
+                    "text": str((t.get("payload") or {}).get("text") or "")[:240],
+                }
+                for t in _mem_tasks
+                if t["status"] in OPEN_STATUSES and not t.get("parent_task_id")
+            ]
+        return sorted(rows, key=lambda r: str(r["created_at"]), reverse=True)[:limit]
+    with _pg() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """select id::text as id, target_agent as agent, task_type as type, status, created_at, source,
+                          left(coalesce(payload->>'text', ''), 240) as text
+                   from tasks where status = any(%s) and parent_task_id is null
+                   order by created_at desc limit %s""",
+                (list(OPEN_STATUSES), limit),
+            )
+            return [dict(r) for r in cur.fetchall()]
+
+
 def memory_snapshot() -> dict:
     """Never publish prompts, signed tool transcripts or private row sets on the debug endpoint."""
     with _lock:
