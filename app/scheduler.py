@@ -17,7 +17,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import bus, chat, skills, state
+from . import bus, chat, rate_queue, skills, state
 from .registry import Agent, load_agents
 
 DEFAULT_TZ = "America/New_York"
@@ -111,6 +111,8 @@ def tick(now: datetime | None = None, *, force: bool = False) -> list[dict]:
                 task = enqueue(agent, schedule, reason="scheduled")
                 if task:
                     fired.append(task)
+    fired.extend(rate_queue.drain(now))
+    rate_queue.hourly_update(now)
     return fired
 
 

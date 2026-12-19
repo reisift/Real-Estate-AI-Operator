@@ -59,5 +59,55 @@ class ThrottleAndRateBudgetTests(unittest.TestCase):
         self.assertIn("batch and schedule", warning)
 
 
+class RateQueueTests(unittest.TestCase):
+    def setUp(self):
+        from app import state
+        state.put("datasift:rate_queue", [])
+
+    def test_enqueue_dedupe_drain_and_hourly_update(self):
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        from app import rate_queue
+
+        budget = RateBudget(per_minute=120, per_hour=5000, hour_soft_limit=10, use_state=False)
+        for i in range(9):
+            budget.record("api", now=10_000 + i)
+
+        task = {
+            "target_agent": "atlas",
+            "slack_channel": "1234567890",
+            "thread_id": None,
+            "conversation_id": "discord:1234567890:-:tyler",
+            "payload": {"text": "Pull all 162 records with details"},
+        }
+        e1 = rate_queue.enqueue(task, group="api", calls_needed=5, reason="budget")
+        e2 = rate_queue.enqueue(task, group="api", calls_needed=5, reason="budget")
+        self.assertEqual(e1["id"], e2["id"])
+        self.assertEqual(len(rate_queue.list_queue()), 1)
+
+        # Not enough room yet (only 1 remaining, needs 5) -> stays queued.
+        still = rate_queue.drain(datetime.fromtimestamp(10_020, tz=timezone.utc), budget=budget)
+        self.assertEqual(still, [])
+        self.assertEqual(len(rate_queue.list_queue()), 1)
+
+        # Top of the hour posts one update to the channel, then dedupes for that hour.
+        posted = []
+        top = datetime(2026, 12, 19, 15, 1, 0, tzinfo=timezone.utc)
+        with patch.object(rate_queue.chat, "post", side_effect=lambda ch, txt, **kw: posted.append((ch, txt, kw))):
+            first = rate_queue.hourly_update(top, budget=budget)
+            second = rate_queue.hourly_update(top, budget=budget)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(second, [])
+        self.assertEqual(posted[0][0], "1234567890")
+        self.assertIn("Hourly DataSift queue update", posted[0][1])
+
+        # After the window rolls over (>3600s), drain re-enqueues the task on the bus.
+        fired = rate_queue.drain(datetime.fromtimestamp(14_000, tz=timezone.utc), budget=budget)
+        self.assertEqual(len(fired), 1)
+        self.assertEqual(fired[0]["target_agent"], "atlas")
+        self.assertEqual(fired[0]["source"], "rate_queue")
+        self.assertEqual(rate_queue.list_queue(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

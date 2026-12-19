@@ -9,7 +9,7 @@ import re
 import time
 from copy import deepcopy
 
-from . import bus, conversation, jobs, objectives, privacy, spend
+from . import bus, conversation, jobs, objectives, privacy, rate_queue, spend
 
 LEASE_SECONDS = 90
 MAX_ATTEMPTS = 2
@@ -225,6 +225,15 @@ def save(task, started, run):
                 result["sources"] = list(started["findings"].values())
             bus.finish(tx, row)
             return False
+        if row["task_type"] == "operator_message":
+            if hit := rate_queue.is_budget_error(result.get("text") or ""):
+                group, needed = hit
+                rate_queue.enqueue(row, group=group, calls_needed=needed, reason=result.get("text") or "")
+                note = ("\n\nI've queued this task to run automatically as soon as the hourly DataSift "
+                        "API budget opens up, and I'll post the result in this channel (with top-of-the-hour "
+                        "updates while it's waiting).")
+                result["text"] = (result.get("text") or "") + note
+                result["reply"] = (result.get("reply") or result["text"])
         _stage(tx, row)
         return True
 
@@ -236,6 +245,13 @@ def _missing(tx, row, message):
     if row["parent_task_id"]:
         bus.finish(tx, row, message)
         return
+    if row["task_type"] == "operator_message":
+        if hit := rate_queue.is_budget_error(message):
+            group, needed = hit
+            rate_queue.enqueue(row, group=group, calls_needed=needed, reason=message)
+            message += ("\n\nI've queued this task to run automatically as soon as the hourly DataSift "
+                        "API budget opens up, and I'll post the result in this channel (with top-of-the-hour "
+                        "updates while it's waiting).")
     # A failure is a written explanation. Voice only says to look at the text chat.
     result = row["result"] = {**(row.get("result") or {}), "text": message, "reply": message, "text_only": True}
     children = conversation.dependencies(tx, row) if data.get("resume") else []
