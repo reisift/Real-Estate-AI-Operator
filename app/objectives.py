@@ -124,8 +124,22 @@ def contract(text: str, *, expected="", private=False) -> dict:
              and re.search(r"\b(?:address(?:es)?|cards?|properties|leads?|records?|zip codes?|entire|whole)\b", words)
              and (every_phase or re.search(r"\b(?:whole|entire|across|underneath)\b", words)
                   or not re.search(r"\b(?:column|phase|hot|cold|warm)\b", words)))
-    ranking = (re.search(r"\bzips?\b", words) and re.search(r"\b(?:rank\w*|top|position|most)\b", words)
-               and re.search(r"\b(?:investor|transactions?|market finder|sold properties)\b", words))
+    ranking = (
+        re.search(r"\bzips?\b", words)
+        and (
+            re.search(r"\b(?:rank\w*|top|position)\b", words)
+            or (re.search(r"\bmost\b", words) and re.search(r"\b(?:investor|transactions?)\b", words))
+        )
+        and re.search(r"\b(?:investor|transactions?|market finder|sold properties)\b", words)
+    )
+    sold_profile = bool(re.search(
+        r"\b(?:buy box|buy block|list combination|prominent list|most (?:common|prominent) list)\b", words
+    ))
+    price_history = bool(re.search(
+        r"\b(?:price history|wholesale (?:buy |purchase )?price|purchase price|"
+        r"what (?:the |a )?flippers? (?:paid|bought)|bought (?:it|those|them) for)\b",
+        words,
+    ))
     groupings = re.findall(r"\b(?:group(?:ed)?|break(?:down| down))\b[^.!?\n]{0,65}?\bby (\w+)", words)
     grouping = groupings[-1] if groupings else None
     if board:
@@ -162,7 +176,7 @@ def contract(text: str, *, expected="", private=False) -> dict:
         spans = re.findall(r"\b(\d{1,3}|" + "|".join(_MONTHS[1:]) + r")[ -]months?\b", words)
         if spans:
             goal["last_months"] = int(spans[-1]) if spans[-1].isdigit() else _MONTHS.index(spans[-1])
-        if re.search(r"distress", words) and "sold-properties" not in goal["required_data"]:
+        if (re.search(r"distress", words) or sold_profile) and "sold-properties" not in goal["required_data"]:
             goal["required_data"].append("sold-properties")
         if re.search(r"\bsystem lists?\b", words):
             goal["details"] = True
@@ -177,7 +191,7 @@ def contract(text: str, *, expected="", private=False) -> dict:
         elif re.search(r"\bsift ?map\b|\bmap search\b", words) and (grouping or aggregate or re.search(
                 r"\b(?:all|every|each|results?|properties|how many)\b", words)):
             goal["required_data"].append("siftmap")
-        elif "sold properties" in words and (grouping or aggregate or re.search(
+        elif "sold properties" in words and (grouping or aggregate or sold_profile or re.search(
                 r"\b(?:address(?:es)?|sales? (?:price|amount|rows?|table)|sold (?:price|for)|distress\w*|"
                 r"(?:investor|off[- ]market|on[- ]market|ai) scores?|each sale|every sale|all (?:the )?sales)\b", words)):
             goal["required_data"].append("sold-properties")
@@ -206,6 +220,10 @@ def contract(text: str, *, expected="", private=False) -> dict:
               and re.search(r"\b(?:all|every|each|my|our|these|those|filtered|matching)\b[^.?!]*\b(?:records|properties|leads)\b"
                             r"|\brecords page\b", words) and "sold properties" not in words):
             goal["required_data"].append("preset-records" if re.search(r"\bpreset\b", words) else "records")
+    if price_history:
+        goal["price_history"] = True
+        if "siftmap" not in goal["required_data"] and re.search(r"\b(?:sift ?map|flips?)\b", words):
+            goal["required_data"].append("siftmap")
     if re.search(r"\bcustom fields?\b", words) and set(goal["required_data"]) & datasets.LOCATIONS:
         goal["custom_fields"] = True
     if goal["required_data"] and grouping and not ranking:
@@ -274,6 +292,82 @@ def _normalized(value):
     return " ".join(re.findall(r"\w+", str(value).casefold()))
 
 
+def _place_token(value):
+    text = _normalized(value).removesuffix(" county")
+    if not text or text in STATE_CODES or text.upper() in STATE_NAMES:
+        return ""
+    return text
+
+
+def _table_places(table):
+    """Geography and saved-set names that identify this pull."""
+    places = set()
+    scope = table.get("scope") or {}
+    for field in ("county", "city", "neighborhood", "preset", "board", "filter"):
+        if token := _place_token(scope.get(field)):
+            places.add(token)
+    applied = scope.get("applied") if isinstance(scope.get("applied"), dict) else {}
+    for addr in applied.get("addresses") or []:
+        if isinstance(addr, dict):
+            for key in ("search", "name"):
+                if token := _place_token(addr.get(key)):
+                    places.add(token[:5] if str(addr.get("type") or "").casefold() == "zip" else token)
+    filters = applied.get("filters") if isinstance(applied.get("filters"), dict) else scope.get("filters")
+    if isinstance(filters, dict):
+        for key in ("neighborhoods", "neighborhood", "zip_codes", "zips", "any_zip5", "city", "county"):
+            value = filters.get(key)
+            items = value if isinstance(value, list) else [value]
+            for item in items:
+                if token := _place_token(item):
+                    places.add(token)
+    query = scope.get("query") if isinstance(scope.get("query"), dict) else {}
+    for key in ("zip", "city", "county", "neighborhood"):
+        if token := _place_token(query.get(key)):
+            places.add(token)
+    for row in table.get("rows") or []:
+        for field in ("zip", "city", "county", "neighborhood"):
+            if token := _place_token(row.get(field)):
+                places.add(token)
+    return places
+
+
+def _named_slice(goal, tables, calc):
+    """True when the ask names one slice and the calculation used that slice's table."""
+    text = f" {_normalized(goal.get('objective') or '')} "
+    distinctive = []
+    shared = set.intersection(*(_table_places(t) for t in tables)) if tables else set()
+    for table in tables:
+        unique = _table_places(table) - shared
+        if any(f" {place} " in text for place in unique):
+            distinctive.append(table)
+    if len(distinctive) != 1:
+        named_zips = set(re.findall(r"\b\d{5}\b", goal.get("objective") or ""))
+        if len(named_zips) == 1:
+            distinctive = [t for t in tables if named_zips <= _table_places(t)]
+    used_id = calc.get("dataset")
+    return len(distinctive) == 1 and distinctive[0]["id"] == used_id
+
+
+def _needs_combine(goal, tables, calc, forms):
+    """Compatible slices of one question must be combined unless the ask named one slice."""
+    if not calc or calculations.compare_ask(goal.get("objective") or ""):
+        return False
+    complete = [t for t in tables if t.get("source") in forms and not t.get("issues")]
+    if len(complete) < 2:
+        return False
+    combined = any(str(calc.get(key) or "").startswith(f"{form}+")
+                   for form in forms for key in ("dataset", "comparison"))
+    if combined:
+        return False
+    used = next((t for t in complete if t["id"] in (calc.get("dataset"), calc.get("comparison"))), None)
+    if used is None:
+        return False
+    group = calculations.compatible_group(complete, used)
+    if len(group) < 2:
+        return False
+    return not _named_slice(goal, group, calc)
+
+
 def _scope_error(goal, source, scope):
     if source == "board" and goal.get("board"):
         name = _normalized(goal["board"])
@@ -304,9 +398,9 @@ def snapshot(task):
     calc = proof.get("calculation", {})
     return {
         "as_of": str(task["finished_at"]), "status": goal.get("status"), "gaps": goal.get("gaps", []),
-        "reads": proof.get("reads", [])[-3:],
+        "reads": proof.get("reads", []),
         "datasets": [{k: t[k] for k in ("scope", "source", "row_count", "complete", "gaps")}
-                     for t in proof.get("datasets", [])[-3:]],
+                     for t in proof.get("datasets", [])],
         "calculation": {k: v for k, v in calc.items() if k != "preview_only"},
     }
 
@@ -411,7 +505,9 @@ class Assignment:
 
     def calculate(self, spec):
         self.calculation, self.rows, self.spec = {}, [], {}
-        facts, rows = calculations.analyze(self.tables, spec)
+        facts, rows = calculations.analyze(
+            self.tables, spec, objective=self.goal.get("objective") or self.payload.get("text", ""),
+        )
         self.calculation, self.rows, self.spec = facts, rows, spec
         return {"ok": True, "verified": facts}
 
@@ -482,11 +578,17 @@ class Assignment:
             _tool("read_dataset", "Collect every page of one free, read-only source privately, for any question "
                   "about a whole set: averages, totals, breakdowns, rankings, matches or lists. Sources and args: "
                   + "; ".join(f"{name}: {text}" for name, text in datasets.GUIDE.items())
-                  + ". Never pass top, limit, a subset or paging. Only coverage, the column list with types, and "
-                  "a preview come back; analyze_data uses the stored rows. Over 5,000 rows, narrow the filter.",
+                  + ". Several ZIPs, cities or neighborhoods of the same search belong in one query "
+                  "(siftmap zips, or sold-properties filters.zips / neighborhoods). Split only when the API "
+                  "needs a separate county. Never pass top, limit, a subset or paging. Only coverage, the "
+                  "column list with types, and a preview come back; analyze_data uses the stored rows. "
+                  "Over 5,000 rows, narrow the filter.",
                   {"source": {"type": "string", "enum": sorted(datasets.SOURCES)}, "args": {"type": "object"}},
                   ["source", "args"], collect),
-            _tool("analyze_data", "Compute over returned dataset IDs (or unique source names), on any column "
+            _tool("analyze_data", "Compute over returned dataset IDs, or a source name. A source name unions "
+                  "every compatible slice of that source (same filters and window, different ZIP, city, county, "
+                  "state or neighborhood). A compare of places uses one dataset ID per side. County ZIP and "
+                  "neighborhood universes stay one county. On any column "
                   "listed in the manifest, including custom.<label> fields. "
                   "where: {column: value | [any of] | {eq|ne|in|not_in|gt|gte|lt|lte|between|contains|exists: v}}; "
                   "a row missing a filtered value is reported as unverified, never dropped silently. "
@@ -509,7 +611,7 @@ class Assignment:
         ]
 
     def record(self, tool, args, result, failed):
-        if tool.name != "datasift_account" or args.get("action") not in jobs._READS - DISCOVERY:
+        if tool.name != "datasift_account" or args.get("action") not in (jobs._READS - DISCOVERY) | {"map-detail"}:
             return
         try:
             facts = json.loads(result)
@@ -575,11 +677,21 @@ class Assignment:
                 missing.append(f"complete {source} data")
             elif source in datasets.SOURCES:
                 candidates = [t for t in tables if t["source"] in forms]
-                if source in (calc.get("base"), calc.get("join")):
+                combined = any(str(calc.get(key) or "").startswith(f"{form}+")
+                               for form in forms for key in ("dataset", "comparison"))
+                if source in (calc.get("base"), calc.get("join")) and not combined:
                     candidates = [t for t in candidates if t["id"] in (calc["dataset"], calc.get("comparison"))]
                 errors = [_scope_error(self.goal, source, t["scope"]) for t in candidates]
                 if errors and all(errors):
                     missing.append(errors[0])
+                if (calc and (calc.get("base") in forms or calc.get("join") in forms)
+                        and _needs_combine(self.goal, tables, calc, forms)):
+                    missing.append(f"combine every compatible {source} dataset")
+        if calc:
+            for source in {calc.get("base"), calc.get("join")} - {None}:
+                forms = EQUIVALENT.get(source, {source})
+                if source not in self.goal.get("required_data", []) and _needs_combine(self.goal, tables, calc, forms):
+                    missing.append(f"combine every compatible {source} dataset")
         if not self.goal.get("required_data") and any(t["issues"] for t in self.tables):
             missing.append("complete collection coverage")
         for step in self.goal.get("operations", []):
@@ -620,6 +732,12 @@ class Assignment:
                 missing.append("rank by investor_transactions descending")
             if calc.get("coverage_gaps"):
                 missing.append("complete base dataset")
+        if self.goal.get("price_history"):
+            if "map-detail" not in reads:
+                missing.append("open map-detail for price history")
+            metrics = (calc or {}).get("metrics") or {}
+            if any("estimated" in name.casefold() and "value" in name.casefold() for name in metrics):
+                missing.append("purchase price is not estimated value")
         self._sync_steps()
         for step in self.goal.get("steps") or []:
             if step.get("status") != "done":
@@ -636,6 +754,11 @@ class Assignment:
         calc = self.calculation
         tables = [t for t in self.tables if not t["issues"] and not _scope_error(self.goal, t["source"], t["scope"])]
         base = next((t for t in tables if t["id"] == calc.get("dataset")), None)
+        if not base and calc.get("base"):
+            members = [t for t in tables if t["source"] == calc["base"]]
+            if members:
+                base = {"source": calc["base"], "id": calc.get("dataset"), "rows": self.rows,
+                        "coverage": {}, "scope": members[0].get("scope") or {}}
         if not calc:
             primary = [t for t in tables if not self.goal.get("base") or t["source"] == self.goal["base"]]
             if len(primary) == 1:
@@ -673,6 +796,9 @@ class Assignment:
                             for r in rows]
         if reasons:
             text += " Exceptions: " + "; ".join(f"{n} {reason.lower()}" for reason, n in reasons.items()) + "."
+        profile = calculations.sold_profile(tables, self.goal.get("objective", ""))
+        if profile and profile not in text:
+            text = text.rstrip() + " " + profile
         if self.managed:
             self.goal.update(status="partial" if reasons else "verified", gaps=list(reasons))
         if self.private or self.payload.get("internal") or not base or not rows or self.goal.get("summary_only"):

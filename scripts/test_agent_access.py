@@ -221,6 +221,34 @@ class Access(unittest.TestCase):
                       "How do I search a neighborhood?"):
             self.assertTrue(runner._voice_held(tool, heard, "", {"action": "map-search"}))
 
+    def test_owner_can_open_price_history_but_delegated_and_private_cannot(self):
+        tool = next(t for t in skills.tools_for(self.agents["atlas"]) if t.name == "datasift_account")
+        args = {"action": "map-detail", "args": {"property_id": [72, 73]}}
+        open_ask = "Open all of those and look at the price history."
+        managed = {"objective": {"required_data": ["siftmap"]}}
+        self.assertFalse(runner._permission(tool, args, managed, open_ask, "", managed=True))
+        prior = "Operator: Open all 168 and read the price history.\nYou: That will use property usage. Continue?"
+        self.assertFalse(runner._permission(tool, args, managed, "That's fine. You can continue.", prior, managed=True))
+        self.assertFalse(runner._permission(
+            tool, args, managed,
+            "You should be allowed to read those and give me that analysis.", "", managed=True,
+        ))
+        self.assertTrue(runner._permission(
+            tool, args, managed, "How much will that cost?", prior, managed=True,
+        ))
+        self.assertTrue(runner._permission(
+            tool, args, managed, "Check our account.", "", managed=True,
+        ))
+        self.assertTrue(runner._permission(
+            tool, args, {"kind": "read_objective", "read_only": True}, open_ask, "",
+        ))
+        self.assertTrue(runner._permission(tool, args, {"delegated": True}, open_ask, ""))
+        branch = jobs.branch(self.agents["atlas"], tool, args, open_ask, delegated=False)
+        self.assertFalse(branch["payload"]["delegated"])
+        self.assertFalse(branch["payload"]["safe_retry"])
+        with self.assertRaisesRegex(ValueError, "unmetered"):
+            jobs.branch(self.agents["atlas"], tool, args, open_ask, delegated=True)
+
     def test_skill_failures_are_explicit_and_exception_bodies_stay_private(self):
         tool = skills.Tool("example", "offline", {}, Mock(side_effect=RuntimeError("private provider body")))
         output, is_error = skills.run_tool(tool, {})

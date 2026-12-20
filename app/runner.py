@@ -339,6 +339,9 @@ def _chat_system(
             "manifest's columns, then analyze_data with where, group_by, metrics and rank_by. For custom fields "
             "or list and tag names on records, read with custom_fields or details true. "
             "Do not do row math yourself, even for a handful of rows. "
+            "Several ZIPs, cities or neighborhoods of the same search go in one read_dataset query. "
+            "If they were split, analyze_data on the source name unions the compatible slices. "
+            "A compare of places stays one dataset ID per side. "
             "A plan, a catalog, a sample, and a successful request are NOT the requested outcome. "
             "Check scope, dates and remaining gaps. Continue until verified or genuinely blocked. "
             "Use delegate with tool read_objective when asked for a teammate's live multi-step finding. "
@@ -508,7 +511,8 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
         action = str(args.get("action") or "").strip()
         if action not in objectives.DISCOVERY and objectives.held(heard):
             return "No lookup. This was not a request to run it."
-        if managed and action not in jobs._READS:
+        owner_detail = owner_map_detail(payload, heard, prior, action)
+        if managed and action not in jobs._READS and not owner_detail:
             return "Only named, unmetered reads are available for this investigation. No detail, preview or write."
         if action in {"map-detail", "map-autocomplete"} and (
             payload.get("map_selection") or _neighborhood_turn(heard, prior)
@@ -517,8 +521,7 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
                     "Ask for missing geography. Do not open property detail or use street autocomplete.")
         # A correction or rerun can arrive before the original job has even been saved.
         if action == "map-detail" and (payload.get("rerun") or payload.get("correction") or _NO_USAGE.search(heard)
-                                       or not re.search(r"\b(?:open|show|get|pull|read)\b[^.!?]{0,60}\bdetails?\b",
-                                                        heard, re.I)):
+                                       or not detail_asked(heard, prior)):
             return "No detail opened. Use a free search or ask for a fresh direct request before spending property usage."
     if managed and tool.name == "update_brain":
         return "Only return findings. A read objective is not permission to update shared memory."
@@ -553,8 +556,11 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
             return "Opening property detail needs the operator's explicit usage approval for this address."
     if tool.skill:
         try:
-            jobs.scoped_args(tool, args, delegated=bool(private or payload.get("internal") or payload.get("delegated")
-                                                        or managed and tool.name == "datasift_account"))
+            jobs.scoped_args(tool, args, delegated=bool(
+                (private or payload.get("internal") or payload.get("delegated")
+                 or managed and tool.name == "datasift_account")
+                and not owner_map_detail(payload, heard, prior, str(args.get("action") or ""))
+            ))
         except ValueError as exc:
             return str(exc)
     return ""
@@ -842,8 +848,9 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                     out, is_error = "Maximum assignment depth reached. Explain the gap.", True
                 else:
                     private_read = read_batch and (tool.name == "datasift_account" or tool.name in _BOARD_NOTE_TOOLS)
+                    owner_detail = owner_map_detail(payload, heard, prior, str(inp.get("action") or ""))
                     job = jobs.branch(agent, tool, inp, heard, operator=payload, delegated=bool(
-                        private_read or payload.get("internal") or payload.get("delegated")
+                        (private_read or payload.get("internal") or payload.get("delegated")) and not owner_detail
                     ))
                     pending = job["retry_key"]
                     if not any(j["retry_key"] == pending for j in children):
@@ -1149,6 +1156,41 @@ _NO_USAGE = re.compile(
     r"|\bfree (?:searches?|lookups?|reads?) only\b",
     re.I,
 )
+_DETAIL_ASK = re.compile(
+    r"\b(?:open|show|pull)\b.{0,90}\b(?:details?|price history|those|them)\b"
+    r"|\b(?:read|get)\b.{0,60}\b(?:details?|price history)\b"
+    r"|\bprice history\b"
+    r"|\bopen (?:up )?(?:all|every|those|them|\d+)\b"
+    r"|\bread those\b"
+    r"|\b(?:allowed to|should be able to) read\b",
+    re.I,
+)
+_DETAIL_GO = re.compile(
+    r"\b(?:yes|yeah|yep|ok|okay|continue|go ahead|do it|that's fine|thats fine|open them)\b",
+    re.I,
+)
+
+
+def detail_asked(heard: str, prior: str = "") -> bool:
+    """True when this turn, or a continue after a prior open, asks to spend a detail pull."""
+    if _NO_USAGE.search(heard or ""):
+        return False
+    if _DETAIL_ASK.search(heard or ""):
+        return True
+    return bool(prior and _DETAIL_ASK.search(prior) and _DETAIL_GO.search(heard or ""))
+
+
+def owner_map_detail(payload: dict, heard: str, prior: str, action: str) -> bool:
+    """Owner turns may open details. Delegated, private, rerun and correction turns may not."""
+    return (
+        action == "map-detail"
+        and not (payload.get("read_only") or payload.get("kind") == "read_objective")
+        and not payload.get("internal")
+        and not payload.get("delegated")
+        and not payload.get("rerun")
+        and not payload.get("correction")
+        and detail_asked(heard, prior)
+    )
 
 
 def _prior_operator_text(talk: list | None) -> str:
@@ -1326,11 +1368,15 @@ _OPERATOR_VOICE = (
     "Activity log on a property → datasift_account action record-log. Message board → record-notes. "
     "Account how-many / Records filters → record-filter-keys then record-count (see datasift/account-actions). "
     "SiftMap how-many / county counts → map-filter-keys then map-search (see datasift/account-actions). "
+    "Several ZIPs, cities or neighborhoods of the same SiftMap search go in one query. "
     "For SiftMap Pro Advanced Geography, pass a county and state first, then neighborhood with the "
     "start of the name. Autocomplete uses Sold Properties names. If there are choices, ask which "
     "one; only report a count when map-search returns a total. Preserve their other filters. "
     "Market Finder overview → market-finder. Sold Properties list hit rate, score bands, top patterns, and the address rows in sales → sold-properties. "
     "For full ZIP rankings use read_dataset, market-zips or sold-zips for the named product, then analyze_data. "
+    "Buy box, buy block, or the most common list combination needs sold-properties rows, not a ZIP rank alone. "
+    "If they ask to open properties, read details, or read price history, call map-detail. "
+    "Under the cap it opens now. Do not say you are read-only or send them to a teammate. "
     "The opened Sold Properties page is what the screen shows. Speak the investor count and the addresses from the result. "
     "If a phrase is not a property, a county, or a DataSift screen, ask what they meant. Do not explain an unrelated object. "
     "Do not say Sold Properties lacks them. Doors to Deal is only when they ask for doors per deal. "

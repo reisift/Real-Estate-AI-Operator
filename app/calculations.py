@@ -22,11 +22,204 @@ METRICS = {"count", "count_distinct", "sum", "avg", "median", "min", "max", "sha
 BUCKETS = {"year": 4, "month": 7, "day": 10}
 
 
-def select(tables, name):
-    matches = [t for t in tables if name in (t["source"], t["id"])]
-    if len(matches) != 1:
-        raise ValueError(f"Use one returned dataset ID for {name}. Available: {[t['id'] for t in tables]}.")
-    return matches[0]
+NO_UNION = datasets.ZIP_SETS | {"market-neighborhoods"}
+_ROW_IDS = {
+    "siftmap": ("property_id",), "siftmap-filter": ("property_id",),
+    "sold-properties": ("sale",),
+    "records": ("record",), "preset-records": ("record",), "board": ("record",),
+    "column-cards": ("card", "record"),
+    "tasks": ("uuid",), "deals": ("deal",), "usage-history": ("event",),
+    "lists": ("uuid",), "system-lists": ("uuid",), "tags": ("uuid",), "phone-tags": ("uuid",),
+    "filter-presets": ("uuid",), "custom-fields": ("field",),
+    "sold-zips": ("zip",), "market-zips": ("zip",), "market-neighborhoods": ("neighborhood",),
+}
+_GEO_KEYS = {
+    "zip", "zips", "zip_codes", "zip_codes_mode", "any_zip5", "city", "cities", "county", "counties",
+    "state", "states", "neighborhood", "neighborhoods", "addresses",
+}
+_COMPARE = re.compile(
+    r"\b(?:vs\.?|versus|compared (?:to|with)|difference between)\b"
+    r"|\bcompare\b[^.!?\n]{0,50}\b(?:count(?:y|ies)|cit(?:y|ies)|zips?|zip codes?|neighbou?rhoods?|states?)\b",
+    re.I,
+)
+
+
+def compare_ask(text):
+    """True when the ask is a side-by-side of places, not a combine of slices."""
+    return bool(_COMPARE.search(text or ""))
+
+
+def _freeze(value):
+    if isinstance(value, dict):
+        return tuple(sorted((str(k), _freeze(v)) for k, v in value.items()))
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze(v) for v in value)
+    return value
+
+
+def _filters(table):
+    scope = table.get("scope") or {}
+    applied = scope.get("applied") if isinstance(scope.get("applied"), dict) else {}
+    raw = applied.get("filters") if isinstance(applied.get("filters"), dict) else scope.get("filters")
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if str(k).casefold() not in _GEO_KEYS}
+
+
+def _compat_key(table):
+    """Same question: source, window, and non-geography filters. Place can still differ."""
+    scope = table.get("scope") or {}
+    return (
+        table.get("source"),
+        scope.get("last_months"),
+        _freeze(scope.get("months")),
+        _freeze(_filters(table)),
+        str(scope.get("preset") or "").casefold(),
+        str(scope.get("board") or "").casefold(),
+        str(scope.get("filter") or "").casefold(),
+    )
+
+
+def compatible(left, right):
+    return _compat_key(left) == _compat_key(right)
+
+
+def compatible_group(tables, table):
+    return [t for t in tables if compatible(t, table)]
+
+
+def _row_key(row, source=""):
+    fields = list(_ROW_IDS.get(source, ()))
+    if source in NO_UNION:
+        fields += ["zip", "neighborhood"]
+    else:
+        fields += ["property_id", "record", "uuid", "sale", "deal", "event", "card", "field"]
+    seen = set()
+    for field in fields:
+        if field in seen:
+            continue
+        seen.add(field)
+        value = row.get(field)
+        if value not in (None, "", []):
+            return (field, str(value).casefold())
+    address = row.get("address")
+    if source not in NO_UNION and address not in (None, "", []):
+        return ("address", str(address).casefold())
+    return None
+
+
+def union(tables):
+    """One table from compatible slices of the same source. Duplicate IDs keep the first row."""
+    if not tables:
+        raise ValueError("No datasets to combine.")
+    source = tables[0]["source"]
+    if source in NO_UNION:
+        raise ValueError(f"{source} is a county universe. Rank or join one county at a time.")
+    if any(t["source"] != source for t in tables):
+        raise ValueError("Combine datasets from one source.")
+    if any(not compatible(tables[0], t) for t in tables[1:]):
+        raise ValueError(
+            f"Those {source} datasets are different questions. Use one dataset ID, or pull one search. "
+            f"Available: {[t['id'] for t in tables]}."
+        )
+    if any(t.get("issues") for t in tables):
+        raise ValueError("A collection is incomplete. Resolve its coverage gaps before calculating.")
+    rows, seen = [], set()
+    for table in tables:
+        for row in table.get("rows") or []:
+            key = _row_key(row, source)
+            if key is not None and key in seen:
+                continue
+            if key is not None:
+                seen.add(key)
+            rows.append(row)
+    if len(rows) > datasets.MAX_ROWS:
+        raise ValueError(
+            f"Combined {source} has {len(rows):,} rows, over the {datasets.MAX_ROWS:,}-row limit. Narrow the search."
+        )
+    ids = sorted(t["id"] for t in tables)
+    scopes = [t.get("scope") or {} for t in tables]
+    scope = {"combined": scopes}
+    for field in ("county", "state", "last_months", "months"):
+        values = [s.get(field) for s in scopes]
+        if values and all(v == values[0] and v not in (None, "", []) for v in values):
+            scope[field] = values[0]
+    return {
+        "id": f"{source}+" + "+".join(ids),
+        "source": source,
+        "rows": rows,
+        "issues": [],
+        "scope": scope,
+        "coverage": {"fetched": len(rows), "combined": len(tables), "datasets": ids},
+        "as_of": max((t.get("as_of") or "") for t in tables),
+        "complete": True,
+    }
+
+
+def select(tables, name, *, objective=""):
+    by_id = [t for t in tables if t["id"] == name]
+    if len(by_id) == 1:
+        return by_id[0]
+    matches = [t for t in tables if t["source"] == name]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        if name in NO_UNION:
+            raise ValueError(f"{name} is a county universe. Use one dataset ID for one county.")
+        if compare_ask(objective):
+            raise ValueError(
+                f"Compare those {name} datasets separately. Use one dataset ID for each side. "
+                f"Available: {[t['id'] for t in matches]}."
+            )
+        groups = []
+        for table in matches:
+            if not any(compatible(table, group[0]) for group in groups):
+                groups.append([table])
+            else:
+                next(group for group in groups if compatible(table, group[0])).append(table)
+        if len(groups) > 1:
+            raise ValueError(
+                f"Those {name} datasets are different questions. Use one dataset ID, or pull one search. "
+                f"Available: {[t['id'] for t in matches]}."
+            )
+        return union(matches)
+    raise ValueError(f"Use one returned dataset ID for {name}. Available: {[t['id'] for t in tables]}.")
+
+
+def source_rows(tables, source):
+    """Every complete row for a source, unioning compatible slices when that is safe."""
+    matches = [t for t in tables or [] if t.get("source") == source and not t.get("issues")]
+    if not matches:
+        return None
+    if len(matches) == 1 or source in NO_UNION:
+        rows, seen = [], set()
+        for table in matches:
+            for row in table.get("rows") or []:
+                key = _row_key(row, source)
+                if key is not None and key in seen:
+                    continue
+                if key is not None:
+                    seen.add(key)
+                rows.append(row)
+        return rows
+    groups = []
+    for table in matches:
+        hit = next((group for group in groups if compatible(table, group[0])), None)
+        if hit is None:
+            groups.append([table])
+        else:
+            hit.append(table)
+    rows, seen = [], set()
+    for group in groups:
+        chunk = union(group)["rows"] if len(group) > 1 else group[0]["rows"]
+        for row in chunk:
+            key = _row_key(row, source)
+            if key is not None and key in seen:
+                continue
+            if key is not None:
+                seen.add(key)
+            rows.append(row)
+    return rows
 
 
 def _values(value):
@@ -269,7 +462,7 @@ def _join(rows, reference, key):
     return joined
 
 
-def analyze(tables: list[dict], spec: dict) -> tuple[dict, list[dict]]:
+def analyze(tables: list[dict], spec: dict, *, objective="") -> tuple[dict, list[dict]]:
     """Filter a base set; then group and aggregate it, rank it, or left-join a *full* ranked comparison."""
     allowed = {"dataset", "where", "group_by", "metrics", "rank_by", "descending", "limit", "join", "on",
                "include_rows"}
@@ -279,8 +472,8 @@ def analyze(tables: list[dict], spec: dict) -> tuple[dict, list[dict]]:
         raise ValueError("Use true or false for descending and include_rows.")
     if "limit" in spec and (type(spec["limit"]) is not int or not 1 <= spec["limit"] <= datasets.MAX_ROWS):
         raise ValueError("limit is a positive whole number of output rows.")
-    left = select(tables, spec.get("dataset"))
-    right = select(tables, spec["join"]) if spec.get("join") else None
+    left = select(tables, spec.get("dataset"), objective=objective)
+    right = select(tables, spec["join"], objective=objective) if spec.get("join") else None
     if left["issues"] or right and right["issues"]:
         raise ValueError("A collection is incomplete. Resolve its coverage gaps before calculating.")
     where = spec.get("where", {})
@@ -500,12 +693,15 @@ def rank_summary(facts, *, tables=None, objective=""):
     lines.append(f"{source}, {market['state']}, {window(market)}.")
     if market.get("filters"):
         lines.append("Filtered by " + ", ".join(k.replace("_", " ") for k in market["filters"]) + ".")
-    sales = next((t["rows"] for t in tables if t.get("source") == "sold-properties" and not t.get("issues")), None)
-    records = next((t["rows"] for t in tables if t.get("source") == facts.get("base") and not t.get("issues")), None)
+    sales = source_rows(tables, "sold-properties")
+    records = source_rows(tables, facts.get("base"))
     if sales is not None:
         held = sum(1 for row in sales if row.get("is_in_my_records") in (True, "true", "True", 1))
         lines.append(f"{held:,} of {len(sales):,} sold properties are already in your records.")
     asked = objective.casefold()
+    profile = sold_profile(tables, objective)
+    if profile:
+        lines.append(profile)
     if sales is not None and records is not None and ("distress" in asked or "system list" in asked):
         county_records = [r for r in records if _norm(r.get("county", "")).removesuffix(" county")
                           == _norm(market["county"]).removesuffix(" county")]
@@ -554,6 +750,62 @@ def metric_text(name, result):
     if notes and field:
         text += f" (from {result['used']}; " + ", ".join(notes) + ")"
     return text
+
+
+def _share(rows, field):
+    values = [row.get(field) for row in rows if row.get(field) not in (None, "", [])]
+    if not values:
+        return None
+    counts = Counter(str(v) for v in values)
+    label, n = counts.most_common(1)[0]
+    return label, n, len(values), round(100 * n / len(values), 1)
+
+
+def _spread(rows, field):
+    numbers = sorted(n for n in (datasets.number(row.get(field)) for row in rows) if n is not None)
+    if not numbers:
+        return None
+    mid = numbers[len(numbers) // 2]
+    lo, hi = numbers[len(numbers) // 4], numbers[(3 * len(numbers)) // 4]
+    return lo, mid, hi, len(numbers)
+
+
+def sold_profile(tables, objective=""):
+    """Buy box and list mix from Sold Properties rows. Empty when the ask did not request them."""
+    asked = (objective or "").casefold()
+    wants_box = bool(re.search(r"\b(?:buy box|buy block|bands?)\b", asked))
+    wants_lists = bool(re.search(
+        r"\b(?:list combination|prominent list|most (?:common|prominent) list|distress\w*|system lists?)\b", asked
+    ))
+    if not wants_box and not wants_lists:
+        return ""
+    sales = source_rows(tables, "sold-properties")
+    if not sales:
+        return ""
+    bits = []
+    if wants_box:
+        if mode := _share(sales, "property_type_group"):
+            bits.append(f"{mode[0].replace('_', ' ')} {mode[3]}%")
+        if mode := _share(sales, "beds"):
+            bits.append(f"{mode[0]} bed {mode[3]}%")
+        if spread := _spread(sales, "sale_amount"):
+            bits.append(f"sale price {_number_text(spread[0])} to {_number_text(spread[2])} "
+                        f"(median {_number_text(spread[1])})")
+        year_field = "year_built" if any(row.get("year_built") not in (None, "") for row in sales) else "year"
+        if spread := _spread(sales, year_field):
+            bits.append(f"year built {_number_text(spread[0])} to {_number_text(spread[2])} "
+                        f"(median {_number_text(spread[1])})")
+    if wants_lists:
+        flags = Counter(flag for row in sales for flag in row.get("distressors") or [])
+        top = flags.most_common(3)
+        if top:
+            bits.append("top lists: " + "; ".join(
+                f"{name} {round(100 * count / len(sales), 1)}%" for name, count in top
+            ))
+    if not bits:
+        return ""
+    lead = "Buy box: " if wants_box else "Sold Properties: "
+    return lead + "; ".join(bits) + "."
 
 
 def summary(facts, label):

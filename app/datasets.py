@@ -52,15 +52,17 @@ GUIDE = {
     "lists": "{} every list with its record count", "system-lists": "{} DataSift's built-in lists",
     "tags": "{} every tag with its record count", "phone-tags": "{} every phone tag",
     "filter-presets": "{} every saved records preset", "custom-fields": "{} the custom field definitions and types",
-    "siftmap": "{query} every SiftMap search result: the same query as map-search (zip/county/state + filters). "
-               "Free basic facts: value, equity, beds, baths, sqft, use, absentee, MLS flags",
+    "siftmap": "{query} every SiftMap search result: the same query as map-search (zip/county/state/city + filters). "
+               "Several ZIPs go in query.zips on one search. Free basic facts: value, equity, beds, baths, sqft, "
+               "use, absentee, MLS flags",
     "siftmap-filter": "{filter_id: id or name} every result of a saved SiftMap filter",
     "market-zips": "{county, state} every Market Finder ZIP with every metric",
     "market-neighborhoods": "{county, state} every Market Finder neighborhood with every metric",
     "sold-zips": "{county, state, last_months | months, filters?} verified investor_transactions per ZIP",
     "sold-properties": "{county, state, last_months | months, filters?} every sale row of the Sold Properties "
                        "table: address, sale_amount, dates, investor/on/off-market scores, equity, beds, baths, "
-                       "sqft, year_built, property_type_group, distressors, is_in_my_records",
+                       "sqft, year_built, property_type_group, distressors, is_in_my_records. "
+                       "Several ZIPs or neighborhoods in that county go in filters on one pull",
 }
 NOUNS = {
     "records": "properties", "preset-records": "properties", "board": "properties", "column-cards": "properties",

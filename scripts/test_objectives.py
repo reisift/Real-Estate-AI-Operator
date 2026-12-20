@@ -907,6 +907,194 @@ class ObjectiveTests(unittest.TestCase):
         self.assertEqual(title, "Lead Management")
         self.assertEqual(len(phases), 10)
 
+    def test_st_johns_buy_box_is_not_a_zip_rank_and_finish_keeps_the_lists(self):
+        ask = (
+            "Actually, yeah, let's just do that. And then, and then using sold properties, uh, look at the "
+            "last six months and the ZIP codes and just tell me what is the, uh, the buy block there. So what "
+            "is the most prominent, you know, list combination?"
+        )
+        goal = objectives.contract(ask)
+        self.assertEqual(goal["required_data"], ["sold-properties"])
+        self.assertNotIn("rank", goal["operations"])
+        self.assertEqual(goal.get("last_months"), 6)
+        rank = objectives.contract(
+            "Using sold properties, rank the top ZIP codes by investor transactions over the last six months."
+        )
+        self.assertIn("sold-zips", rank["required_data"])
+        self.assertIn("rank", rank["operations"])
+        sales = {
+            "id": "sold-properties-sj", "source": "sold-properties", "issues": [],
+            "as_of": "2026-12-19T23:24:30+00:00",
+            "scope": {"county": "St. Johns", "state": "FL", "last_months": 6, "filters": {}},
+            "rows": [
+                {"zip": "32092", "property_type_group": "single_family_residence", "beds": 3,
+                 "sale_amount": 346000, "year_built": 2004, "distressors": ["Free and clear", "Absentee"]},
+                {"zip": "32092", "property_type_group": "single_family_residence", "beds": 3,
+                 "sale_amount": 420000, "year_built": 2010, "distressors": ["Free and clear"]},
+                {"zip": "32084", "property_type_group": "single_family_residence", "beds": 4,
+                 "sale_amount": 562000, "year_built": 1998, "distressors": ["High equity"]},
+                {"zip": "32080", "property_type_group": "condo", "beds": 2,
+                 "sale_amount": 280000, "year_built": 1985, "distressors": ["Absentee"]},
+            ],
+        }
+        assignment = objectives.Assignment({"text": ask, "objective": goal, "datasets": [sales]})
+        assignment.calculate({"dataset": "sold-properties", "metrics": [{"op": "count"}]})
+        self.assertFalse(assignment.gaps())
+        answer, proof, _ = assignment.finish("Done.", assignment.gaps())
+        self.assertTrue(proof["ok"])
+        self.assertIn("Buy box:", answer)
+        self.assertIn("single family residence 75.0%", answer)
+        self.assertIn("3 bed 50.0%", answer)
+        self.assertIn("top lists:", answer)
+        self.assertIn("Free and clear", answer)
+        self.assertNotIn("I ranked", answer)
+
+    def test_three_siftmap_zips_must_combine_and_purchase_price_needs_details(self):
+        def table(ident, zip_code, n, value):
+            return {
+                "id": ident, "source": "siftmap", "issues": [],
+                "as_of": "2026-12-19T23:27:00+00:00",
+                "scope": {"applied": {"addresses": [{"type": "zip", "search": zip_code}]}},
+                "rows": [{"property_id": f"{zip_code}-{i}", "zip": zip_code, "estimatedValue": value}
+                         for i in range(n)],
+            }
+        tables = [table("siftmap-aaa", "32092", 3, 400000),
+                  table("siftmap-bbb", "32084", 2, 350000),
+                  table("siftmap-ccc", "32080", 1, 448250)]
+        ask = ("Look at SiftMap flips in those top ZIP codes over the last 9 months and give me the "
+               "average wholesale buy price.")
+        goal = objectives.contract(ask)
+        self.assertIn("siftmap", goal["required_data"])
+        self.assertTrue(goal.get("price_history"))
+        assignment = objectives.Assignment({"text": ask, "objective": goal, "datasets": tables})
+        assignment.calculate({"dataset": "siftmap-ccc", "metrics": [
+            {"op": "count", "field": "property_id"}, {"op": "avg", "field": "estimatedValue"}]})
+        gaps = assignment.gaps()
+        self.assertIn("combine every compatible siftmap dataset", gaps)
+        self.assertIn("open map-detail for price history", gaps)
+        self.assertIn("purchase price is not estimated value", gaps)
+        facts, rows = calculations.analyze(tables, {"dataset": "siftmap", "metrics": [{"op": "count"}]})
+        self.assertEqual(facts["selected"], 6)
+        self.assertTrue(facts["dataset"].startswith("siftmap+"))
+        self.assertEqual(len(rows), 6)
+        assignment.calculate({"dataset": "siftmap", "metrics": [{"op": "count"}]})
+        assignment.reads.append({"action": "map-detail", "ok": True, "facts": {"count": 6}})
+        self.assertFalse(assignment.gaps())
+        answer, proof, _ = assignment.finish("4 matching SiftMap properties.", assignment.gaps())
+        self.assertTrue(proof["ok"])
+        self.assertIn("6 matching SiftMap properties", answer)
+        self.assertNotIn("4 matching", answer)
+
+    def test_compatible_slices_union_for_any_geography_and_keep_flexibility(self):
+        def sift(ident, kind, name, n, filters=None):
+            return {
+                "id": ident, "source": "siftmap", "issues": [], "as_of": "2026-12-19T23:40:00+00:00",
+                "scope": {"applied": {"addresses": [{"type": kind, "search": name}],
+                                      "filters": filters or {"extra_last_sale_investor_transaction_type": ["flip"]}}},
+                "rows": [{"property_id": f"{ident}-{i}", "city": name if kind == "city" else "",
+                          "county": name if kind == "county" else "St. Johns",
+                          "neighborhood": name if kind == "neighborhood" else "",
+                          "zip": name if kind == "zip" else "32084", "estimatedValue": 300000 + i}
+                         for i in range(n)],
+            }
+
+        cities = [sift("siftmap-aug", "city", "St. Augustine", 2),
+                  sift("siftmap-pv", "city", "Ponte Vedra", 1)]
+        ask = "Average estimated value of SiftMap flips in those cities."
+        assignment = objectives.Assignment({
+            "text": ask,
+            "objective": {"objective": ask, "required_data": ["siftmap"], "operations": ["aggregate"]},
+            "datasets": cities,
+        })
+        assignment.calculate({"dataset": "siftmap-aug", "metrics": [{"op": "avg", "field": "estimatedValue"}]})
+        self.assertIn("combine every compatible siftmap dataset", assignment.gaps())
+        facts, _ = calculations.analyze(cities, {"dataset": "siftmap", "metrics": [{"op": "count"}]}, objective=ask)
+        self.assertEqual(facts["selected"], 3)
+
+        one = "Average estimated value of SiftMap flips in St. Augustine only."
+        sliced = objectives.Assignment({"text": one, "objective": {"objective": one, "required_data": ["siftmap"]},
+                                        "datasets": cities})
+        sliced.calculate({"dataset": "siftmap-aug", "metrics": [{"op": "avg", "field": "estimatedValue"}]})
+        self.assertFalse(any("combine every" in gap for gap in sliced.gaps()))
+
+        hoods = [sift("siftmap-n1", "neighborhood", "Sawgrass", 2),
+                 sift("siftmap-n2", "neighborhood", "Palencia", 2)]
+        hood_ask = "How many SiftMap flips in those neighborhoods?"
+        hoods_asg = objectives.Assignment({"text": hood_ask, "objective": {"objective": hood_ask, "required_data": ["siftmap"]},
+                                           "datasets": hoods})
+        hoods_asg.calculate({"dataset": "siftmap-n1", "metrics": [{"op": "count"}]})
+        self.assertIn("combine every compatible siftmap dataset", hoods_asg.gaps())
+        facts, _ = calculations.analyze(hoods, {"dataset": "siftmap", "metrics": [{"op": "count"}]}, objective=hood_ask)
+        self.assertEqual(facts["selected"], 4)
+
+        mixed = [sift("siftmap-flip", "zip", "32092", 1),
+                 sift("siftmap-abs", "zip", "32084", 1, filters={"extra_owner_absentee": True})]
+        with self.assertRaisesRegex(ValueError, "different questions"):
+            calculations.analyze(mixed, {"dataset": "siftmap", "metrics": [{"op": "count"}]})
+
+        compare = "Compare SiftMap flips in Duval vs Clay."
+        counties = [sift("siftmap-duval", "county", "Duval", 2),
+                    sift("siftmap-clay", "county", "Clay", 1)]
+        with self.assertRaisesRegex(ValueError, "Compare those"):
+            calculations.analyze(counties, {"dataset": "siftmap", "metrics": [{"op": "count"}]}, objective=compare)
+        vs = objectives.Assignment({"text": compare, "objective": {"objective": compare, "required_data": ["siftmap"]},
+                                    "datasets": counties})
+        vs.calculate({"dataset": "siftmap-duval", "metrics": [{"op": "count"}]})
+        self.assertFalse(any("combine every" in gap for gap in vs.gaps()))
+
+        records = [
+            {"id": "records-1", "source": "records", "issues": [], "as_of": "t", "scope": {"filters": {"beds": 3}},
+             "rows": [{"record": "aaa", "address": "", "zip": "32201"}]},
+            {"id": "records-2", "source": "records", "issues": [], "as_of": "t", "scope": {"filters": {"beds": 3}},
+             "rows": [{"record": "aaa", "address": "", "zip": "32201"}, {"record": "bbb", "address": "", "zip": "32202"}]},
+        ]
+        facts, rows = calculations.analyze(records, {"dataset": "records", "metrics": [{"op": "count"}]})
+        self.assertEqual((facts["selected"], len(rows)), (2, 2))
+
+        z1 = {"id": "sold-zips-1", "source": "sold-zips", "issues": [], "as_of": "t",
+              "scope": {"county": "Duval", "state": "FL"}, "rows": [{"zip": "32201", "investor_transactions": 10}]}
+        z2 = {"id": "sold-zips-2", "source": "sold-zips", "issues": [], "as_of": "t",
+              "scope": {"county": "Clay", "state": "FL"}, "rows": [{"zip": "32003", "investor_transactions": 4}]}
+        with self.assertRaisesRegex(ValueError, "county universe"):
+            calculations.analyze([z1, z2], {"dataset": "sold-zips", "rank_by": "investor_transactions"})
+
+        sales_a = {"id": "sp-a", "source": "sold-properties", "issues": [], "as_of": "t",
+                   "scope": {"county": "St. Johns", "state": "FL", "last_months": 6, "filters": {"zips": ["32092"]}},
+                   "rows": [{"sale": "1", "property_type_group": "sfr", "beds": 3, "sale_amount": 100,
+                             "year_built": 2000, "distressors": ["Absentee"]}]}
+        sales_b = {"id": "sp-b", "source": "sold-properties", "issues": [], "as_of": "t",
+                   "scope": {"county": "St. Johns", "state": "FL", "last_months": 6, "filters": {"zips": ["32084"]}},
+                   "rows": [{"sale": "2", "property_type_group": "condo", "beds": 2, "sale_amount": 200,
+                             "year_built": 1990, "distressors": ["Vacant"]},
+                            {"sale": "3", "property_type_group": "condo", "beds": 2, "sale_amount": 220,
+                             "year_built": 1991, "distressors": ["Vacant"]}]}
+        profile = calculations.sold_profile([sales_a, sales_b], "buy box and list combination")
+        self.assertIn("condo", profile)
+        self.assertIn("Vacant", profile)
+        self.assertNotIn("sfr 100.0%", profile)
+
+        loose = objectives.Assignment({
+            "text": "Average those SiftMap results.",
+            "objective": {"objective": "Average those SiftMap results.", "required_data": [], "operations": []},
+            "datasets": cities,
+        })
+        loose.calculate({"dataset": "siftmap-aug", "metrics": [{"op": "avg", "field": "estimatedValue"}]})
+        self.assertIn("combine every compatible siftmap dataset", loose.gaps())
+
+        snap = objectives.snapshot({
+            "finished_at": "now",
+            "payload": {"objective": {}},
+            "result": {"evidence": {"facts": {"datasets": [
+                {"scope": {}, "source": "siftmap", "row_count": 1, "complete": True, "gaps": []}
+                for _ in range(4)
+            ]}}},
+        })
+        self.assertEqual(len(snap["datasets"]), 4)
+
+        with patch.object(datasets, "MAX_ROWS", 2):
+            with self.assertRaisesRegex(ValueError, "over the 2-row limit"):
+                calculations.analyze(cities, {"dataset": "siftmap", "metrics": [{"op": "count"}]})
+
 
 if __name__ == "__main__":
     unittest.main()

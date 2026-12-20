@@ -311,8 +311,10 @@ class Replay:
         self.assertEqual(waiting["status"], "waiting")
         with bus.transaction() as tx:
             children = tx.children(request["id"])
-        self.assertEqual([c["task_type"] for c in children], ["dataset_read"])
-        self.assertEqual(sum(bool(b.get("is_error")) for b in waiting["payload"]["checkpoint"]["tail"][-1]["content"]), 2)
+        self.assertEqual([c["task_type"] for c in children], ["skill_job", "dataset_read"])
+        self.assertEqual(children[0]["payload"]["args"]["action"], "map-detail")
+        self.assertFalse(children[0]["payload"]["delegated"])
+        self.assertEqual(sum(bool(b.get("is_error")) for b in waiting["payload"]["checkpoint"]["tail"][-1]["content"]), 1)
         self.assertFalse(fixture.calls)
 
     def test_market_revision_reuses_private_board_and_fences_stale_children_and_controller(self):
