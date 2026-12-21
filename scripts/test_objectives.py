@@ -716,6 +716,7 @@ class ObjectiveTests(unittest.TestCase):
         )
         self.assertEqual(scope.question("I want you to finish your assignment.", "", active=True), "")
         self.assertEqual(scope.question("What is the weather in Ohio?", "Duval Hot Leads", active=True), scope.STEER)
+        self.assertEqual(scope.question("Pull market weather for Citrus County, FL.", "Duval Hot Leads", active=True), "")
 
         # Upfront plan validation catches missing custom_fields, details, wrong source for distressors, bad filters.
         agent = type("Agent", (), {"name": "atlas"})()

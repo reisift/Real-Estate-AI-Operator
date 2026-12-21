@@ -1,0 +1,61 @@
+# Synthetic completed buy box. No live DataSift pulls.
+agent: atlas
+tool: buy_box
+task_type: Look up / summarize (computed buy box)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: combinations then remainder
+    prompt: What is the buy box for Example County, single family? Name investor_sales, the top combination, averages, and the SiftMap remainder. Copy the window if the result names one. Do not calculate percents. Use only numbers in the result. No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Example, state: EX}
+      window: "Sold Properties available months"
+      investor_sales: 44
+      averages: {year_built: 1994, sqft: 1620, years_owned: 11}
+      combinations:
+        - year_built: "1990-1999"
+          sqft: "1500-1749"
+          years_owned: "7-14"
+          investor_sales: 12
+      remainder: 310
+      beds_baths: omitted
+      notes: ["Beds and baths stay out unless asked."]
+    checks:
+      fields: [investor_sales, averages.year_built, averages.sqft, remainder]
+      require: ['\b44\b', '\b1994\b', '\b1620\b', '\b310\b', '\b12\b']
+      forbid: ['doors per deal']
+
+  - name: missing years owned
+    prompt: Did Example County sale rows carry years owned? Name investor_sales and the count of rows with no years owned. Do not calculate percents. Use only numbers in the result. No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Example, state: EX}
+      window: "Sold Properties available months"
+      investor_sales: 44
+      averages: {year_built: 1994, sqft: 1620, years_owned: null}
+      missing_years_owned: 18
+      notes: ["18 sale rows had no years owned. Those rows were left out of the combination rank."]
+    checks:
+      fields: [investor_sales]
+      require: ['\b18\b', 'years owned', 'no years owned|missing|left out']
+      forbid: ['avg years owned 11']
+
+  - name: failed pull
+    prompt: Pull the buy box for Nowhere County. What happened? No numbered lists.
+    args: {county: Nowhere, state: EX, property_type: sfr}
+    result:
+      ok: false
+      exit_code: 1
+      error: "DataSift has no county named Nowhere in EX."
+    checks:
+      require: ['did not run|failed|could not|no county|Nowhere']
+      forbid: ['remainder 310']

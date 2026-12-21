@@ -258,6 +258,9 @@ def check_routing() -> None:
     _roma = _load_agents().get("roma")
     if _roma and "## datasift/methodology-comps.md" not in brain.render_lane(_roma.brain):
         problem("Roma's lane should carry datasift/methodology-comps.md; she runs comps")
+    _atlas = _load_agents().get("atlas")
+    if _atlas and "## datasift/methodology-market-analysis.md" not in brain.render_lane(_atlas.brain):
+        problem("Atlas's lane should carry datasift/methodology-market-analysis.md; he runs market analysis")
     if "## datasift/glossary.md" in brain.opened_note("what does the glossary say", skip=brain.loaded()):
         problem("a page already in the prompt should not be opened a second time")
     for question, page in (
@@ -525,12 +528,14 @@ def check_account_library() -> None:
 
     uid = "11111111-2222-4333-8444-555555555555"
     sent: list[tuple[str, str, object]] = []
+    finder_params: list[tuple[str, object]] = []
 
     class Fake(lib.Account):
         broke = False
 
         def _call(self, method, path, *, body=None, params=None, base="api", as_get=False, pace=True):
             sent.append(("GET" if as_get else method, path, body))
+            finder_params.append((path, params))
             if "market-finder" in path:
                 return self._finder(path)
             if path.endswith("/compile/"):
@@ -630,11 +635,25 @@ def check_account_library() -> None:
 
     if fake.run("preset-count", {"preset": "hot"}).get("count") != 10:
         problem("clients/datasift_account.py: preset-count did not return the filtered count")
+    if lib.finder_property_types("sfr") != ["single_family_residence"]:
+        problem("clients/datasift_account.py: Market Finder property type sfr should become single_family_residence")
     market = fake.run("market-finder", {"county": "Wake County", "state": "nc"})
     if market.get("market") != "Wake, NC" or market.get("summary", {}).get("investor_transactions") != 100:
         problem(f"clients/datasift_account.py: market-finder did not read the county: {market}")
     if market.get("buy_box", {}).get("match_percent") != 72.34 or not market.get("zips"):
         problem(f"clients/datasift_account.py: market-finder dropped the buy box or zips: {market}")
+    finder_params.clear()
+    filtered = fake.run("market-finder", {"county": "Wake", "state": "NC", "property_types": "sfr"})
+    if filtered.get("property_types_filter") != ["single_family_residence"]:
+        problem(f"clients/datasift_account.py: market-finder did not keep the sfr filter: {filtered}")
+    type_hits = [
+        params for path, params in finder_params
+        if ("metrics" in path or "paginated" in path)
+        and isinstance(params, list)
+        and ("propertyTypes[]", "single_family_residence") in params
+    ]
+    if len(type_hits) < 2:
+        problem("clients/datasift_account.py: market-finder sfr did not send propertyTypes[] on the card and the tables")
     sold = fake.run("sold-properties", {"county": "Wake", "state": "NC"})
     if sold.get("totals", {}).get("list_hit_rate") != 70 or not sold.get("investor_score"):
         problem(f"clients/datasift_account.py: sold-properties did not return the back-test: {sold}")
@@ -1095,6 +1114,22 @@ def check_voice() -> None:
         problem("app/runner.py: a new opinion is not a continuation of the pull")
     if not skill_was_requested("run it", "doors-to-deal", prior="I was thinking doors to deal for Wake"):
         problem("app/runner.py: run it after naming doors to deal should execute that skill")
+    if skill_was_requested("what do you think about the Citrus County market", "farm-rank"):
+        problem("app/runner.py: a market opinion should not run farm rank")
+    if not skill_was_requested("run a market analysis for Wake County", "farm-rank"):
+        problem("app/runner.py: a market analysis should run the farm-rank piece")
+    if skill_was_requested("run a market analysis for Wake County", "doors-to-deal"):
+        problem("app/runner.py: a market analysis should not run doors to deal")
+    if skill_was_requested("run a market analysis for Wake County", "closed-deal-overlay"):
+        problem("app/runner.py: a market analysis with no deals should not run the closed-deal overlay")
+    if not skill_was_requested("pull the demand score for Wake", "demand-score"):
+        problem("app/runner.py: asking for Demand Score should run the skill")
+    if not skill_was_requested("rank the farm in Wake", "farm-rank"):
+        problem("app/runner.py: asking to rank the farm should run farm rank")
+    if not skill_was_requested("pull the buy box for Wake", "buy-box"):
+        problem("app/runner.py: asking for the buy box should run the skill")
+    if skill_was_requested("what do you think about the buy box", "buy-box"):
+        problem("app/runner.py: wondering about the buy box should stay ideation")
     if skill_was_requested("run it", "real-estate-comping", prior="I was thinking doors to deal for Wake"):
         problem("app/runner.py: run it after doors to deal should not run comps")
     from app.runner import heard_for_voice
@@ -1118,6 +1153,12 @@ def check_voice() -> None:
         problem("app/scope.py: wheelchairs should get a steering question")
     if not _scope_question("what's the weather today"):
         problem("app/scope.py: the weather should get a steering question")
+    if not _scope_question("What is the weather in Ohio?"):
+        problem("app/scope.py: outdoor weather stays out even with a state")
+    if _scope_question("Pull market weather for Citrus County, FL. Single family only."):
+        problem("app/scope.py: market weather is in scope")
+    if _scope_question("Pull Market Finder weather for Wake County"):
+        problem("app/scope.py: Market Finder weather is in scope")
     if _scope_question("what do you think about the Wake county market"):
         problem("app/scope.py: a market question is in scope")
     if _scope_question("I know you can hear me"):

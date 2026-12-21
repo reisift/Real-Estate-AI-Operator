@@ -1006,6 +1006,18 @@ _DOORS_EXECUTE = re.compile(
     r"|\bdoors?(?:\s+to\s+deal|\s+per\s+deal)\s+(?:on|for|in)\b",
     re.I,
 )
+_MARKET_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|get|build|give|rank)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+|that\s+|this\s+)?"
+    r"(?:market\s+analysis|market\s+research|best\s+zips?|best\s+zip\s+codes?)\b"
+    r"|\b(?:market\s+analysis|market\s+research|best\s+zips?)\s+(?:on|for|in)\b"
+    r"|\banalyze\s+(?:the\s+)?(?:market|county)\b"
+    r"|\bwhere (?:should|do) we market\b",
+    re.I,
+)
+_PLAYBOOK_SKILLS = {
+    "market-weather", "property-counts", "unique-buyers", "value-band",
+    "demand-score", "farm-rank", "buy-box",
+}
 _COMPS_EXECUTE = re.compile(
     r"\b(?:check|pull|run|execute|do|get|build|give)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+|that\s+|this\s+|another\s+)?"
     r"(?:comps?|comping|arv)\b"
@@ -1023,6 +1035,49 @@ _KPI_EXECUTE = re.compile(
     r"(?:kpi|lead\s+management)\b",
     re.I,
 )
+_WEATHER_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|get)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+)?"
+    r"(?:market\s+weather|market\s+finder\s+weather)\b",
+    re.I,
+)
+_COUNTS_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|get|count)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+)?"
+    r"(?:property\s+counts?|inventory)\b",
+    re.I,
+)
+_BUYERS_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|get|count)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+)?"
+    r"unique\s+(?:buyers?|investors?)\b",
+    re.I,
+)
+_BAND_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|get)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+)?"
+    r"(?:value\s+band|middle\s+80)\b",
+    re.I,
+)
+_DEMAND_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|get)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+)?demand\s+score\b",
+    re.I,
+)
+_FARM_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|get|rank)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+)?"
+    r"(?:farm(?:\s+rank)?|farm\s+zips?)\b",
+    re.I,
+)
+_BOX_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|get|build)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+|our\s+)?buy\s+box\b",
+    re.I,
+)
+_DEALS_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|overlay)\s+(?:me\s+|us\s+)?(?:the\s+|our\s+|my\s+)?"
+    r"(?:closed[- ]deals?|closings?)\b",
+    re.I,
+)
+_LEADS_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|overlay|rank)\s+(?:me\s+|us\s+)?(?:the\s+|our\s+|my\s+)?"
+    r"leads?\b",
+    re.I,
+)
 _EXECUTE_IT = re.compile(
     r"\b(?:run|execute|do|pull)\s+(?:it|that|this|the skill|your skill)\b"
     r"|\bi want (?:you )?to (?:run|do|execute) (?:it|that|this|the skill)\b",
@@ -1030,6 +1085,15 @@ _EXECUTE_IT = re.compile(
 )
 _SKILL_NAMED = {
     "doors-to-deal": re.compile(r"doors?(?:\s+to\s+deal|\s+per\s+deal)", re.I),
+    "market-weather": re.compile(r"market\s+weather|market\s+finder\s+weather", re.I),
+    "property-counts": re.compile(r"property\s+counts?|inventory\s+count", re.I),
+    "unique-buyers": re.compile(r"unique\s+(?:buyers?|investors?)", re.I),
+    "value-band": re.compile(r"value\s+band|middle\s+80", re.I),
+    "demand-score": re.compile(r"demand\s+score", re.I),
+    "farm-rank": re.compile(r"farm\s+rank|rank\s+(?:the\s+)?farm", re.I),
+    "buy-box": re.compile(r"buy\s+box", re.I),
+    "closed-deal-overlay": re.compile(r"closed[- ]deal|overlay.{0,20}(?:deals?|closings?)", re.I),
+    "leads-overlay": re.compile(r"leads?\s+overlay|overlay.{0,20}leads?|rank.{0,20}leads?", re.I),
     "real-estate-comping": re.compile(r"\b(?:comps?|comping|arv)\b", re.I),
     "rehab-estimator": re.compile(r"\brehab\b", re.I),
     "lead-management-kpi-qa": re.compile(r"\b(?:kpi|lead\s+management)\b", re.I),
@@ -1139,13 +1203,13 @@ def _voice_held(tool, heard: str, prior: str, args: dict) -> bool:
 
 
 _WHEN_A_SKILL = (
-    "A skill is a structured deliverable they use again: Doors to Deal, comps, rehab, KPI. "
+    "A skill is a structured deliverable they use again: Doors to Deal, market analysis, comps, rehab, KPI. "
     "General questions and ideation stay a conversation. Answer those in plain sentences. "
     "When the question needs their DataSift numbers, call datasift_account "
     "(Market Finder, Sold Properties, a SiftMap count, the account) and say the numbers. "
     "Do not launch a skill because the topic came up. "
     "Run the skill when they tell you to execute it: run it, do the comps, pull the rehab, "
-    "execute doors to deal, or that order after the ideation named which one. "
+    "execute doors to deal, run a market analysis, or that order after the ideation named which one. "
     "The skill's formatted result is the deliverable. Do not retype that block. "
     "A record lookup and an account read are direct asks. Shared access can preview but cannot post."
 )
@@ -1245,11 +1309,33 @@ def _ask_matches(text: str, skill: str) -> bool:
     wondering = _wondering(text)
     if skill in ("", "doors-to-deal") and not wondering and _DOORS_EXECUTE.search(text):
         return True
+    if skill == "" and not wondering and _MARKET_EXECUTE.search(text):
+        return True
+    if skill in _PLAYBOOK_SKILLS and not wondering and _MARKET_EXECUTE.search(text):
+        return True
     if skill in ("", "real-estate-comping") and not wondering and _COMPS_EXECUTE.search(text):
         return True
     if skill in ("", "rehab-estimator") and not wondering and _REHAB_EXECUTE.search(text):
         return True
     if skill in ("", "lead-management-kpi-qa") and not wondering and _KPI_EXECUTE.search(text):
+        return True
+    if skill in ("", "market-weather") and not wondering and _WEATHER_EXECUTE.search(text):
+        return True
+    if skill in ("", "property-counts") and not wondering and _COUNTS_EXECUTE.search(text):
+        return True
+    if skill in ("", "unique-buyers") and not wondering and _BUYERS_EXECUTE.search(text):
+        return True
+    if skill in ("", "value-band") and not wondering and _BAND_EXECUTE.search(text):
+        return True
+    if skill in ("", "demand-score") and not wondering and _DEMAND_EXECUTE.search(text):
+        return True
+    if skill in ("", "farm-rank") and not wondering and _FARM_EXECUTE.search(text):
+        return True
+    if skill in ("", "buy-box") and not wondering and _BOX_EXECUTE.search(text):
+        return True
+    if skill in ("", "closed-deal-overlay") and not wondering and _DEALS_EXECUTE.search(text):
+        return True
+    if skill in ("", "leads-overlay") and not wondering and _LEADS_EXECUTE.search(text):
         return True
     if skill in ("", "datasift-record-lookup") and _RECORD_ASK.search(text) is not None:
         return True
@@ -1288,7 +1374,11 @@ def skill_was_requested(heard: str, skill: str = "", *, prior: str = "") -> bool
             if _GO_AHEAD.fullmatch(heard) and named.search(last) and re.search(r"\b(run|pull|execute)\b", last, re.I):
                 return True
             if not _wondering(heard) and "?" not in heard:
-                if skill == "doors-to-deal" and _location_answer(heard, last):
+                if skill in (
+                    "doors-to-deal", "market-weather", "property-counts",
+                    "unique-buyers", "value-band", "demand-score", "farm-rank", "buy-box",
+                    "closed-deal-overlay", "leads-overlay",
+                ) and _location_answer(heard, last):
                     return True
                 if re.search(r"\b(address|property)\b", last, re.I) and _RECORD_ASK.search(heard):
                     return True

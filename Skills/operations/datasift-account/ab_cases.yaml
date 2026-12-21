@@ -73,4 +73,21 @@ cases:
     checks:
       fields: [result.count]
       require: ['\b160\b', 'account|records']
-      forbid: ['\b6520\b', 'beds_min|siftmap|sold properties']
+      forbid: ['\b6520\b', 'beds_min|sold properties']
+
+  - name: market finder filters by property type
+    prompt: How is Wake County, NC looking for single family on Market Finder? Did that pull filter to houses? Use only numbers in the result.
+    args: {action: market-finder, args: {county: Wake, state: NC, property_types: sfr}}
+    result:
+      ok: true
+      exit_code: 0
+      result:
+        product: Market Finder
+        market: Wake, NC
+        window: DataSift's market window (investor transactions are the last six completed months)
+        property_types_filter: [single_family_residence]
+        summary: {investor_transactions: 234, homes_on_market: 2625, median_days_on_market: 28}
+    checks:
+      fields: [result.summary.investor_transactions, result.summary.homes_on_market]
+      require: ['\b234\b', '\b2625\b', 'single[- ]family|sfr|single_family|houses']
+      forbid: ['does not filter|cannot filter|no property type filter|unfiltered|product mix']

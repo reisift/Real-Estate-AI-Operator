@@ -1,0 +1,72 @@
+# Synthetic completed property counts. No live DataSift pulls.
+agent: atlas
+tool: property_counts
+task_type: Look up / summarize (computed inventory counts)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: licensed county reports 40-100
+    prompt: How many single-family houses are in Example County, and what is the 40-100 Off-Market Investor Score count and Sold Properties accuracy? Use only numbers in the result. Write percents with the % sign. No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Example, state: EX}
+      property_types: [sfr]
+      window: SiftMap snapshot
+      county_inventory: 12000
+      ai_licensed: true
+      score_min: 40
+      score_max: 100
+      score_band: "40-100"
+      score_40_100: 840
+      sold_accuracy: {investor_sales: 50, score_40_100: 28, prediction_rate: "56%", meets_half: true, half_bar: "50%"}
+      zip_count: 2
+      neighborhood_count: 2
+      neighborhoods:
+        - {name: Oak Hills, inventory: 220, score_40_100: 18}
+        - {name: Pine Ridge, inventory: 140, score_40_100: 9}
+    checks:
+      fields: [county_inventory, score_40_100, sold_accuracy.prediction_rate]
+      require: ['\b12000\b', '\b840\b', '56%', '\b28\b', '\b50\b']
+      forbid: ['add-on is off']
+
+  - name: unlicensed county has no fake score
+    prompt: Does Sample County have Off-Market Investor Score, and how many houses are there? Use only numbers in the result. No numbered lists.
+    args: {county: Sample, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Sample, state: EX}
+      property_types: [sfr]
+      county_inventory: 8000
+      ai_licensed: false
+      score_min: 40
+      score_max: 100
+      score_band: "40-100"
+      score_40_100: null
+      notes: ["This county does not show Off-Market Investor Score on this account. No 40-100 count."]
+    checks:
+      fields: [county_inventory]
+      require: ['\b8000\b', 'not on|does not show|off|no 40']
+      forbid: ['840', 'prediction rate']
+
+  - name: neighborhood keeps parent zip
+    prompt: How many single-family houses are in Oak Hills, Harbor County? Name the neighborhood inventory, the parent ZIP, and the parent ZIP inventory. Use only numbers in the result. No numbered lists.
+    args: {county: Harbor, state: EX, property_type: sfr, neighborhood: Oak Hills}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Harbor, state: EX}
+      asked: {neighborhood: Oak Hills, inventory: 220, parent_zip: "27003", parent_zip_inventory: 910}
+      score_band: "40-100"
+      score_min: 40
+      score_max: 100
+    checks:
+      fields: [asked.inventory, asked.parent_zip, asked.parent_zip_inventory]
+      require: ['\b220\b', '\b27003\b', '\b910\b', 'Oak Hills']
+      forbid: ['county inventory']

@@ -53,7 +53,7 @@ Prefer closer sales. Inside the same quarter-mile, a newer sale ranks above an o
 Reports say **As-Is** and **ARV** — not “Bucket A/B.” Comps return ARV, as-is, and wholesale.
 
 ## Reading a flip
-On a completed flip: **purchase = wholesale comp**, **resale = ARV**, and the condition at resale shows how much rehab got there. Three flips → three wholesale comps and three ARV comps. A flip sold in the **last ~6 months** is the strongest ARV signal. Bought and not yet resold (or only pending) is **not** a completed flip yet — the current owner may still be the investor mid-deal.
+On a completed flip: **purchase = wholesale comp**, **resale = ARV**, and the condition at resale shows how much rehab got there. Three flips → three wholesale comps and three ARV comps. The purchase is the prior sale on History, found by transaction type, not estimated value and not Sold Properties `sale_amount` on the resale. A flip sold in the **last ~6 to 9 months** is the strongest ARV signal. Nine months is a SiftMap window. Bought and not yet resold (or only pending) is **not** a completed flip yet — the current owner may still be the investor mid-deal.
 
 ## Transaction windows (classification)
 Approximate hold windows used when tagging sale history (the live skill’s classifier):

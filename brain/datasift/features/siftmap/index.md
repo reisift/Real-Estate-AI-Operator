@@ -32,6 +32,10 @@ SiftMap is a map of properties across the country. Search an area, filter down t
 - **Comp a house and see what investors pay.** See [[datasift/acquisitions]].
 - **Find cash buyers.** Filter for recent investor purchases.
 - **Watch for sales.** Save a filter for your own records that sold recently, so you stop marketing to people who moved on.
+- **Search sales past Sold Properties.** Last-sale date can go back nine months or another span. Sold Properties cannot.
+
+## Snapshot and History
+A SiftMap search is how the property sits **today**: owner, equity, estimated value, lists, years owned now. History on the detail is the sale chain, prices, and mortgages. Criteria the house had **when it sold** (distressors, score, sqft, year built at sale) are Sold Properties, not today's search. What a flipper paid before selling to the end buyer is History, not estimated value and not the resale. Method: [[datasift/methodology-market-analysis]].
 
 ## More Filters
 

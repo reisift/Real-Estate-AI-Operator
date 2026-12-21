@@ -32,6 +32,7 @@ GOOD = {
         "No custom fields are set up.",
         "Preview only: an empty list named Orchard Watch. Nothing has been created.",
         "160 records in the account.",
+        "Wake single family: 234 investor transactions, 2625 homes on market. Filtered to houses.",
     ],
     "doors-to-deal": [
         "Work senior owner + high equity in Example County: 10.5 doors per deal with 126 left.",

@@ -1,0 +1,52 @@
+# Synthetic completed value band. No live DataSift pulls.
+agent: atlas
+tool: value_band
+task_type: Look up / summarize (computed value band)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: weighted band
+    prompt: What is the middle 80% value band for Example County, single family? Use only numbers in the result. Write percents with the % sign. No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Example, state: EX}
+      property_types: [sfr]
+      value_band: {low: 180000, high: 420000, share: "80%", weighted: true}
+      band_percent: "80%"
+      weighted_by: SiftMap inventory
+    checks:
+      fields: [value_band.low, value_band.high]
+      require: ['\b180000\b', '\b420000\b', '80%']
+      forbid: ['middle 60']
+
+  - name: unweighted band
+    prompt: Was the Sample County value band weighted by inventory? Use only numbers in the result. Write percents with the % sign. No numbered lists.
+    args: {county: Sample, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Sample, state: EX}
+      value_band: {low: 150000, high: 310000, share: "80%", weighted: false}
+      band_percent: "80%"
+      weighted_by: unweighted ZIP medians
+    checks:
+      fields: [value_band.low, value_band.high]
+      require: ['\b150000\b', '\b310000\b', 'unweighted']
+      forbid: ['inventory-weighted']
+
+  - name: failed pull
+    prompt: Pull the value band for Nowhere County. What happened? No numbered lists.
+    args: {county: Nowhere, state: EX, property_type: sfr}
+    result:
+      ok: false
+      exit_code: 1
+      error: "DataSift has no county named Nowhere in EX."
+    checks:
+      require: ['did not run|failed|could not|no county|Nowhere']
+      forbid: ['180000']

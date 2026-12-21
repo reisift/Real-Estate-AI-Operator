@@ -26,6 +26,7 @@ SiftStack/logs/
 SiftStack/output/
 *.log
 ab-testing/
+.cache/
 .DS_Store
 .cursor/
 

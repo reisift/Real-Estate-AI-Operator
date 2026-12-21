@@ -74,6 +74,15 @@ _NO_LOOKUP = re.compile(
     r"what (?:if|do you think)|should (?:i|we)|explain)\b", re.I,
 )
 
+# Housing-market weather is the Atlas skill. Outdoor weather stays out.
+_MARKET_WEATHER = re.compile(
+    r"\b(?:"
+    r"market(?:[\s-]+finder)?[\s-]+weather|"
+    r"(?:zip|county|neighborhood|housing|mls|investor)[\s-]+weather"
+    r")\b",
+    re.I,
+)
+
 # A hit here is out, even if a state name is in the same sentence ("weather in Ohio").
 _OUT = re.compile(
     r"\b(?:"
@@ -147,7 +156,7 @@ def question(text: str, prior: str = "", *, active: bool = False) -> str:
     said = " ".join((text or "").split())
     if not said:
         return ""
-    if _OUT.search(said):
+    if _OUT.search(_MARKET_WEATHER.sub(" ", said)):
         return STEER
     if in_scope(said) or _glue_only(said):
         return ""

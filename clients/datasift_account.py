@@ -364,6 +364,29 @@ _SOLD_TYPES = {
     "multi_family_residential": "multi_family_residential",
     "land": "land_residential", "land_residential": "land_residential",
 }
+
+
+def finder_property_types(raw: Any = "") -> list[str]:
+    """Market Finder propertyTypes[] values. Empty means the unfiltered product mix."""
+    if raw in (None, "", []):
+        return []
+    if isinstance(raw, (list, tuple)):
+        parts = [str(item).strip() for item in raw if str(item).strip()]
+    else:
+        parts = [part.strip() for part in re.split(r"[,+/]| and ", str(raw), flags=re.I) if part.strip()]
+    out: list[str] = []
+    for part in parts:
+        key = _SOLD_TYPES.get(part.casefold()) or _SOLD_TYPES.get(part.casefold().replace("_", " "))
+        if not key:
+            raise CRMError(
+                f"Market Finder has no property type '{part}'. "
+                "Use sfr, condo, townhouse, mobile, multi family, or land."
+            )
+        if key not in out:
+            out.append(key)
+    return out
+
+
 _SOLD_DISTRESSORS = {
     "is_absentee_owners", "is_bad_credit", "is_bankruptcy_property", "is_court_order",
     "is_criminal_felony", "is_divorce_property", "is_estate_sales", "is_eviction",
@@ -2485,10 +2508,20 @@ class Account:
     # Routes: developers.datasift.ai Market Map, Buy Box, Sold Properties.
     # Query names are not in the spec (parameters: []). They are the ones the
     # app sends, proven on this key: county is fips, a page is offset+limit,
-    # a buy-box bound is the same key twice, a sold month is dates repeated.
+    # a buy-box bound is the same key twice, a sold month is dates repeated,
+    # property type is propertyTypes[] with the full group name.
 
-    def _finder_get(self, path: str, params: dict | None = None) -> Any:
+    def _finder_get(self, path: str, params: dict | list[tuple] | None = None) -> Any:
         return self._call("GET", path, params=params or None, pace=False)
+
+    def _finder_query(self, pairs: list[tuple], property_types: Any = "") -> dict | list[tuple]:
+        types = finder_property_types(property_types)
+        if not types:
+            return dict(pairs)
+        out = list(pairs)
+        for name in types:
+            out.append(("propertyTypes[]", name))
+        return out
 
     def _finder_pairs(self, path: str, pairs: list[tuple]) -> Any:
         qs = urllib.parse.urlencode(pairs)
@@ -2520,12 +2553,18 @@ class Account:
         return match
 
     def _finder_places(self, fips: str, group: str, names: dict | None = None, *, strict=False,
-                       full=False) -> tuple[list[dict], int | None]:
+                       full=False, property_types: Any = "") -> tuple[list[dict], int | None]:
         rows: list[dict] = []
         total = None
         offset = 0
         while offset < 600:
-            page = self._finder_get(f"{FINDER}/paginated/", {"fips": fips, "geo_group": group, "offset": offset, "limit": 100})
+            page = self._finder_get(
+                f"{FINDER}/paginated/",
+                self._finder_query(
+                    [("fips", fips), ("geo_group", group), ("offset", offset), ("limit", 100)],
+                    property_types,
+                ),
+            )
             if not isinstance(page, dict) or not isinstance(page.get("data"), list):
                 break
             if strict and (type(page.get("total")) is not int or total is not None and page["total"] != total
@@ -2544,14 +2583,17 @@ class Account:
         return ranked, total
 
     def zip_activity(self, county: str, state: str, *, sold: bool, last_months: int | None = None,
-                     months=None, filters: dict | None = None) -> dict:
+                     months=None, filters: dict | None = None, property_types: Any = "") -> dict:
         """Full ZIP universe for an assignment. Never use the top-N display or count address rows as investors."""
         found = self._finder_county(county, state)
         fips = str(found["code"])
         if not re.fullmatch(r"[0-9]{5}", fips):
             raise CRMError("The county lookup did not return a county FIPS.")
         scope = {"county": found["name"], "state": state.upper(), "fips": fips}
-        places, total = self._finder_places(fips, "zip", strict=True, full=not sold)
+        # Sold Properties keeps the full ZIP list. Market Finder weather can filter by type.
+        places, total = self._finder_places(
+            fips, "zip", strict=True, full=not sold, property_types="" if sold else property_types,
+        )
         zips = [str(p.get("name") or "").strip() for p in places]
         if (not total or len(set(zips)) != total or len(places) != total
                 or any(not re.fullmatch(r"[0-9]{5}", z) for z in zips)):
@@ -2560,7 +2602,10 @@ class Account:
         if not sold:
             if months or filters or last_months not in (None, 6):
                 raise CRMError("Market Finder uses its own six-month window. Use Sold Properties for custom dates.")
+            chosen = finder_property_types(property_types)
             scope.update(window="Market Finder: last six completed months", last_months=6)
+            if chosen:
+                scope["property_types"] = chosen
             return {"scope": scope, "rows": [dict(zip=z, **{k: v for k, v in p.items() if k not in ("name", "code")})
                                              for z, p in zip(zips, places, strict=True)]}
         if total > 200:
@@ -2618,19 +2663,24 @@ class Account:
             scope["last_months"] = len(chosen)
         return query
 
-    def neighborhood_activity(self, county: str, state: str) -> dict:
+    def neighborhood_activity(self, county: str, state: str, property_types: Any = "") -> dict:
         """Every Market Finder neighborhood in a county, with every metric column."""
         found = self._finder_county(county, state)
         fips = str(found["code"])
         hood_list = _finder_items(self._finder_get(f"{FINDER}/counties/neighborhoods/", {"fips": fips}))
         names = {str(r.get("code") or r.get("id")): str(r.get("name"))
                  for r in hood_list if (r.get("code") or r.get("id")) and r.get("name")}
-        places, total = self._finder_places(fips, "neighborhood", names, strict=True, full=True)
+        places, total = self._finder_places(
+            fips, "neighborhood", names, strict=True, full=True, property_types=property_types,
+        )
         codes = [p.get("code") for p in places]
         if not total or len(places) != total or len(set(codes)) != total:
             raise CRMError(f"Could not verify the county neighborhood list ({len(set(codes))} unique of {total}).")
         scope = {"county": found["name"], "state": state.upper(), "fips": fips, "neighborhood_count": total,
                  "window": "Market Finder: last six completed months", "last_months": 6}
+        chosen = finder_property_types(property_types)
+        if chosen:
+            scope["property_types"] = chosen
         return {"scope": scope, "rows": [{"neighborhood": p["name"], **{k: v for k, v in p.items() if k != "name"}}
                                          for p in places]}
 
@@ -2666,17 +2716,18 @@ class Account:
         scope["sales"] = total
         return {"scope": scope, "rows": rows}
 
-    @action("market-finder", "Market Finder", "County market health: investor sales, prices, DOM, inventory, strength, top zips and neighborhoods, and the recommended buy box match. Not doors per deal. Not a SiftMap count.")
-    def market_finder(self, county: str, state: str, top: int = 8) -> dict:
+    @action("market-finder", "Market Finder", "County market health: investor sales, prices, DOM, inventory, strength, top zips and neighborhoods, and the recommended buy box match. Optional property_types filters the card and the ZIP/neighborhood tables. Not doors per deal. Not a SiftMap count.")
+    def market_finder(self, county: str, state: str, top: int = 8, property_types: str = "") -> dict:
         found = self._finder_county(county, state)
         fips = str(found["code"])
         show = max(1, min(_int(top) or 8, 25))
-        summary = self._finder_get(f"{FINDER}/metrics/", {"fips": fips})
+        chosen = finder_property_types(property_types)
+        summary = self._finder_get(f"{FINDER}/metrics/", self._finder_query([("fips", fips)], chosen))
         types = _finder_items(self._finder_get(f"{FINDER}/metrics/property-types/", {"fips": fips}))
-        zips, zip_total = self._finder_places(fips, "zip")
+        zips, zip_total = self._finder_places(fips, "zip", property_types=chosen)
         hood_list = _finder_items(self._finder_get(f"{FINDER}/counties/neighborhoods/", {"fips": fips}))
         names = {str(r.get("code") or r.get("id")): str(r.get("name")) for r in hood_list if (r.get("code") or r.get("id")) and r.get("name")}
-        hoods, hood_total = self._finder_places(fips, "neighborhood", names)
+        hoods, hood_total = self._finder_places(fips, "neighborhood", names, property_types=chosen)
         buy_box: dict = {}
         try:
             recs = _finder_items(self._finder_get(f"{FINDER}/buy-box/recommendations/", {"fips": fips}))
@@ -2709,6 +2760,7 @@ class Account:
             "market": f"{found.get('name')}, {found.get('state') or state.upper()}",
             "fips": fips,
             "window": "DataSift's market window (investor transactions are the last six completed months)",
+            "property_types_filter": chosen,
             "summary": _metric_brief(summary if isinstance(summary, dict) else {}),
             "property_types": [_type_brief(r) for r in types],
             "zip_count": zip_total if zip_total is not None else len(zips),

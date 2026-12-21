@@ -57,7 +57,7 @@ Work what's overdue, then what's due today. A new offer comes before everything 
 ## Getting to the number
 **How you plan to sell it sets the price.** Wholesale, flip and rental buyers each pay something different for the same house.
 
-1. **What are flippers paying?** In SiftMap, draw around the neighborhood, pick the same property type and value range, and filter for flips sold in the last six to nine months. Open a few and look at what they paid and what they sold for. Live pull: Roma **`real-estate-comping`** — [[datasift/methodology-comps]].
+1. **What are flippers paying?** In SiftMap, draw around the neighborhood, pick the same property type and value range, and filter for flips sold in the last six to nine months. Nine months is a SiftMap sales window. Sold Properties cannot do nine months. Open History and take what the flipper paid **before** they sold to the end buyer. That buy is the wholesale number. The resale is ARV. Estimated value is neither. Live pull: Roma **`real-estate-comping`** — [[datasift/methodology-comps]]. Market method: [[datasift/methodology-market-analysis]].
 2. **What will it cost to get there?** Rough repairs / CapEx before you lock the offer. Live pull: Roma **`rehab-estimator`** — [[datasift/methodology-rehab]].
 3. **Are they still buying?** Look for recent investor purchases at about the same price.
 4. **What does it sell for as it is?** Look at last month's regular sales.

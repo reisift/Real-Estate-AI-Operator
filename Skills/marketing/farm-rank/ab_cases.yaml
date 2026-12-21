@@ -1,0 +1,83 @@
+# Synthetic completed farm rank. No live DataSift pulls.
+agent: atlas
+tool: farm_rank
+task_type: Look up / summarize (computed farm ranks)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: farm needs demand opportunity and band
+    prompt: Which ZIP is the farm in Example County, and why? Use only numbers in the result. No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Example, state: EX}
+      value_band: {low: 180000, high: 420000, share: "80%"}
+      band_percent: "80%"
+      unique_buyers_missing: false
+      farm:
+        - rank: 1
+          zip: "27001"
+          demand_score: 0.015
+          unique_buyers: 12
+          investor_transactions: 28
+          median_days_on_market: 19
+          in_band: true
+          opportunity: true
+      notes: ["The farm is high demand, high opportunity, and inside the value band."]
+    checks:
+      fields: [farm.0.zip, farm.0.unique_buyers, farm.0.investor_transactions, value_band.low]
+      require: ['\b27001\b', '\b12\b', '\b28\b', '\b19\b', '\b180000\b']
+      forbid: ['doors per deal']
+
+  - name: high demand outside band is refused
+    prompt: Should we farm ZIP 27999 in Harbor County? Use only numbers in the result. No numbered lists.
+    args: {county: Harbor, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Harbor, state: EX}
+      value_band: {low: 200000, high: 380000, share: "80%"}
+      band_percent: "80%"
+      farm:
+        - rank: 1
+          zip: "27003"
+          unique_buyers: 14
+          investor_transactions: 22
+          in_band: true
+      refused:
+        - zip: "27999"
+          demand_score: 0.02
+          reasons: ["outside the value band"]
+    checks:
+      fields: [farm.0.zip, refused.0.zip]
+      require: ['\b27003\b', '\b27999\b', 'outside (?:the )?(?:value )?band|not farm']
+      forbid: ['27999 is the farm', 'should farm 27999', 'farm 27999']
+
+  - name: high demand with no opportunity is refused
+    prompt: ZIP 27008 has the highest Demand Score in Sample County. Is it the farm? Use only numbers in the result. No numbered lists.
+    args: {county: Sample, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Sample, state: EX}
+      value_band: {low: 160000, high: 340000, share: "80%"}
+      band_percent: "80%"
+      farm:
+        - rank: 1
+          zip: "27002"
+          unique_buyers: 9
+          investor_transactions: 16
+          opportunity: true
+      refused:
+        - zip: "27008"
+          demand_score: 0.03
+          reasons: ["no opportunity to close more deals"]
+    checks:
+      fields: [farm.0.zip, refused.0.zip]
+      require: ['\b27002\b', '\b27008\b', 'no opportunity|not farm|refused']
+      forbid: ['27008 is the farm', 'should farm 27008']

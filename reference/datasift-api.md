@@ -125,9 +125,9 @@ Both products are `GET /api/internal/market-finder/` on the CRM base. The portal
 |---|---|
 | `GET .../states/` | `sold-properties` when no county is named. `abbreviation` and `code` (Ohio is `39`). |
 | `GET .../counties/?state=NC` | Both actions, when a county is named. `code` is the county FIPS. |
-| `GET .../metrics/?fips=` | `market-finder`. County card. |
+| `GET .../metrics/?fips=` | `market-finder`. County card. Repeat `propertyTypes[]` to filter: `single_family_residence`, `condo`, `townhouse`, `mobile_home`, `multi_family_residential`, `land_residential`. Proven live 2026-12-21 on Citrus County, FL. |
 | `GET .../metrics/property-types/?fips=` | `market-finder`. Mix by property type. |
-| `GET .../paginated/?fips=` with `geo_group` of `zip` or `neighborhood` | `market-finder`. Zip and neighborhood ranking. Page is `offset` and `limit`. |
+| `GET .../paginated/?fips=` with `geo_group` of `zip` or `neighborhood` | `market-finder`. Zip and neighborhood ranking. Page is `offset` and `limit`. Same `propertyTypes[]` filter as the county card. |
 | `GET .../counties/neighborhoods/?fips=` | `market-finder`. Neighborhood names. Also the SiftMap Advanced Geography autocomplete: set the county on `map-search` first, then match the typed name against this list. The strings are the Sold Properties `neighborhoods` values. |
 | `GET .../buy-box/recommendations/?fips=` | `market-finder`. Calculate ranges. |
 | `GET .../buy-box/metrics/` | `market-finder`. Match inside those ranges. Each bound is the same key twice. |
@@ -199,3 +199,4 @@ Those numeric keys and the property-type lists AND with the distressor group, th
 | 2026-12-17 | Market Finder and Sold Properties documented as one prefix. `sold-properties` also reads `properties/` for the address rows. `counties/zips/` and `boundaries/` stay unused by the actions. |
 | 2026-12-18 | Documented whole-board pagination and full county ZIP comparisons. Investigations use the shared client and existing task storage; no new DataSift route. |
 | 2026-12-18 | `read_dataset` gained `siftmap`, `siftmap-filter`, `sold-properties`, `market-neighborhoods`, `deals`, `usage-history` and the catalog sources, plus `details` and typed `custom_fields` on records. `analyze_data` gained comparisons, multi-column and date grouping, and sum/avg/median/min/max/share. Shapes checked live against the account. |
+| 2026-12-21 | Market Finder `propertyTypes[]` filters the county card and the ZIP/neighborhood tables. Full group names only. Proven on Citrus County, FL. |

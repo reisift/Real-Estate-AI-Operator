@@ -36,12 +36,17 @@ Three shelves. **Core** is in every prompt. A **lane** page is in one employee's
 - Roma: [[datasift/lead-management]] — STAB'M and the board (+ KPI skill) · [[datasift/acquisitions]] — offers, comps, rehab, follow-up, the acquisitions board · [[datasift/methodology-comps]] — why/how we comp (+ `real-estate-comping`) · [[datasift/methodology-rehab]] — why/how we estimate rehab (+ `rehab-estimator`) · [[datasift/methodology-offer-math]] — MAO / 70% / fee floors
 - Reed: [[sales/index]] — the sales shelf (the job, one turn, the situations) · [[sales/operator-places]] — where training mode exists · [[datasift/lead-management]] · [[datasift/operator-mindset]] — what we teach
 - Quinn: [[datasift/bootcamp]] — this course · [[datasift/courses]] — older courses and the method stack · [[datasift/in-person-event]] — the room
-- Atlas and Diggs: core only. Their runbooks are their skills.
+- Atlas: [[datasift/methodology-market-analysis]] — philosophy, best ZIP, buy box, closed-deal alignment, windows, flipper purchase price, doors per deal
+- Diggs: core only. His runbook is his skill.
 
 ### Shelf (opened when needed)
 - [[interview]] — questions that fill the operator pages
 - [[datasift/README]] — what the course vault is and how to add to it
 - [[datasift/why-its-cool]] — the pitch
+- [[datasift/methodology-market-analysis]] — market analysis method (Atlas lane; others open it when asked)
+- [[datasift/closed-deal-alignment]] — their closings vs the farm; keep closing and find missed deals
+- [[datasift/market-opportunity]] — county opportunity report; singles and combinations; doors per deal
+- [[datasift/dispositions]] — cash buyers and the two exits
 - [[datasift/case-studies/index]] — customer stories and testimonials
 - Any lane page above, for an employee outside that lane
 - Every folder under [[datasift/features/index]] and [[sales/index]]

@@ -6,7 +6,7 @@ Text chat is the required path. **Voice is optional**, and today it is a Discord
 
 | Employee | Job today |
 |---|---|
-| **Atlas** | Market research, SiftMap and `doors-to-deal` on request. |
+| **Atlas** | Market analysis (weather, counts, unique buyers, value band, Demand Score, farm rank, buy box, closed-deal and leads overlays), SiftMap, and `doors-to-deal` on request. |
 | **Diggs** | Research. Live: `datasift-record-lookup` (read-only property record). |
 | **Reed** | Prospecting conversations and practice, in text or by invitation in Discord voice. |
 | **Roma** | Comps, rehab and `lead-management-kpi-qa` every morning at 8:54 AM ET in `#roma`. |

@@ -31,7 +31,7 @@ One feature and one customer beats a list of ten. Match the customer to them. An
 - **[[datasift/features/market-research/index|Market Finder and Sold Properties]]** show where investors are buying and what those houses had in common, before you spend on marketing.
 - **[[datasift/features/siftmap/index|SiftMap]]** covers the country. Moving the map, filtering and counting are free. So is any property already in your account.
 - **[[datasift/features/ai-scores/index|AI scores]]** help you choose who to contact first. You can check one yourself: Sold Properties shows the score a house had before it sold.
-- **Live skill:** Ask Atlas to run **`doors-to-deal`** for a county to see where it takes the fewest doors to get an investor deal.
+- **Live skill:** Ask Atlas for market weather, property counts, unique buyers, the value band, Demand Score, farm rank, the buy box, or a full county market analysis. **`doors-to-deal`** is where it takes the fewest doors to get an investor deal.
 - **Who did it:** [Percy in Dallas](https://www.datasift.ai/cases/user-case-studies/percy) called out-of-state owners who showed up on five lists. One of them sold nine houses, and Percy reported about $105,000 net after 274 days. [Shay and Jamie in Indiana](https://www.datasift.ai/cases/user-case-studies/shay-jamie) had nine deals under contract two months after moving to smaller, stacked lists.
 
 ## Diggs: reach the owner nobody else reached

@@ -23,6 +23,10 @@ import yaml
 from . import config, privacy, state
 from .registry import Agent, load_agents
 
+_CLIENTS = Path(__file__).resolve().parents[1] / "clients"
+if str(_CLIENTS) not in sys.path:
+    sys.path.insert(0, str(_CLIENTS))
+
 MAX_RESULT_CHARS = 40_000
 
 
@@ -602,8 +606,377 @@ def _rehab_estimator(agent: Agent) -> Tool:
     )
 
 
+def _digest_result(result: dict, note: str) -> dict:
+    digest = result.pop("digest", None)
+    if digest:
+        result["_attach_text"] = digest
+        result["note"] = note
+    return result
+
+
+_DIGEST_NOTE = (
+    "The operator already sees the digest, posted under your reply. "
+    "Answer the question they asked. Copy numbers exactly. "
+    "Name the window, the property type, and any missing number. "
+    "Do not repeat buyer names. Do not call update_brain."
+)
+
+
+def _market_weather(agent: Agent) -> Tool:
+    script = agent.skills_dir / "market-weather" / "scripts" / "market_weather.py"
+
+    def run(args: dict) -> dict:
+        result = _load_module(script).run_safely(
+            county=str(args.get("county") or "").strip(),
+            state=str(args.get("state") or "").strip(),
+            property_type=str(args.get("property_type") or "").strip(),
+            zip_code=str(args.get("zip") or "").strip(),
+            neighborhood=str(args.get("neighborhood") or "").strip(),
+        )
+        return _digest_result(result, _DIGEST_NOTE)
+
+    return Tool(
+        name="market_weather",
+        skill="market-weather",
+        schema={
+            "name": "market_weather",
+            "description": (
+                "Market Finder weather for a county, ZIP, or neighborhood: investor transactions, sold, DOM, "
+                "inventory, median value. Last six completed months, filtered to the named property type. Not a farm rank."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "county": {"type": "string"},
+                    "state": {"type": "string"},
+                    "property_type": {"type": "string"},
+                    "zip": {"type": "string"},
+                    "neighborhood": {"type": "string"},
+                },
+                "required": ["county", "state"],
+            },
+        },
+        run=run,
+    )
+
+
+def _property_counts(agent: Agent) -> Tool:
+    script = agent.skills_dir / "property-counts" / "scripts" / "property_counts.py"
+
+    def run(args: dict) -> dict:
+        result = _load_module(script).run_safely(
+            county=str(args.get("county") or "").strip(),
+            state=str(args.get("state") or "").strip(),
+            property_type=str(args.get("property_type") or "").strip(),
+            zip_code=str(args.get("zip") or "").strip(),
+            neighborhood=str(args.get("neighborhood") or "").strip(),
+        )
+        return _digest_result(result, _DIGEST_NOTE)
+
+    return Tool(
+        name="property_counts",
+        skill="property-counts",
+        schema={
+            "name": "property_counts",
+            "description": (
+                "SiftMap inventory for a county, each ZIP, and each neighborhood. If the county has Off-Market Investor Score, "
+                "also count 40-100 and Sold Properties 40-100 accuracy. A named neighborhood keeps the parent ZIP."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "county": {"type": "string"},
+                    "state": {"type": "string"},
+                    "property_type": {"type": "string"},
+                    "zip": {"type": "string"},
+                    "neighborhood": {"type": "string"},
+                },
+                "required": ["county", "state"],
+            },
+        },
+        run=run,
+    )
+
+
+def _unique_buyers(agent: Agent) -> Tool:
+    script = agent.skills_dir / "unique-buyers" / "scripts" / "unique_buyers.py"
+
+    def run(args: dict) -> dict:
+        spend = args.get("spend_usage")
+        from datasift_account import Account
+        with Account.detail_budget(getattr(agent, "detail_opens_per_pull", 1000) if spend is not False else 0):
+            result = _load_module(script).run_safely(
+                county=str(args.get("county") or "").strip(),
+                state=str(args.get("state") or "").strip(),
+                property_type=str(args.get("property_type") or "").strip(),
+                zip_code=str(args.get("zip") or "").strip(),
+                spend_usage=spend is not False,
+                detail_cap=getattr(agent, "detail_opens_per_pull", 1000),
+            )
+        return _digest_result(result, _DIGEST_NOTE)
+
+    return Tool(
+        name="unique_buyers",
+        skill="unique-buyers",
+        schema={
+            "name": "unique_buyers",
+            "description": (
+                "Count unique investor buyers from SiftMap History over 12 months. Names never come back. "
+                "Detail opens spend property usage."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "county": {"type": "string"},
+                    "state": {"type": "string"},
+                    "property_type": {"type": "string"},
+                    "zip": {"type": "string"},
+                    "spend_usage": {"type": "boolean"},
+                },
+                "required": ["county", "state"],
+            },
+        },
+        run=run,
+    )
+
+
+def _value_band(agent: Agent) -> Tool:
+    script = agent.skills_dir / "value-band" / "scripts" / "value_band.py"
+
+    def run(args: dict) -> dict:
+        result = _load_module(script).run_safely(
+            county=str(args.get("county") or "").strip(),
+            state=str(args.get("state") or "").strip(),
+            property_type=str(args.get("property_type") or "").strip(),
+        )
+        return _digest_result(result, _DIGEST_NOTE)
+
+    return Tool(
+        name="value_band",
+        skill="value-band",
+        schema={
+            "name": "value_band",
+            "description": "Property-weighted middle 80% value band for a county.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "county": {"type": "string"},
+                    "state": {"type": "string"},
+                    "property_type": {"type": "string"},
+                },
+                "required": ["county", "state"],
+            },
+        },
+        run=run,
+    )
+
+
+def _demand_score(agent: Agent) -> Tool:
+    script = agent.skills_dir / "demand-score" / "scripts" / "demand_score.py"
+
+    def run(args: dict) -> dict:
+        spend = args.get("spend_usage")
+        from datasift_account import Account
+        with Account.detail_budget(getattr(agent, "detail_opens_per_pull", 1000) if spend is not False else 0):
+            result = _load_module(script).run_safely(
+                county=str(args.get("county") or "").strip(),
+                state=str(args.get("state") or "").strip(),
+                property_type=str(args.get("property_type") or "").strip(),
+                spend_usage=spend is not False,
+                detail_cap=getattr(agent, "detail_opens_per_pull", 1000),
+            )
+        return _digest_result(result, _DIGEST_NOTE)
+
+    return Tool(
+        name="demand_score",
+        skill="demand-score",
+        schema={
+            "name": "demand_score",
+            "description": (
+                "Demand Score: unique investor buyers divided by property count, county-relative. "
+                "High demand alone is not the farm."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "county": {"type": "string"},
+                    "state": {"type": "string"},
+                    "property_type": {"type": "string"},
+                    "spend_usage": {"type": "boolean"},
+                },
+                "required": ["county", "state"],
+            },
+        },
+        run=run,
+    )
+
+
+def _farm_rank(agent: Agent) -> Tool:
+    script = agent.skills_dir / "farm-rank" / "scripts" / "farm_rank.py"
+
+    def run(args: dict) -> dict:
+        spend = args.get("spend_usage")
+        from datasift_account import Account
+        with Account.detail_budget(getattr(agent, "detail_opens_per_pull", 1000) if spend is not False else 0):
+            result = _load_module(script).run_safely(
+                county=str(args.get("county") or "").strip(),
+                state=str(args.get("state") or "").strip(),
+                property_type=str(args.get("property_type") or "").strip(),
+                spend_usage=spend is not False,
+                detail_cap=getattr(agent, "detail_opens_per_pull", 1000),
+            )
+        return _digest_result(result, _DIGEST_NOTE)
+
+    return Tool(
+        name="farm_rank",
+        skill="farm-rank",
+        schema={
+            "name": "farm_rank",
+            "description": (
+                "Rank farm ZIPs with high demand, high opportunity, and inside the value band. "
+                "Refuse a high-demand ZIP with no opportunity or outside the band."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "county": {"type": "string"},
+                    "state": {"type": "string"},
+                    "property_type": {"type": "string"},
+                    "spend_usage": {"type": "boolean"},
+                },
+                "required": ["county", "state"],
+            },
+        },
+        run=run,
+    )
+
+
+def _buy_box(agent: Agent) -> Tool:
+    script = agent.skills_dir / "buy-box" / "scripts" / "buy_box.py"
+
+    def run(args: dict) -> dict:
+        result = _load_module(script).run_safely(
+            county=str(args.get("county") or "").strip(),
+            state=str(args.get("state") or "").strip(),
+            property_type=str(args.get("property_type") or "").strip(),
+            zip_code=str(args.get("zip") or "").strip(),
+        )
+        return _digest_result(result, _DIGEST_NOTE)
+
+    return Tool(
+        name="buy_box",
+        skill="buy-box",
+        schema={
+            "name": "buy_box",
+            "description": (
+                "Buy box from Sold Properties combinations of year built, sqft, and years owned, "
+                "then the SiftMap remainder."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "county": {"type": "string"},
+                    "state": {"type": "string"},
+                    "property_type": {"type": "string"},
+                    "zip": {"type": "string"},
+                },
+                "required": ["county", "state"],
+            },
+        },
+        run=run,
+    )
+
+
+def _closed_deal_overlay(agent: Agent) -> Tool:
+    script = agent.skills_dir / "closed-deal-overlay" / "scripts" / "closed_deal_overlay.py"
+
+    def run(args: dict) -> dict:
+        spend = args.get("spend_usage") is True
+        from datasift_account import Account
+        with Account.detail_budget(getattr(agent, "detail_opens_per_pull", 1000) if spend else 0):
+            result = _load_module(script).run_safely(
+                county=str(args.get("county") or "").strip(),
+                state=str(args.get("state") or "").strip(),
+                property_type=str(args.get("property_type") or "").strip(),
+                addresses=str(args.get("addresses") or ""),
+                spend_usage=spend,
+            )
+        return _digest_result(result, _DIGEST_NOTE)
+
+    return Tool(
+        name="closed_deal_overlay",
+        skill="closed-deal-overlay",
+        schema={
+            "name": "closed_deal_overlay",
+            "description": (
+                "Overlay their closed deals on the farm. Needs their addresses. "
+                "Keep closing where they already produce; name farm ZIPs they are missing."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "county": {"type": "string"},
+                    "state": {"type": "string"},
+                    "property_type": {"type": "string"},
+                    "addresses": {"type": "string", "description": "One closed-deal address per line."},
+                    "spend_usage": {"type": "boolean"},
+                },
+                "required": ["county", "state", "addresses"],
+            },
+        },
+        run=run,
+    )
+
+
+def _leads_overlay(agent: Agent) -> Tool:
+    script = agent.skills_dir / "leads-overlay" / "scripts" / "leads_overlay.py"
+
+    def run(args: dict) -> dict:
+        result = _load_module(script).run_safely(
+            county=str(args.get("county") or "").strip(),
+            state=str(args.get("state") or "").strip(),
+            property_type=str(args.get("property_type") or "").strip(),
+            addresses=str(args.get("addresses") or ""),
+            source=str(args.get("source") or "account").strip() or "account",
+        )
+        return _digest_result(result, _DIGEST_NOTE)
+
+    return Tool(
+        name="leads_overlay",
+        skill="leads-overlay",
+        schema={
+            "name": "leads_overlay",
+            "description": (
+                "Rank their leads against the farm. Account Records first; pasted addresses when they share a list. "
+                "A lead that already sold is a lost deal."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "county": {"type": "string"},
+                    "state": {"type": "string"},
+                    "property_type": {"type": "string"},
+                    "addresses": {"type": "string"},
+                    "source": {"type": "string", "description": "account or file"},
+                },
+                "required": ["county", "state"],
+            },
+        },
+        run=run,
+    )
+
+
 _ADAPTERS: dict[str, Callable[[Agent], Tool]] = {
     "doors-to-deal": _doors_to_deal,
+    "market-weather": _market_weather,
+    "property-counts": _property_counts,
+    "unique-buyers": _unique_buyers,
+    "value-band": _value_band,
+    "demand-score": _demand_score,
+    "farm-rank": _farm_rank,
+    "buy-box": _buy_box,
+    "closed-deal-overlay": _closed_deal_overlay,
+    "leads-overlay": _leads_overlay,
     "datasift-record-lookup": _record_lookup,
     "lead-management-kpi-qa": _lead_kpi_qa,
     "datasift-account": _account_ops,

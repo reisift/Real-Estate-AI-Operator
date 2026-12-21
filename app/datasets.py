@@ -56,8 +56,8 @@ GUIDE = {
                "Several ZIPs go in query.zips on one search. Free basic facts: value, equity, beds, baths, sqft, "
                "use, absentee, MLS flags",
     "siftmap-filter": "{filter_id: id or name} every result of a saved SiftMap filter",
-    "market-zips": "{county, state} every Market Finder ZIP with every metric",
-    "market-neighborhoods": "{county, state} every Market Finder neighborhood with every metric",
+    "market-zips": "{county, state, property_types?} every Market Finder ZIP with every metric",
+    "market-neighborhoods": "{county, state, property_types?} every Market Finder neighborhood with every metric",
     "sold-zips": "{county, state, last_months | months, filters?} verified investor_transactions per ZIP",
     "sold-properties": "{county, state, last_months | months, filters?} every sale row of the Sold Properties "
                        "table: address, sale_amount, dates, investor/on/off-market scores, equity, beds, baths, "
@@ -88,6 +88,8 @@ CATALOGS = {
 _OPTIONAL = {
     **{source: {"details", "custom_fields"} for source in LOCATIONS},
     **{source: {"last_months", "months", "filters"} for source in SOLD_SETS},
+    "market-zips": {"property_types"},
+    "market-neighborhoods": {"property_types"},
     "usage-history": {"start_date", "end_date"},
 }
 MAX_PAGES = 200

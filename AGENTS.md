@@ -26,7 +26,7 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 
 | Employee | Role | Live skills |
 |----------|------|-------------|
-| **Atlas** | Market cartographer | `doors-to-deal` (on request only); shared `datasift-account` |
+| **Atlas** | Market cartographer | `market-weather`, `property-counts`, `unique-buyers`, `value-band`, `demand-score`, `farm-rank`, `buy-box`, `closed-deal-overlay`, `leads-overlay`, and `doors-to-deal` (on request only); shared `datasift-account` |
 | **Diggs** | OSINT investigator / PI | `datasift-record-lookup`; shared `datasift-account` |
 | **Reed** | Prospecting conversations | shared `datasift-account` (read notes for practice); no SMS/dialer |
 | **Roma** | Lead manager’s assistant / auditor | `lead-management-kpi-qa` (8:54 AM ET → `#roma`); `real-estate-comping`; `rehab-estimator`; shared `datasift-account` |

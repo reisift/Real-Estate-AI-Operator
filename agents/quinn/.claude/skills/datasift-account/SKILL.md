@@ -10,10 +10,10 @@ description: >
   Shared by every employee. A write is previewed first and not sent until the
   operator says so.
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-19: 94.5% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.00296726 → $0.0001625).
+# A/B result 2026-12-21: 94.3% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.002130533 → $0.000120564).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember-1.1
+  primary: openrouter:meta/muse-ember
   fallback: anthropic:claude-sonnet-5-5
 ---
 
@@ -47,7 +47,7 @@ Core map (also in the prompt as `datasift/account-actions.md`):
 | Built-in lists (Absentee, Free & Clear, …) | `system-lists` |
 | How many single-family / absentee / senior / sold flips on SiftMap | `map-search` with shortcuts (`zip`, `county`, `state`, `absentee`, `senior`, `flip`, `sold_within_months`, `property_type`) from `datasift/account-actions`. Which More Filters section and which plan: `datasift/features/siftmap/index`. `limit: 1`, say `total`. Do not open details to count. |
 | How many in this neighborhood on SiftMap | County first, then the neighborhood. `map-search` with `county`, `state`, and `neighborhood` set to the start of the name. The tool reads that county's neighborhood list, the same names Sold Properties uses, and puts the exact name on Pro Advanced Geography. Several matches come back as names. Say them and ask which. Then search that one. Do not search a neighborhood with no county. |
-| How is this county's market / Market Finder / buy box match | `market-finder` with `{"county": "Wake", "state": "NC"}`. Say the summary, the top zips or neighborhoods, and `buy_box.match_percent`. That percent is the share inside the recommended ranges. It is not doors per deal. |
+| How is this county's market / Market Finder / buy box match | `market-finder` with `{"county": "Wake", "state": "NC"}`. Add `property_types` when they named a type (`sfr`, `mobile`, `townhouse`, `condo`, `land`, `multi family`). Market Finder filters by property type. Say the summary, the top zips or neighborhoods, and `buy_box.match_percent`. That percent is the share inside the recommended ranges. It is not doors per deal. |
 | Sold Properties / list hit rate / investor score bands / sale addresses | `sold-properties` with the state. Add `county` only when they named one. Leave it blank for the whole state, like Ohio. Add only filters from `datasift/account-actions`: `months`, `zips`, `neighborhoods`, `property_types`, `exclude_property_types`, `distressors`, `equity_min`/`equity_max`, `beds_min`/`beds_max`, `baths_min`/`baths_max`, `value_min`/`value_max`, `year_built_min`/`year_built_max`, `lot_sqft_min`/`lot_sqft_max`, `in_my_records`. `top` is how many address rows, default 8. Distressor flags are OR. Those AND with equity, beds, baths, value, year built, lot, and property type. Say `filters.applied`. Read `sales` for the address, county, sale amount, sale date, investor score, and distressors. `totals.list_hit_rate` is investor sales already on the DataSift list. The `investor_score` band mix comes back on the result. It is not a request filter. Do not read either as doors per deal. Do not invent buyer or seller names. |
 | What does my saved SiftMap filter match? | `map-filters` for the id, then `map-filter-search` |
 | Look up an address in SiftMap | `map-find`, which shows basic facts |

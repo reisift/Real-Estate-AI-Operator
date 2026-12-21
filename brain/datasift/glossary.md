@@ -66,7 +66,13 @@ Share with new teammates and with AI so vocabulary matches. Distilled from Bootc
 - **Events** — tasks and appointments.
 - **Filter preset / quick filter** — saved filter; starred button for folder users.
 - **Global status** — pipeline umbrella over property statuses.
-- **Market Finder / Sold Properties** — market analysis and back-testing.
+- **Market Finder / Sold Properties** — market analysis and back-testing. Sold Properties is six months, typically a month behind. Longer sales windows are SiftMap.
+- **Buy box** — what investors bought, then the SiftMap filter for what is left. Method: [[datasift/methodology-market-analysis]].
+- **Best ZIP** — unique investor buyers and investor transactions, plus end-buyer demand, inside the value band. Not raw count alone.
+- **Closed-deal alignment** — their closings vs the farm. Keep the buy box that already produces their deals, and point them at deals they are not getting in front of. [[datasift/closed-deal-alignment]]
+- **Doors per deal** — current list size divided by investor sales for that same list. Lower is better. Deeper pass: every single distressor and every combination. [[datasift/market-opportunity]]
+- **Market opportunity report** — county canvas of current distress inventory, what sold, and which lists take the fewest doors. Not a live skill yet.
+- **Flipper purchase price** — what the investor paid before selling to the end buyer. History, not the resale.
 - **Message board** — notes, call details, agent findings on a record.
 - **Off-market investor AI score** — predictive sell-to-investor score (AI plan).
 - **Visual Distress Score** — image-based 0–100 visible distress.

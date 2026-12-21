@@ -21,6 +21,15 @@ Installed copies stay flat under `agents/<agent>/.claude/skills/<skill>/` (runti
 
 | Skill | Category | Typical owner |
 |-------|----------|---------------|
+| `market-weather` | marketing | Atlas |
+| `property-counts` | marketing | Atlas |
+| `unique-buyers` | marketing | Atlas |
+| `value-band` | marketing | Atlas |
+| `demand-score` | marketing | Atlas |
+| `farm-rank` | marketing | Atlas |
+| `buy-box` | marketing | Atlas |
+| `closed-deal-overlay` | marketing | Atlas |
+| `leads-overlay` | marketing | Atlas |
 | `doors-to-deal` | marketing | Atlas |
 | `real-estate-comping` | sales | Roma |
 | `rehab-estimator` | sales | Roma |

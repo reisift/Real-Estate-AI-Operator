@@ -189,11 +189,20 @@ def scoped_args(tool: skills.Tool, args: dict, *, delegated: bool) -> dict:
             raise ValueError("Only named read inputs are allowed. No permission overrides.")
     elif tool.name in _ESTIMATES:
         args.update(post_note=False, commit_note=False, commit_map=False)
-    elif tool.name not in {"doors_to_deal", "lead_management_kpi_qa", "datasift_record_lookup"}:
+    elif tool.name not in {
+        "doors_to_deal", "lead_management_kpi_qa", "datasift_record_lookup",
+        "market_weather", "property_counts", "value_band", "buy_box", "leads_overlay",
+        "unique_buyers", "demand_score", "farm_rank", "closed_deal_overlay",
+    }:
         raise ValueError("No delegated read policy for this tool.")
+    elif tool.name in {"unique_buyers", "demand_score", "farm_rank", "closed_deal_overlay"}:
+        args["spend_usage"] = False
     if tool.name == "datasift_record_lookup" and not (args.get("address") or args.get("uuid")):
         raise ValueError("Missing address or record ID for the lookup.")
-    if tool.name == "doors_to_deal" and not (args.get("county") and args.get("state")):
+    if tool.name in {
+        "doors_to_deal", "market_weather", "property_counts", "unique_buyers",
+        "value_band", "demand_score", "farm_rank", "buy_box", "closed_deal_overlay", "leads_overlay",
+    } and not (args.get("county") and args.get("state")):
         raise ValueError("Missing county or state for this assignment.")
     for field in tool.schema.get("input_schema", {}).get("required", []):
         if not args.get(field):

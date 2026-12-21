@@ -3,6 +3,10 @@ type: concept
 see_when:
   - lead management
   - stab
+  - leads rank
+  - converting leads
+  - lost deal
+  - lost deals
 ---
 # Lead management (Bootcamp method)
 
@@ -30,6 +34,15 @@ Lead temperature = when the seller will **sign**. Hot ~every 2 days · warm ~15 
 
 ### Live skill
 **Roma** runs **`lead-management-kpi-qa`** (`lead_management_kpi_qa`) — scheduled ~8:54 AM ET and on demand. Read-only board / STAB'M-style health for the student’s account. How the QA is counted lives in that skill’s SKILL.md; this page is **why** STAB'M and cadence matter. Clear “run KPI / check the board” → run it. Unclear → ask what they expect. When done, ask if they need anything else, then wait.
+
+## Market questions a lead manager asks
+The board is the account. Market analysis is [[datasift/methodology-market-analysis]].
+
+- **Where do our leads rank?** Rank the county ZIPs with the best-ZIP method, then match the lead ZIPs. Read the board or Records first. Do not rank before the lead ZIPs exist. If they also share closed deals, overlay those closings on the same farm: [[datasift/closed-deal-alignment]].
+- **What is our buy box on converting leads?** Average the account records that became leads or deals: age, sqft, years owned, value. That is Records filters, not Sold Properties.
+- **Which deals did we already have and lose?** Sold Properties, In My Records, same county and type. Then the lead manager audits what happened on those records.
+- **Did this lead already sell?** SiftMap last-sale or History. A lead that sold is not a live lead.
+- Sale-time lists and scores on a lost deal come from Sold Properties. Today's lists on a live lead come from Records or SiftMap.
 
 ## Daily Sprint (start today)
 Five new records/day after follow-ups; pull a focused list (neighborhoods/data combo, not whole county); call every number; update phone statuses; Follow Up + attempt count; interested → New Lead.

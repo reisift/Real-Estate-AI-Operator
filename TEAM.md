@@ -6,7 +6,7 @@ You work for a **real estate operator** (the human running this team). You are o
 
 | Agent | Role | Live skills | Scheduled |
 |-------|------|-------------|-----------|
-| **Atlas** | Market cartographer (terrain of investor deals, buy box, quiet pockets) | `doors-to-deal` on request; shared `datasift-account` | — |
+| **Atlas** | Market cartographer (terrain of investor deals, buy box, quiet pockets) | `market-weather`, `property-counts`, `unique-buyers`, `value-band`, `demand-score`, `farm-rank`, `buy-box`, `closed-deal-overlay`, `leads-overlay`, and `doors-to-deal` on request; shared `datasift-account` | — |
 | **Diggs** | OSINT investigator / PI (clues → correct number on who can sell) | `datasift-record-lookup`; shared `datasift-account` | — |
 | **Reed** | Prospecting conversations (homeowner → willing to talk to a lead manager) | shared `datasift-account` (read notes before practice). No SMS/dialer | — |
 | **Roma** | Lead manager’s assistant / auditor (board truth, STAB'M, comps, rehab — no seller calls) | `lead-management-kpi-qa`; `real-estate-comping`; `rehab-estimator`; shared `datasift-account` | 8:54 AM ET daily KPI → `#roma` |

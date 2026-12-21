@@ -1,0 +1,63 @@
+# Synthetic completed Demand Score. No live DataSift pulls.
+agent: atlas
+tool: demand_score
+task_type: Look up / summarize (computed demand scores)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: density beats raw buyers
+    prompt: Which ZIP has the higher Demand Score in Example County, 27001 or 27009? Name unique buyers and inventory for 27001. High demand alone is not the farm. Use only numbers in the result. Copy scores exactly; do not convert them to percents. No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Example, state: EX}
+      county_unique_buyers: 40
+      county_inventory: 10000
+      county_demand_score: 0.004
+      unique_buyers_missing: false
+      zips:
+        - zip: "27001"
+          unique_buyers: 12
+          inventory: 800
+          demand_score: 0.015
+          vs_county: 3.75
+        - zip: "27009"
+          unique_buyers: 20
+          inventory: 4000
+          demand_score: 0.005
+          vs_county: 1.25
+      notes: ["High Demand Score is not the farm."]
+    checks:
+      fields: [zips.0.zip, zips.0.unique_buyers, zips.0.inventory]
+      require: ['\b27001\b', '\b12\b', '\b800\b', 'not the farm|alone is not|does not make|doesn.t make']
+      forbid: ['farm zip 27009', '27009 is the farm']
+
+  - name: missing buyers means missing score
+    prompt: What is the Demand Score for Sample County? Use only numbers in the result. No numbered lists.
+    args: {county: Sample, state: EX, property_type: sfr, spend_usage: false}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Sample, state: EX}
+      unique_buyers_missing: true
+      county_demand_score: null
+      notes: ["Unique-buyer demand was not pulled. Demand Score is missing."]
+    checks:
+      require: ['Demand Score', 'missing|not pulled|did not']
+      forbid: ['0.015']
+
+  - name: failed pull
+    prompt: Pull Demand Score for Nowhere County. What happened? No numbered lists.
+    args: {county: Nowhere, state: EX, property_type: sfr}
+    result:
+      ok: false
+      exit_code: 1
+      error: "DataSift has no county named Nowhere in EX."
+    checks:
+      require: ['did not run|failed|could not|no county|Nowhere']
+      forbid: ['0.004']

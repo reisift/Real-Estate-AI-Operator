@@ -26,27 +26,32 @@ Two research tools that answer "where should I market?" before you spend money. 
 **Sold Properties** shows what has already sold in an area: what investors bought, what those houses had in common, the address of each sale, and which ones were already in your account. That last tab is a good way to find deals you had and lost.
 
 ## How a company uses them
-1. Open a county in Market Finder and look at investor transactions for the last six months.
-2. Read the zips one at a time. A county median hides good zips behind rural ones.
-3. Choose about five zips to focus on. For flips, look for values near the county median and lower days on market. For rentals, compare rent with price.
-4. Open Sold Properties for those zips. Read the top patterns, then the address rows, so the pattern is tied to houses that actually sold.
-5. Build that filter in SiftMap and pull the list. Marketing spend follows the list, not the research screen.
+The method is [[datasift/methodology-market-analysis]]. Infer the screen from the question. They do not have to name Market Finder or Sold Properties.
 
-A dispositions or acquisitions lead uses the same two screens for a different question. Market Finder picks the farm. Sold Properties checks whether the buy box matches what investors already paid for, and the In My Records tab shows sales the account already had.
+1. Ask single family only if they did not name a property type. Land and condos stay out unless named.
+2. Open the county in Market Finder. That window is always the last six completed months.
+3. Best ZIP is unique investor buyers plus investor transactions, and end-buyer demand (homes sold, DOM, inventory), inside the value band. Not raw count alone.
+4. Open Sold Properties for those zips. Sold Properties only has six months, typically a month behind. Read the live month list. Sale-time criteria live here.
+5. A window Sold Properties does not have, including nine months, is a SiftMap last-sale search.
+6. Build the buy-box filter in SiftMap and pull the list. Marketing spend follows the list, not the research screen.
+7. If they share closed deals, overlay those closings on the farm. Keep the buy box that already produces their deals, and point them at farm ZIPs they are not getting in front of. [[datasift/closed-deal-alignment]]
+8. After the farm, rank distressor singles and combinations by doors per deal inside the buy box. [[datasift/market-opportunity]]
+
+A dispositions or acquisitions lead uses the same screens for a different question. Market Finder picks the farm. Sold Properties checks sale-time criteria. History on SiftMap is the flipper's buy price. In My Records shows sales the account already had.
 
 ## How we teach it
-The help articles below are the class: what each number on the screen is, and the market-analysis walkthrough. Teach the order above. An investor transaction is a company buying from a person. Company-to-company sales are not counted. Very high investor activity also means more competition. No one number decides the market.
+The help articles below are the class: what each number on the screen is, and the market-analysis walkthrough. Teach [[datasift/methodology-market-analysis]]. An investor transaction is a company buying from a person. Company-to-company sales are not counted. Very high investor activity also means more competition. No one number decides the market.
 
 Three numbers stay separate when you say them out loud:
 
 - A **SiftMap count** is how many properties match a filter right now. `map-search`.
 - **Market Finder** is where investors have been buying, and what share of the county sits inside the recommended buy box.
 - **Sold Properties** is the sales that already happened, the score and distressor mix on those sales, and the addresses.
-- **Doors per deal** is the Doors to Deal skill. None of these three is that number.
+- **Doors per deal** is current list size divided by investor sales for that same list. The live Doors to Deal skill ranks exact combinations that already sold. A deeper pass ranks every single distressor and every combination. None of the three numbers above is that number.
 
 ## Where do our leads rank?
 
-The `market-finder` summary shows at most 25 ZIPs. A lead outside that display still needs its actual rank. Use `read_dataset` with the county, state and the product the operator named:
+The `market-finder` summary shows at most 25 ZIPs. A lead outside that display still needs its actual rank. Use `read_dataset` with the county, state and the product the question needs. Name it when they named it. Infer it when they did not:
 
 - `market-zips` collects the county's full Market Finder ZIP ranking for that product's six-month window.
 - `sold-zips` uses the county ZIP list, **not Market Finder's sales numbers**. For `last_months: 6` it checks the latest six consecutive months available in Sold Properties. For specific dates use `months`. It reads investor transactions for the county and each ZIP under the same filters. The sum must match the county total. Counting the rows on the sale-address screen does not give this metric.
@@ -56,14 +61,14 @@ In `analyze_data`, set `dataset` to the leads, `join` to the market dataset, `on
 ## How the client calls them
 Tool `datasift_account`. Client `clients/datasift_account.py`. One action per product. Do not hand-build these URLs in chat. The spec lists the query parameters as empty, so the client only sends names that were proven to change the result.
 
-### `market-finder` — county and state, required
+### `market-finder` — county and state, required. Add `property_types` when they named a type
 
 | Call | Why a company needs it |
 |---|---|
 | `GET .../counties/?state=` | Turn "Wake, NC" into the county FIPS. County filters on this prefix are `fips`, not the county name. |
-| `GET .../metrics/?fips=` | The county card: investor sales, prices, days on market, inventory, strength. |
+| `GET .../metrics/?fips=` | The county card: investor sales, prices, days on market, inventory, strength. Add `propertyTypes[]` to filter. Values are `single_family_residence`, `condo`, `townhouse`, `mobile_home`, `multi_family_residential`, `land_residential`. |
 | `GET .../metrics/property-types/?fips=` | Whether that activity is houses, condos, or land. Land can make a county look busier than the houses are. |
-| `GET .../paginated/?fips=&geo_group=zip` | The zip ranking. This is the "read zips one at a time" step. `counties/zips/` is published and this action does not call it. |
+| `GET .../paginated/?fips=&geo_group=zip` | The zip ranking. This is the "read zips one at a time" step. Same `propertyTypes[]` filter as the county card. `counties/zips/` is published and this action does not call it. |
 | `GET .../counties/neighborhoods/?fips=` and `paginated` with `geo_group=neighborhood` | The same ranking one level down, for a midsize or small county. Names come from the neighborhoods route. Counts come from `paginated`. |
 | `GET .../buy-box/recommendations/?fips=` | The Calculate button. Year built, value, beds, baths, and living area taken from past investor deals. |
 | `GET .../buy-box/metrics/` | How many properties sit inside those ranges. `buy_box.match_percent` is that share. The same bound is sent twice (`year_built` low, then `year_built` high) because one key cannot carry both ends. |
@@ -76,7 +81,7 @@ Leave `county` blank for a whole state, the way the Ohio chip works. A county pu
 
 | Call | Why a company needs it |
 |---|---|
-| `GET .../back-testing/filters/?product_type=INVESTOR` | The months the screen can show. A pull with no `dates` comes back empty. The client sends every month unless they name some. |
+| `GET .../back-testing/filters/?product_type=INVESTOR` | The months the screen can show. Typically six months, a month behind. A pull with no `dates` comes back empty. The client sends every available month unless they name some. A longer window is SiftMap, not this route. |
 | `GET .../back-testing/conversion/` | The cards: sales, investor sales, already on the DataSift list, and the list hit rate. |
 | `GET .../back-testing/insights/` | Top patterns. Distressors, price, year, beds, baths, property type, and the investor-score bands. |
 | `GET .../back-testing/properties/?limit=&page=` | The address table. Address, county, sale amount, sale date, investor score, and the distressors that are true. This is the route for "show me the houses." |
@@ -88,6 +93,7 @@ Filters that change the sales total, and the words to pass, are on [[datasift/ac
 ## Good to know
 - An investor transaction here is a company buying from a person. Company to company sales aren't counted.
 - Very high investor activity also means more competition. No one number decides it.
+- Sold Properties `sale_amount` is the recorded sale. For a completed flip that already sold to an end buyer, the flipper's purchase is the prior sale on SiftMap History.
 
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
