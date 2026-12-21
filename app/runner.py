@@ -9,11 +9,12 @@ import asyncio
 import json
 import re
 import sys
+import time
 
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import brain, chat, config, datasets, jobs, llm, objectives, privacy, scope, skills, spend
+from . import batch, brain, chat, config, datasets, jobs, llm, objectives, privacy, scope, skills, spend, timings
 from .hello import CHAIN
 from .registry import Agent
 
@@ -38,12 +39,14 @@ class RunResult:
 
 def _complete(agent: Agent, models: list[str], calls: list[dict], *, skill: str = "", **request) -> llm.LLMResponse:
     """One model round. Carry this invocation's ledger out even on exhaustion."""
+    started = time.monotonic()
     try:
         response = llm.complete_with_fallback(models, **request)
     except llm.LLMError as exc:
         exc.calls = [*calls, *spend.attempts(exc, agent.name, skill)]
         raise
     calls.extend(spend.attempts(response, agent.name, skill))
+    timings.record("llm:turn", time.monotonic() - started)
     return response
 
 
@@ -224,8 +227,9 @@ def _chat_system(
             "skill to run; SKILL.md is how. " + _WHEN_A_SKILL + " "
             "If you do not understand their words or expectations, ask one or two short questions and keep "
             "the conversation open — do not invent a run and do not end with a dead stop. "
-            "Answer the current question first. Resume only relevant unfinished points. If they supply "
-            "a missing input, use it to advance that assignment. Don't ask if they're done mid-task."
+            "Answer the current question first. Do not volunteer recaps of old, failed, or dropped tasks on a "
+            "greeting or new topic — only resume an unfinished point if they ask or supply a missing input for it. "
+            "Don't ask if they're done mid-task."
         )
     elif payload.get("status_only") or payload.get("feedback_only"):
         tool_line = ("The current work continues independently. Answer only this interruption from its actual "
@@ -487,10 +491,23 @@ def _restore(payload, messages, attachments):
             messages[-1]["content"] += "\n\n" + note
 
 
+def _not_operator(payload: dict) -> bool:
+    """A teammate, rerun, correction or practice turn: not the operator asking in their own words."""
+    return not payload.get("operator_id") or any(payload.get(k) for k in (
+        "internal", "delegated", "handed_off_by", "rerun", "correction", "practice_id", "read_only",
+    ))
+
+
 def _permission(tool, args, payload, heard, prior, *, managed=False):
     """The real operator's words grant permission, never generated specialist instructions."""
     if payload.get("status_only"):
         return "Answer from the active work's inputs. No more calls for this question."
+    if tool.name in batch.TOOL_NAMES:
+        if managed or _not_operator(payload):
+            return "Only the operator can size or start a long job, in their own words."
+        if tool.name == "start_batch":
+            return batch.approval_problem(heard, str(args.get("plan_id") or ""), payload)
+        return ""
     if payload.get("feedback_only") and tool.name != "update_brain":
         return "This is feedback, not another assignment."
     managed = managed or bool((payload.get("objective") or {}).get("required_data"))
@@ -599,6 +616,8 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
         tools += installed
         if any(t.name == "datasift_account" for t in installed):
             tools += assignment.tools(agent, children)
+        if not (assignment.private or assignment.managed or _not_operator(payload)):
+            tools += batch.tools(agent.name, payload, {t.skill for t in installed})
         if not assignment.private:
             tools.append(spend.tool(agent.name))
         if not assignment.private and payload.get("hop", 0) < config.MAX_HOPS:
@@ -1423,7 +1442,7 @@ _OPERATOR_VOICE = (
     "and datasift_account when you need their numbers. Say it in a few sentences. Do not read a URL. "
     + _WHEN_A_SKILL + " "
     "Do not say uh-huh, mm-hmm, yeah, or okay while they are still talking. Hear the question, then answer it. "
-    "Answer their live question FIRST. Only then resume the relevant unfinished point, without replaying it. "
+    "Answer their live question FIRST. Do not bring up or recap old, failed, or dropped tasks unless they ask. "
     "If they answer a question you asked, do the next step. If they ask a question about it, answer that. "
     "Same subject. Do not start over and do not go quiet. "
     "If you do not understand what they want, ask what they expect and stay in the conversation — "
@@ -1800,7 +1819,7 @@ def voice_messages(
     if thread:
         said = (
             "Active conversation, just spoken. Stay on it. "
-            "Answer their question first. Then pick up only the unfinished part that still matters. "
+            "Answer their question first. Do not recap old, failed, or dropped tasks unless they ask. "
             "If this answers a question you asked, do the next step. "
             "If this is a question about that topic, answer it. Same subject. Do not go quiet.\n"
             + thread
@@ -1906,6 +1925,9 @@ async def run_agent(agent: Agent, task_type: str, payload: dict) -> RunResult:
         return await asyncio.to_thread(_scheduled_skill, agent, payload)
     if task_type == "skill_job":
         return await asyncio.to_thread(_skill_job, agent, payload)
+    if task_type == "batch_chunk":
+        step = await asyncio.to_thread(batch.run_chunk, agent.name, payload)
+        return RunResult(text=step.get("text", ""), reply=step.get("text", ""), files=step.get("files", []))
     if task_type == "pitch_datasift":
         return await asyncio.to_thread(_pitch_datasift, agent, payload)
     if task_type in ("introduce_self", "meet_the_team", "hello_world"):

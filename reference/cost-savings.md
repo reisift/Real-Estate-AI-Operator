@@ -14,7 +14,7 @@ What each skill saves by running on its A/B winner instead of the Claude baselin
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `buy-box` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 100% | $0.003093333 → $0.000205127 | 93.4% | — | — | $2.89 (skill only) | 3 cases × 2 trials |
 | `closed-deal-overlay` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 83% | $0.004035833 → $0.000311087 | 92.3% | — | — | $3.72 (skill only) | 3 cases × 2 trials |
-| `datasift-account` | quinn | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 58% | $0.002130533 → $0.000120564 | 94.3% | — | — | $2.01 (skill only) | 6 cases × 2 trials |
+| `datasift-account` | quinn | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 58% | $0.001978067 → $0.000184803 | 90.7% | — | — | $1.79 (skill only) | 6 cases × 2 trials |
 | `datasift-record-lookup` | diggs | 2026-12-18 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 50% | $0.007403 → $0.000363149 | 95.1% | — | — | $7.04 (skill only) | 3 cases × 2 trials |
 | `demand-score` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 83% | $0.002767667 → $0.000253749 | 90.8% | — | — | $2.51 (skill only) | 3 cases × 2 trials |
 | `doors-to-deal` | atlas | 2026-12-18 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 67% | $0.003226667 → $0.00030493 | 90.5% | — | — | $2.92 (skill only) | 3 cases × 2 trials |
@@ -59,5 +59,5 @@ Every `--apply`, oldest first. A rerun on the same day replaces that day's row.
 | 2026-12-21 | `farm-rank` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 83.7% | — | $2.66 (skill only) |
 | 2026-12-21 | `property-counts` | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 90.7% | — | $2.63 (skill only) |
 | 2026-12-21 | `market-weather` | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 87.7% | — | $2.16 (skill only) |
-| 2026-12-21 | `datasift-account` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 94.3% | — | $2.01 (skill only) |
+| 2026-12-21 | `datasift-account` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 90.7% | — | $1.79 (skill only) |
 <!-- savings:history:end -->

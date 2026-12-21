@@ -10,7 +10,7 @@ import time
 import uuid
 from copy import deepcopy
 
-from . import bus, chat, conversation, jobs, objectives, privacy, rate_queue, rooms, spend
+from . import bus, chat, conversation, jobs, objectives, privacy, rate_queue, rooms, spend, timings
 
 LEASE_SECONDS = 90
 MAX_ATTEMPTS = 2
@@ -213,6 +213,9 @@ def save(task, started, run):
                     (run.reply or "").strip()
                     or ASSIGNMENT_FALLBACK
                 )
+                eta = timings.jobs_eta(run.children)
+                if eta >= 30:
+                    data["brief"] += f" {timings.describe(eta).capitalize()}."
             for job in run.children:
                 bus.insert_child(tx, row, job)
         changed = data.get("revision", 0) != started.get("revision", 0)

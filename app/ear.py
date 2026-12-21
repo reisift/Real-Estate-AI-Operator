@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import audioop
 import io
+import os
 import wave
 from dataclasses import dataclass
 
@@ -15,7 +16,7 @@ RATE = 48_000
 CHANNELS = 2
 WIDTH = 2
 BYTES_PER_SECOND = RATE * CHANNELS * WIDTH
-THRESHOLD = 400
+THRESHOLD = int(os.getenv("VOICE_RMS_THRESHOLD", "750"))
 # A breath is not the end of a sentence. The full reply waits this long.
 TURN_SILENCE = 1.15
 # Prefer a pause after 20s. Split continuous speech well before Scribe's
@@ -78,7 +79,7 @@ class Ear:
         return pcm if not pcm or self._speech(level(pcm)) else bytes(len(pcm))
 
     def _speech(self, heard: float) -> bool:
-        line = max(self.threshold, self._noise * 2.5)
+        line = max(self.threshold, self._noise * 3.0)
         if heard >= line:
             return True
         self._noise = (self._noise * 0.92) + (heard * 0.08)

@@ -47,7 +47,7 @@ Open the matching feature page. For multi-step reads: `plan_reads` → `read_dat
 | Saved SiftMap filter / what it matches now | `map-filters` → `map-filter-search` | |
 | Look up one address on the map (basic facts) | `map-find` | Free basics. |
 | What county / state is this city, ZIP or county in | `place-lookup` with `place` (and `state` if known) | Free. One match gives county and FIPS. Several matches: ask which. Never guess from a city name. |
-| Full SiftMap property dossier | `map-detail` | Direct pulls can spend property usage up to `detail_opens_per_pull` (default 1000). Do not split a larger pull, use this to count, or delegate a charge. |
+| Full SiftMap property dossier | `map-detail` | Direct pulls can spend property usage up to `detail_opens_per_pull` (default 1000). More than that: `plan_batch`, then `start_batch` once the operator approves. Do not split a pull by hand, use this to count, or delegate a charge. |
 | Add map hits into the account | `add-from-map` | Quote/preview only. No import. |
 | Post on the message board | `add-note` | Preview only. There is no general posting skill. Roma's comps and rehab can post only their own report, on an explicit direct request for that property and skill on this turn. |
 | Move / add SiftLine card | `add-card`, `move-card` | Preview only. An installed write skill would be required to do it. |

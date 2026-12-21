@@ -23,8 +23,9 @@ MAX_FRAMES = 150
 class Sink(voice_recv.AudioSink):
     """One bounded queue across the decoder thread boundary, not one callback per packet."""
 
-    def __init__(self):
+    def __init__(self, allowed_users: set[str] | None = None):
         super().__init__()
+        self.allowed_users = allowed_users
         self.frames = queue.Queue(maxsize=MAX_FRAMES)
         self.overrun = False
         self.last_packet = 0.0
@@ -37,6 +38,8 @@ class Sink(voice_recv.AudioSink):
         uid = getattr(user, "id", None)
         pcm = getattr(data, "pcm", None)
         if not uid or getattr(user, "bot", True) or not pcm or len(pcm) != FRAME:
+            return
+        if self.allowed_users is not None and str(uid) not in self.allowed_users:
             return
         if self.overrun:
             # Some clients send silence continuously. Only an actual voice should
@@ -133,11 +136,12 @@ async def connect(channel):
 class Call:
     """Lease renewal, reconnection, microphone and speaker are tied to this invitation."""
 
-    def __init__(self, channel, connection, link, dispatch):
+    def __init__(self, channel, connection, link, dispatch, *, allowed_users: set[str] | None = None):
         self.channel = channel
         self.connection = connection
         self.link = link
         self.dispatch = dispatch
+        self.allowed_users = allowed_users
         self.sink: Sink | None = None
         self.listener: Listener | None = None
         self.hearing: asyncio.Task | None = None
@@ -202,7 +206,7 @@ class Call:
         if self.hearing and (not elected or self.hearing.done() or self.sink.overrun or not self.connection.is_listening()):
             await self._release_mic()
         if elected and not self.hearing:
-            self.sink = Sink()
+            self.sink = Sink(allowed_users=self.allowed_users)
             self.listener = Listener(self._start, self._turn, self._end)
             try:
                 self.connection.listen(self.sink)

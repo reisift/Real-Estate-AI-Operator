@@ -1216,6 +1216,8 @@ def check_replays() -> None:
         "test_discord_flow.DiscordFlow",
         "test_listening",
         "test_supervisor.GatewayTests",
+        "test_throttle",
+        "test_batch",
     ])
     # Linux CI can run the real kernel timeout as well as the restart simulations.
     if os.name == "posix":

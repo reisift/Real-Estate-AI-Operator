@@ -10,7 +10,7 @@ description: >
   Shared by every employee. A write is previewed first and not sent until the
   operator says so.
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-21: 94.3% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.002130533 → $0.000120564).
+# A/B result 2026-12-21: 90.7% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.001978067 → $0.000184803).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:meta/muse-ember
@@ -74,7 +74,7 @@ Titles work wherever an id does. If two things share a title, the tool lists bot
 - `map-find` and `map-search` give basic facts. Answer from those when they are enough.
 - `map-detail` uses one property usage each time, or credits once the monthly allowance is gone. It is free when the search shows `saved` or `fetched_this_period`. If it is `saved`, use `record` instead.
 - One `map-detail` call is one pull. Pass every id in that pull as `property_id` (one id or a list). Up to `detail_opens_per_pull` on your agent (1000) opens immediately. Do not ask, and do not wait for a confirm code. The next call starts over. It is not a balance that runs down.
-- A pull bigger than that returns a confirm code. Show the code and stop.
+- Bigger than that (like "open the first 2,000 absentee owners in Citrus"): call `plan_batch` with activity `datasift:map-detail`, args `{query: <the map-search query>}` and `limit`. It counts for free and quotes steps, usage and time. Show that and stop. When they approve in their next message, call `start_batch`. It runs in the background, posts progress, and attaches a file. Never split a pull by hand.
 - A property already on the Records page is free: viewing it in SiftMap, adding it again, or updating it costs nothing. To keep a search to records they already have, filter `in_my_account_mode` to `in`. To see only what would be new, and cost usage, use `not_in`.
 - Free: searching, filters, counts, and notes, tasks, tags, and other work on records. Skip trace and mail spend credits, not property usage.
 - `add-property` may use one when the address is new to the account. Say so in the preview.

@@ -14,7 +14,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from . import bus, chat, config, llm, rooms, scheduler, work
+from . import bus, chat, config, llm, rooms, scheduler, timings, work
 from .registry import Agent, load_agents
 from .runner import run_agent
 
@@ -44,6 +44,7 @@ async def handle(agent: Agent, task: dict) -> None:
         return
     job = asyncio.create_task(run_agent(agent, task["task_type"], payload))
     run = None
+    started = time.monotonic()
     try:
         timeout = 900 if task["priority"] >= bus.WORK or (payload.get("objective") or {}).get("required_data") else 180
         async with asyncio.timeout(timeout):
@@ -52,6 +53,9 @@ async def handle(agent: Agent, task: dict) -> None:
                 if not job.done() and not await asyncio.to_thread(work.renew, task):
                     return
             run = job.result()
+        if task["task_type"] != "batch_chunk":  # a chunk times its own items
+            await asyncio.to_thread(timings.record, timings.task_activity(task["task_type"], payload),
+                                    time.monotonic() - started)
         ready = await asyncio.to_thread(work.save, task, payload, run)
     except Exception as exc:
         print(f"[dispatcher] {task['id']} {task['task_type']} failed: {type(exc).__name__}", flush=True)

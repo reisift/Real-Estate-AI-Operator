@@ -12,6 +12,7 @@ import json
 import re
 import sys
 import threading
+import time
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +21,7 @@ from typing import Callable
 
 import yaml
 
-from . import config, privacy, state
+from . import config, privacy, state, timings
 from .registry import Agent, load_agents
 
 _CLIENTS = Path(__file__).resolve().parents[1] / "clients"
@@ -323,7 +324,8 @@ def _account_ops(agent: Agent) -> Tool:
         plan = out.get("result")
         if isinstance(plan, dict) and plan.get("commit") is False and "risk" in plan:
             plan.pop("confirm_code", None)
-            plan["next"] = ("Over the configured usage limit. No detail opened." if action == "map-detail"
+            plan["next"] = ("Over the per-pull limit. No detail opened. Size it with plan_batch instead."
+                            if action == "map-detail"
                             else "Preview only. Only an installed specialist skill can perform a write.")
         return out
 
@@ -337,7 +339,8 @@ def _account_ops(agent: Agent) -> Tool:
                 "? marks an optional value. Records, lists, tags, presets, and boards can be named by title or address. "
                 f"map-detail: one call may open up to {getattr(agent, 'detail_opens_per_pull', 1000)} properties with no confirm code. "
                 "Pass every id in that pull as property_id. The next call starts over. "
-                "Never split a larger pull to bypass that limit. Out of monthly usage still stops the pull "
+                "For more than that, call plan_batch: it quotes steps, usage and time, and runs in steps after "
+                "the operator approves. Never split a pull by hand. Out of monthly usage still stops the pull "
                 "unless Auto-use credits is on in Settings, then Credits. "
                 "Actions by area:\n" + ops.menu()
             ),
@@ -1168,8 +1171,12 @@ def run_tool(tool: Tool, args: dict, attachments: list[dict] | None = None, *, p
 
     A tool can hand back `_attach_text` (posted verbatim under the agent's reply, so numbers are
     never retyped by a model) and `_attach_files` ([{name, content}]). Both go to `attachments`."""
+    started = time.monotonic()
     try:
         result = tool.run(args or {})
+        if not (isinstance(result, dict) and (result.get("ok") is False or result.get("exit_code") not in (None, 0, "0"))):
+            timings.record(timings.activity(tool.name, args), time.monotonic() - started,
+                           items=timings.items(tool.name, args))
     except Exception as e:  # noqa: BLE001 — provider exceptions may include request headers or body
         local = tool.name in {"delegate", "plan_reads", "read_dataset", "analyze_data"}
         reason = str(e) if local and isinstance(e, ValueError) else f"{tool.name} failed ({type(e).__name__})."

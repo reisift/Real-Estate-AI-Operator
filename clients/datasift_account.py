@@ -50,7 +50,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from datasift_auth import BASE_URLS, DataSiftAuthError, get_headers
-from throttle import DEFAULT_RATE_BUDGET, DEFAULT_THROTTLE, RateLimitError, Throttle
+from throttle import DEFAULT_MAP_THROTTLE, DEFAULT_RATE_BUDGET, DEFAULT_THROTTLE, RateLimitError, Throttle
 
 PORTAL_URL = "https://developers.datasift.ai/"
 SIFTMAP_FILTERS = Path(__file__).resolve().parents[1] / "reference" / "siftmap-filters.md"
@@ -1051,6 +1051,7 @@ class Account:
         self._base = BASE_URLS["api"]
         self._already_fetched: set[int] = set()
         self._throttle = throttle if throttle is not None else DEFAULT_THROTTLE
+        self._map_throttle = throttle if throttle is not None else DEFAULT_MAP_THROTTLE
         self._cache: dict[str, list] = {}
         self._cf_schema_cache: list[dict] | None = None
         self._cf_option_lookup: dict | None = None
@@ -1131,7 +1132,7 @@ class Account:
         return self._call("GET", path, params=params, pace=pace)
 
     def _map(self, path: str, *, method: str = "GET", body: dict | None = None, params: dict | list[tuple] | None = None) -> Any:
-        self._throttle.wait()
+        self._map_throttle.wait()
         try:
             DEFAULT_RATE_BUDGET.record("map")
         except RateLimitError as e:

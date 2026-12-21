@@ -9,7 +9,7 @@ import re
 import time
 import uuid
 
-from . import bus, config, datasets, objectives, privacy, rooms
+from . import batch, bus, config, datasets, objectives, privacy, rooms
 from .scope import neighborhood_search
 from .talk import conversation_mode
 
@@ -32,6 +32,11 @@ _WINDOW = re.compile(
     r"(?: (?:for|in|on) (.+))?"
 )
 _AGAIN = re.compile(r"^(?:please )?(?:run|pull|do|check|execute) (?:that|it|this) (?:again|once more)$|^rerun(?: it| that)?$")
+_CANCEL_TASK = re.compile(
+    r"\b(?:stop|cancel|kill|drop|clear|abort|end|forget)\s+"
+    r"(?:(?:that|this|the|my|any|all|your|current|old)\s+)*"
+    r"(?:tasks?|jobs?|runs?|pulls?|assignments?|work)\b"
+)
 _REPLAY = re.compile(r"^(?:please )?(?:say (?:that|it) again|repeat(?: that| it| your answer)?|what did you (?:just )?say)$")
 _ADD = re.compile(r"^(?:(?:and|also|please|then|can you|could you) )*(?:have|ask|get|let|delegate to) (\w+)\b")
 _CORRECT = re.compile(r"^(?:(?:no|wait) )?(?:actually|i meant|use|make (?:it|that)|change (?:that|it) to|instead|not)\b")
@@ -405,6 +410,16 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                 if previous["payload"].get("feedback"):
                     payload["feedback"] = list(previous["payload"]["feedback"])
 
+        if task_type == "operator_message" and _CANCEL_TASK.search(line) and not action and not add:
+            for row in possible:
+                _cancel(tx, row)
+            long_jobs = batch.cancel(tx, agent=target, channel=channel)
+            payload["direct_reply"] = (
+                "Stopped and cleared. Ready for the next thing."
+                if possible or long_jobs else "Nothing is running or queued. Ready for the next thing."
+            )
+            possible = []
+            assignment = None
         if not assignment and len(possible) > 1 and (needs_result or correction or add or status):
             payload["direct_reply"] = "Which assignment do you mean? Give me the address or market."
             payload["clarify"] = [str(r["id"]) for r in possible]
@@ -548,7 +563,7 @@ def context(tx, row, *, verified=None):
                 mine = other["target_agent"] == row["target_agent"]
                 history.append({"role": "assistant" if mine else "user",
                                 "content": body[:2200] if mine else f"{other['target_agent']} (teammate): {body[:2200]}"})
-        elif data.get("assignment") and (
+        elif other["status"] in bus.OPEN and data.get("assignment") and (
             not row["payload"].get("assignment_ref") or str(other["thread_id"]) == row["payload"]["assignment_ref"]
         ):
             running = list(_progress(tx, other))

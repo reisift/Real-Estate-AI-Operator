@@ -389,7 +389,8 @@ class AgentBot(discord.Client):
         try:
             connection = await discord_audio.connect(channel)
             link = await asyncio.to_thread(rooms.join, str(channel.id), self.agent_name, origin, str(message.author.id))
-            self.call = discord_audio.Call(channel, connection, link, _voice_turn)
+            allowed = None if os.getenv("VOICE_ALLOW_ALL_SPEAKERS") == "1" else {str(message.author.id)}
+            self.call = discord_audio.Call(channel, connection, link, _voice_turn, allowed_users=allowed)
             self._origin = origin
             self._inviter = message.author.id
             self._call_task = asyncio.create_task(self.call.run())

@@ -49,6 +49,7 @@ _HERE = re.compile(
     rf"(?:i'm|i am|we're|we are) (?:already )?(?:in|on) {_ROOM} (?:now )?"
     r"(?:(?:can|could|would|will) you )?(?:please )?(?:come )?join (?:me|us)"
 )
+_LEAVE = re.compile(rf"(?:leave|exit|disconnect from|hop off) (?:{_VOICE}|call)")
 _HELP = re.compile(
     r"(?:come )?join (?:me|us)|how (?:can|do) i invite you|are you text[ -]only"
     rf"|(?:(?:what are|show me) (?:your |the )?)?{_VOICE}(?: (?:help|commands?))?"
@@ -115,7 +116,7 @@ def command(text: str) -> str | None:
     body = _command_body(text)
     if _JOIN.fullmatch(body) or _HERE.fullmatch(body):
         return "join"
-    if body == "leave voice":
+    if body == "leave voice" or _LEAVE.fullmatch(body):
         return "leave"
     if _HELP.fullmatch(body):
         return "help"
