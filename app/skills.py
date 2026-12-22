@@ -430,6 +430,16 @@ def _posted_block(result: dict) -> dict:
     }
 
 
+def _keep_for_underwrite(address: str, part: str, result: dict) -> None:
+    """A standalone comps or rehab run feeds the next underwrite on the same address."""
+    try:
+        import deal_packet
+
+        deal_packet.save(address, part, result)
+    except (ImportError, OSError, TypeError, ValueError):
+        pass
+
+
 def _real_estate_comping(agent: Agent) -> Tool:
     script = agent.skills_dir / "real-estate-comping" / "scripts" / "comps.py"
 
@@ -441,9 +451,11 @@ def _real_estate_comping(agent: Agent) -> Tool:
         post_note = args.get("post_note") is True and args.get("commit_note") is True
         commit_map = args.get("commit_map") is True
         with comps.Account.detail_budget(agent.detail_opens_per_pull if commit_map else 0):
-            return _posted_block(comps.run_safely(
+            result = comps.run_safely(
                 address, post_note=post_note, commit_map=commit_map, commit_note=post_note,
-            ))
+            )
+        _keep_for_underwrite(address, "comps", result)
+        return _posted_block(result)
 
     return Tool(
         name="real_estate_comping",
@@ -511,7 +523,7 @@ def _rehab_estimator(agent: Agent) -> Tool:
             return {"ok": False, "exit_code": 1, "error": "scope must be an object."}
         commit_map = args.get("commit_map") is True
         with rehab.Account.detail_budget(agent.detail_opens_per_pull if commit_map else 0):
-            return _posted_block(rehab.run_safely(
+            result = rehab.run_safely(
                 address,
                 commit_map=commit_map,
                 commit_note=post_note,
@@ -526,7 +538,9 @@ def _rehab_estimator(agent: Agent) -> Tool:
                 photo_notes=(str(args.get("photo_notes") or "").strip() or None),
                 dropbox_url=(str(args.get("dropbox_url") or "").strip() or None),
                 scope=scope,
-            ))
+            )
+        _keep_for_underwrite(address, "rehab", result)
+        return _posted_block(result)
 
     return Tool(
         name="rehab_estimator",
@@ -890,6 +904,52 @@ def _buy_box(agent: Agent) -> Tool:
     )
 
 
+def _market_analysis(agent: Agent) -> Tool:
+    script = agent.skills_dir / "market-analysis" / "scripts" / "market_analysis.py"
+
+    def run(args: dict) -> dict:
+        spend = args.get("spend_usage") is True
+        cap = getattr(agent, "detail_opens_per_pull", 1000)
+        from datasift_account import Account
+        with Account.detail_budget(cap if spend else 0):
+            return _load_module(script).run_safely(
+                county=str(args.get("county") or "").strip(),
+                state=str(args.get("state") or "").strip(),
+                property_type=str(args.get("property_type") or "").strip(),
+                spend_usage=spend,
+                detail_cap=cap,
+                closed_deals=str(args.get("closed_deals") or ""),
+                leads=args.get("leads") is True,
+                lead_addresses=str(args.get("lead_addresses") or ""),
+            )
+
+    return Tool(
+        name="market_analysis",
+        skill="market-analysis",
+        schema={
+            "name": "market_analysis",
+            "description": (
+                "Full county market analysis in one call: weather, counts, value band, unique buyers, Demand Score, "
+                "farm rank, buy box, then the closed-deal or leads overlay when asked. Use for a whole market analysis, "
+                "best ZIPs, or where to market. One piece alone uses that piece's tool."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "county": {"type": "string"},
+                    "state": {"type": "string"},
+                    "property_type": {"type": "string"},
+                    "closed_deals": {"type": "string", "description": "One closed-deal address per line, if they shared them."},
+                    "leads": {"type": "boolean", "description": "True when they asked to rank their leads against the farm."},
+                    "lead_addresses": {"type": "string", "description": "One lead address per line, if they pasted a list."},
+                },
+                "required": ["county", "state"],
+            },
+        },
+        run=run,
+    )
+
+
 def _closed_deal_overlay(agent: Agent) -> Tool:
     script = agent.skills_dir / "closed-deal-overlay" / "scripts" / "closed_deal_overlay.py"
 
@@ -969,6 +1029,118 @@ def _leads_overlay(agent: Agent) -> Tool:
     )
 
 
+_BUYER_NOTE = (
+    "The buyer list posts under your reply. Answer what they asked in one or two sentences. "
+    "Copy numbers exactly. Name the window and how many paid opens it used. "
+    "Never invent phone numbers or emails. Do not call update_brain."
+)
+
+
+def _buyer_finder(agent: Agent) -> Tool:
+    script = agent.skills_dir / "siftmap-buyer-finder" / "scripts" / "buyer_finder.py"
+
+    def run(args: dict) -> dict:
+        from buyer_list import PAID_CAP
+        from datasift_account import Account
+
+        cap = PAID_CAP if args.get("spend_usage") is not False else 0
+        try:
+            months = int(args.get("months") or 6)
+        except (TypeError, ValueError):
+            months = 6
+        with Account.detail_budget(cap):
+            result = _load_module(script).run_safely(
+                address=str(args.get("address") or "").strip(),
+                zip_code=str(args.get("zip") or "").strip(),
+                county=str(args.get("county") or "").strip(),
+                state=str(args.get("state") or "").strip(),
+                property_type=str(args.get("property_type") or "").strip(),
+                months=months,
+                paid_cap=cap,
+                refresh=args.get("refresh") is True,
+            )
+        return _digest_result(result, _BUYER_NOTE)
+
+    return Tool(
+        name="siftmap_buyer_finder",
+        skill="siftmap-buyer-finder",
+        schema={
+            "name": "siftmap_buyer_finder",
+            "description": (
+                "Ranked cash-buyer list around one address or ZIP from SiftMap sale history: flippers, wholesalers, "
+                "wholetailers, buy-and-hold, portfolio size, cash share, $/sqft, tiers. Opens already-opened records "
+                "first; paid opens stop at 250. Not comps."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "address": {"type": "string", "description": "Subject address"},
+                    "zip": {"type": "string", "description": "ZIP when there is no subject address"},
+                    "county": {"type": "string"},
+                    "state": {"type": "string", "description": "Two-letter state"},
+                    "property_type": {"type": "string", "description": "Default single family"},
+                    "months": {"type": "integer", "description": "Window, 1-12 months. Default 6"},
+                    "refresh": {"type": "boolean", "description": "Ignore the 6-hour cache"},
+                },
+            },
+        },
+        run=run,
+    )
+
+
+def _underwrite(agent: Agent) -> Tool:
+    script = agent.skills_dir / "underwrite" / "scripts" / "underwrite.py"
+
+    def run(args: dict) -> dict:
+        from datasift_account import Account
+
+        address = str(args.get("address") or "").strip()
+        if not address:
+            return {"ok": False, "exit_code": 1, "error": "Pass an address."}
+        try:
+            arv = float(args["arv"]) if args.get("arv") not in (None, "") else None
+        except (TypeError, ValueError):
+            arv = None
+        spend = args.get("spend_usage") is True
+        with Account.detail_budget(agent.detail_opens_per_pull if spend else 0):
+            return _load_module(script).run_safely(
+                address,
+                mode=str(args.get("mode") or "quick"),
+                arv=arv,
+                post=args.get("post") is True,
+                spend_usage=spend,
+                buyers=args.get("buyers") is not False,
+                agent=agent.label,
+                refresh=args.get("refresh") is True,
+            )
+
+    return Tool(
+        name="underwrite",
+        skill="underwrite",
+        schema={
+            "name": "underwrite",
+            "description": (
+                "Underwrite one address. quick: comps + rehab + Rough MAO, note and QUICK-SCREEN tag on the record. "
+                "full: adds the holding-and-financing MAO, the buyer list, a PDF on the record's Documents tab, "
+                "and UNDERWRITTEN tags. Reuses comps and rehab from the last 6 hours. Posting and usage come from "
+                "the operator's own underwrite request, never from this input."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "address": {"type": "string", "description": "Property address"},
+                    "mode": {"type": "string", "description": "quick (default) or full"},
+                    "arv": {"type": "number", "description": "Operator's own ARV, when they give one"},
+                    "buyers": {"type": "boolean", "description": "False skips the buyer list on full"},
+                    "refresh": {"type": "boolean", "description": "Re-pull comps and rehab"},
+                },
+                "required": ["address"],
+            },
+        },
+        run=run,
+    )
+
+
 _ADAPTERS: dict[str, Callable[[Agent], Tool]] = {
     "doors-to-deal": _doors_to_deal,
     "market-weather": _market_weather,
@@ -977,6 +1149,7 @@ _ADAPTERS: dict[str, Callable[[Agent], Tool]] = {
     "value-band": _value_band,
     "demand-score": _demand_score,
     "farm-rank": _farm_rank,
+    "market-analysis": _market_analysis,
     "buy-box": _buy_box,
     "closed-deal-overlay": _closed_deal_overlay,
     "leads-overlay": _leads_overlay,
@@ -985,6 +1158,8 @@ _ADAPTERS: dict[str, Callable[[Agent], Tool]] = {
     "datasift-account": _account_ops,
     "real-estate-comping": _real_estate_comping,
     "rehab-estimator": _rehab_estimator,
+    "siftmap-buyer-finder": _buyer_finder,
+    "underwrite": _underwrite,
 }
 
 

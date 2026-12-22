@@ -27,13 +27,15 @@ Installed copies stay flat under `agents/<agent>/.claude/skills/<skill>/` (runti
 | `value-band` | marketing | Atlas |
 | `demand-score` | marketing | Atlas |
 | `farm-rank` | marketing | Atlas |
+| `market-analysis` | marketing | Atlas |
 | `buy-box` | marketing | Atlas |
 | `closed-deal-overlay` | marketing | Atlas |
 | `leads-overlay` | marketing | Atlas |
 | `doors-to-deal` | marketing | Atlas |
 | `real-estate-comping` | sales | Roma |
 | `rehab-estimator` | sales | Roma |
-| `siftmap-buyer-finder` | sales | Roma (when live) |
+| `siftmap-buyer-finder` | sales | Roma |
+| `underwrite` | sales | Roma |
 | `lead-management-kpi-qa` | sales | Roma |
 | `acq-hygiene-audit` | sales | Roma (when live) |
 | `lm-hygiene-audit` | sales | Roma (when live) |

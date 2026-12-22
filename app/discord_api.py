@@ -4,6 +4,7 @@ Implements the chat interface in app/chat.py (the Slack side is app/slack_api.py
 """
 from __future__ import annotations
 
+import base64
 import json
 from urllib.parse import quote
 
@@ -260,7 +261,10 @@ def recent_messages(
 def post_files(channel_id: str, files: list[dict], *, agent: str, after_message: str | None, nonce=None) -> bool:
     """Stay in the original channel or Discord thread. Never create a second destination on retry."""
     for index, f in enumerate(files):
-        content = f["content"].encode("utf-8") if isinstance(f["content"], str) else f["content"]
+        if "content_b64" in f:
+            content = base64.b64decode(f["content_b64"])
+        else:
+            content = f["content"].encode("utf-8") if isinstance(f["content"], str) else f["content"]
         key = f"{index}:{nonce}" if nonce else None
         if not post_file(channel_id, f["name"], content, agent=agent, reply_to=after_message, nonce=key):
             return False

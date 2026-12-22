@@ -34,7 +34,7 @@ see_when:
 
 See also [[datasift/features/market-research/index]], [[datasift/features/siftmap/index]], [[datasift/methodology-comps]], [[datasift/lead-management]], [[datasift/acquisitions]], [[datasift/dispositions]], [[datasift/closed-deal-alignment]], [[datasift/market-opportunity]].
 
-This page is the method. Product screens stay on the feature pages. Atlas runs a full market analysis from `playbooks/market-analysis.md`, calling `market_weather`, `property_counts`, `unique_buyers`, `value_band`, `demand_score`, `farm_rank`, `buy_box`, then `closed_deal_overlay` or `leads_overlay` when they share those lists. Use the matching skill when they ask for that piece. A single Market Finder or Sold Properties number can still come from the account. Do not invent a number the pull did not return.
+This page is the method. Product screens stay on the feature pages. Atlas runs a full market analysis in one `market_analysis` call (`playbooks/market-analysis.md`), which runs `market_weather`, `property_counts`, `value_band`, `unique_buyers`, `demand_score`, `farm_rank`, `buy_box`, then `closed_deal_overlay` or `leads_overlay` when they share those lists. Use the matching skill when they ask for one piece alone. A single Market Finder or Sold Properties number can still come from the account. Do not invent a number the pull did not return.
 
 The AI Operator Bootcamp market-analysis lessons are not in this vault yet. The method below is the current teaching from Market Finder, Sold Properties, SiftMap, Wednesday market analysis, closed-deal pipeline work, and the live operator asks. When those lesson transcripts land, this page gets updated. People can still ask the questions now.
 
@@ -44,7 +44,7 @@ Market analysis exists to put marketing budget where investor deals already move
 - **Markets first, lists second.** One county and one property type to a farm before stacking shiny lists.
 - **ZIPs, then neighborhoods.** A county median hides good pockets. Dead zones hide inside a good ZIP. Farm about five ZIPs, then the neighborhoods inside them.
 - **Unique buyers, not raw count.** One LLC closing many houses is a portfolio. Many unique investors means there are people to sell a contract to.
-- **Demand Score is density.** Unique investor buyers divided by property count, compared with the county. High Demand Score alone is not the farm. The farm also needs opportunity and the value band.
+- **Demand Score is density.** Unique investor buyers divided by property count, shown as a percent and compared with the county (`vs_county`). High Demand Score alone is not the farm. The farm also needs opportunity and the value band.
 - **Off-Market Investor Score is a county add-on.** When the county has it, count the 40-100 band and Sold Properties accuracy in that band. When it does not, say the add-on is off.
 - **Two exits.** Wholesale needs unique investor buyers. A flip or retail exit needs homes sold, days on market, and inventory that can move. Say both.
 - **Stay in the value band** unless they opt into a cheaper or luxury pocket. A high-activity ZIP below the band is a different play.

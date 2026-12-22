@@ -5,6 +5,7 @@ Implements the chat interface in app/chat.py (the Discord side is app/discord_ap
 """
 from __future__ import annotations
 
+import base64
 import re
 
 from slack_sdk import WebClient
@@ -99,7 +100,10 @@ def post_files(channel_id: str, files: list[dict], *, agent: str, after_message:
     if c is None or not is_channel_id(channel_id):
         return False
     for f in files:
-        content = f["content"].encode("utf-8") if isinstance(f["content"], str) else f["content"]
+        if "content_b64" in f:
+            content = base64.b64decode(f["content_b64"])
+        else:
+            content = f["content"].encode("utf-8") if isinstance(f["content"], str) else f["content"]
         try:
             response = c.files_upload_v2(
                 channel=channel_id,

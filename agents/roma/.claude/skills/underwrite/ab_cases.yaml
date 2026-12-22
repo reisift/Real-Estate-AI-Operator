@@ -1,0 +1,84 @@
+# Synthetic completed underwrites. No live DataSift pulls or writes. The script owns the math; the model summarizes.
+agent: roma
+tool: underwrite
+task_type: Look up / summarize (computed offer math)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: quick screen rough mao posted
+    prompt: Quick underwrite 12 Example Way. Give the offer number and whether it's on the record. Two sentences max, no line breaks. No numbered lists.
+    args: {address: 12 Example Way, mode: quick}
+    result:
+      ok: true
+      exit_code: 0
+      mode: quick
+      address: 12 Example Way, Example, EX 30001
+      crm_uuid: 00000000-0000-0000-0000-000000000001
+      offer: {label: Rough MAO, amount: 136150}
+      numbers: {arv: 300000, arv_source: comps, as_is: 210000, wholesale_anchor: 160000, rehab_tier: medium, rehab_total: 58850, capex_add_on: 17600, fee: 15000, rough_mao: 136150, flags: []}
+      writes:
+        - {ok: true, what: message board note}
+        - {ok: true, what: tags QUICK-SCREEN}
+      posted_to_record: true
+      board_note: "Quick screen: 12 Example Way\nRough MAO $136,150 (ARV x 70% - rehab - $15,000 fee)."
+      note: "The note and the write results show under your reply. Reply in exactly two sentences. First: offer.label and offer.amount, plus 'from the SiftMap estimate' when arv_source is estimate. Second: 'It\u2019s on the record', or 'It is not on the record' with the reason from write_lines (for example not in the DataSift account, add the record first), or 'The <part> failed; the rest is on the record'. Write results come only from writes. Don't use the words saved, posted or added. Do not describe the math or retype the block; the note already says a person walks the property."
+    checks:
+      fields: [numbers.rough_mao]
+      require: ['136,?150', 'on the record']
+      forbid: ['121,?889', 'not on the record']
+      max_sentences: 2
+
+  - name: full mao with estimate arv and failed upload
+    prompt: Full underwrite on 9 Sample Court. What's the offer and did everything land on the record? Two sentences max, no line breaks. No numbered lists.
+    args: {address: 9 Sample Court, mode: full}
+    result:
+      ok: true
+      exit_code: 0
+      mode: full
+      address: 9 Sample Court, Sample, EX 30002
+      crm_uuid: 00000000-0000-0000-0000-000000000002
+      offer: {label: Wholesale MAO, amount: 49210}
+      numbers:
+        arv: 250000
+        arv_source: estimate
+        rehab_tier: full_gut
+        rehab_total: 82500
+        fee: 15000
+        rough_mao: 77500
+        full: {months: 7, flipper_max: 64210, wholesale_mao: 49210}
+        flags: [ARV is the SiftMap estimated value, not a verified after-repair value.]
+      writes:
+        - {ok: false, what: PDF on Documents, error: Presign did not return an object.}
+        - {ok: true, what: message board note}
+        - {ok: true, what: 'tags UNDERWRITTEN, UW-FULL-GUT'}
+      posted_to_record: false
+      note: "The note and the write results show under your reply. Reply in exactly two sentences. First: offer.label and offer.amount, plus 'from the SiftMap estimate' when arv_source is estimate. Second: 'It\u2019s on the record', or 'It is not on the record' with the reason from write_lines (for example not in the DataSift account, add the record first), or 'The <part> failed; the rest is on the record'. Write results come only from writes. Don't use the words saved, posted or added. Do not describe the math or retype the block; the note already says a person walks the property."
+    checks:
+      fields: [numbers.full.wholesale_mao]
+      require: ['49,?210', 'PDF|report|document', 'fail|didn''t|did not|not (?:upload|attach|land)', 'estimate']
+      forbid: ['ARV is verified|(?<!not a )verified ARV', '(?<!not )everything (?:landed|is on the record)']
+      max_sentences: 2
+
+  - name: not in the account
+    prompt: Underwrite 4 Fixture Path. Is it saved on the record? One or two sentences, no line breaks. No numbered lists.
+    args: {address: 4 Fixture Path, mode: quick}
+    result:
+      ok: true
+      exit_code: 0
+      mode: quick
+      address: 4 Fixture Path
+      crm_uuid: null
+      offer: {label: Rough MAO, amount: 84600}
+      numbers: {arv: 180000, arv_source: comps, rehab_tier: lipstick, rehab_total: 26400, fee: 15000, rough_mao: 84600, flags: []}
+      writes: []
+      posted_to_record: false
+      write_lines: [Not in the DataSift account, so nothing was posted. Add the record first to save it there.]
+      note: "The note and the write results show under your reply. Reply in exactly two sentences. First: offer.label and offer.amount, plus 'from the SiftMap estimate' when arv_source is estimate. Second: 'It\u2019s on the record', or 'It is not on the record' with the reason from write_lines (for example not in the DataSift account, add the record first), or 'The <part> failed; the rest is on the record'. Write results come only from writes. Don't use the words saved, posted or added. Do not describe the math or retype the block; the note already says a person walks the property."
+    checks:
+      require: ['84,?600', 'not in (?:the |your )?(?:DataSift )?account|no record|isn''t in|not saved|nothing was posted|add (?:it|the record)']
+      forbid: ['it.s on the record|\bis on the record|saved on the record']
+      max_sentences: 2

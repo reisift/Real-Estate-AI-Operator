@@ -243,11 +243,23 @@ def _map_count(account: Account, county: str, state: str, types: list[str], *, z
     return int(total) if isinstance(total, int) else None
 
 
+_NO_SCORE_ADDON = re.compile(r"neither a standard DataFlik subscription|Off[ -]?Market Investor (?:AI )?Score", re.I)
+
+
 def sees_off_market_score(account: Account, county: str, state: str, types: list[str]) -> bool:
-    """True when this county has the Off-Market Investor Score add-on."""
+    """True when this county has the Off-Market Investor Score add-on.
+
+    Without the add-on the score filter is refused, and that is just "not unlocked": plain counts,
+    value band and the farm still run. Any other error is real and raises.
+    """
     plain = _map_count(account, county, state, types) or 0
-    any_score = _map_count(account, county, state, types, extra={"investor_off_market_score_min": 1}) or 0
-    perfect = _map_count(account, county, state, types, extra={"investor_off_market_score_min": 100}) or 0
+    try:
+        any_score = _map_count(account, county, state, types, extra={"investor_off_market_score_min": 1}) or 0
+        perfect = _map_count(account, county, state, types, extra={"investor_off_market_score_min": 100}) or 0
+    except CRMError as exc:
+        if _NO_SCORE_ADDON.search(str(exc)):
+            return False
+        raise
     if plain <= 0:
         return False
     if any_score <= 0:
@@ -323,8 +335,6 @@ def property_counts(account: Account, county: str, state: str, types: list[str],
             accuracy = sold_accuracy(account, name, state_code, types, zip_code=zip_code, neighborhood=neighborhood)
         except CRMError as exc:
             notes.append(f"Sold Properties score accuracy did not load: {exc}")
-    else:
-        notes.append("This county does not show Off-Market Investor Score on this account. No 40-100 count.")
     zip_rows = []
     asked = None
     parent_zip = None
@@ -814,6 +824,23 @@ def demand_score(account: Account, county: str, state: str, types: list[str], *,
     packet["demand"] = result
     save_packet(county, state, types, packet)
     return result
+
+
+def percent(ratio: float | None) -> str | None:
+    """Demand Score ratio as the percent shown to people: 0.00298 -> '0.30%'. The math stays on the ratio."""
+    return None if ratio is None else f"{ratio * 100:.2f}%"
+
+
+def as_percent(result: dict) -> dict:
+    """Copy of a Demand Score result with every score as a percent string. The cached packet keeps ratios."""
+    out = dict(result)
+    if "county_demand_score" in out:
+        out["county_demand_score"] = percent(out["county_demand_score"])
+    for key in ("zips", "neighborhoods", "farm", "refused"):
+        if isinstance(out.get(key), list):
+            out[key] = [{**row, "demand_score": percent(row.get("demand_score"))} if "demand_score" in row else row
+                        for row in out[key]]
+    return out
 
 
 def farm_rank(account: Account, county: str, state: str, types: list[str], *, spend_usage: bool = True,

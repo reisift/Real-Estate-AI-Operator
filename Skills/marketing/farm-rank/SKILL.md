@@ -2,7 +2,7 @@
 name: farm-rank
 description: "Rank farm ZIPs that have high demand, high opportunity, and sit inside the value band. Refuse a high-demand ZIP with no opportunity or outside the band."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-21: 83.7% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.003183333 → $0.000519777).
+# A/B result 2026-12-21: 82.2% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.003138667 → $0.000559428).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:meta/muse-ember-1.1

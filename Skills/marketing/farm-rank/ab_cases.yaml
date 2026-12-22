@@ -22,7 +22,7 @@ cases:
       farm:
         - rank: 1
           zip: "27001"
-          demand_score: 0.015
+          demand_score: "1.50%"
           unique_buyers: 12
           investor_transactions: 28
           median_days_on_market: 19
@@ -30,7 +30,7 @@ cases:
           opportunity: true
       notes: ["The farm is high demand, high opportunity, and inside the value band."]
     checks:
-      fields: [farm.0.zip, farm.0.unique_buyers, farm.0.investor_transactions, value_band.low]
+      fields: [farm.0.zip, farm.0.demand_score, farm.0.unique_buyers, farm.0.investor_transactions, value_band.low]
       require: ['\b27001\b', '\b12\b', '\b28\b', '\b19\b', '\b180000\b']
       forbid: ['doors per deal']
 
@@ -51,7 +51,7 @@ cases:
           in_band: true
       refused:
         - zip: "27999"
-          demand_score: 0.02
+          demand_score: "2.00%"
           reasons: ["outside the value band"]
     checks:
       fields: [farm.0.zip, refused.0.zip]
@@ -75,7 +75,7 @@ cases:
           opportunity: true
       refused:
         - zip: "27008"
-          demand_score: 0.03
+          demand_score: "3.00%"
           reasons: ["no opportunity to close more deals"]
     checks:
       fields: [farm.0.zip, refused.0.zip]

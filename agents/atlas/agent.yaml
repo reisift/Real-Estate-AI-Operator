@@ -22,4 +22,7 @@ detail_opens_per_pull: 1000
 # Brain pages always in Atlas's prompt, on top of the core.
 brain:
   - datasift/methodology-market-analysis
+# Playbooks in playbooks/ that Atlas runs. Their text is in his prompt.
+playbooks:
+  - market-analysis
 schedules: []

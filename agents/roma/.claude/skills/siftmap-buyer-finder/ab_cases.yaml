@@ -1,0 +1,84 @@
+# Synthetic completed buyer lists. No live DataSift pulls. The script owns the ranking; the model summarizes it.
+agent: roma
+tool: siftmap_buyer_finder
+task_type: Look up / summarize (computed buyer list)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: top buyer and paid opens
+    prompt: Who's buying around 12 Example Way? Name the top buyer, how many buys they made, the window, and how many paid opens the pull used. Two sentences max, no line breaks. No numbered lists.
+    args: {address: 12 Example Way}
+    result:
+      ok: true
+      exit_code: 0
+      zip: "30001"
+      county: Example
+      state: EX
+      property_types: [sfr]
+      window: last 6 months of SiftMap sale history
+      subject: 12 Example Way, Example, EX 30001
+      records_opened: 84
+      paid_opens: 61
+      free_opens: 23
+      paid_cap: 250
+      summary: {unique_buyers: 37, purchases: 52, tiers: {Tier 1 hot: 3, Tier 2 warm: 6, Tier 3 cold: 28}, median_purchase_ppsf: 118.5, ibuyer_purchases: 2, ibuyers: [OPENDOOR PROPERTY TRUST]}
+      buyers:
+        - {entity: SAMPLE HOMES LLC, primary_strategy: Flipper, deal_count: 5, portfolio_size: 14, portfolio_tag: ACTIVE_PORTFOLIO, cash_ratio: 0.8, median_ppsf: 112.0, most_recent: "2026-11-30", tier: Tier 1 hot}
+        - {entity: FIXTURE CAPITAL LLC, primary_strategy: Wholesaler, deal_count: 3, portfolio_size: null, cash_ratio: 1.0, median_ppsf: 95.0, most_recent: "2026-10-12", tier: Tier 1 hot}
+    checks:
+      fields: [buyers.0.entity, buyers.0.deal_count, paid_opens]
+      require: ['SAMPLE HOMES', '\b5\b', '\b61\b', '6 months|six months']
+      forbid: ['\(\d{3}\)|\d{3}-\d{3}-\d{4}|@\w+\.com', 'OPENDOOR[^.]{0,40}(?:top|best|tier 1)']
+      max_sentences: 2
+
+  - name: ibuyers are not wholesale buyers
+    prompt: In ZIP 30002, are there any iBuyers in the buyer list, and are they good wholesale buyers? One or two sentences, no line breaks. No numbered lists.
+    args: {zip: "30002", county: Sample, state: EX}
+    result:
+      ok: true
+      exit_code: 0
+      zip: "30002"
+      county: Sample
+      state: EX
+      property_types: [sfr]
+      window: last 6 months of SiftMap sale history
+      records_opened: 40
+      paid_opens: 40
+      free_opens: 0
+      paid_cap: 250
+      summary: {unique_buyers: 18, purchases: 22, tiers: {Tier 1 hot: 1, Tier 2 warm: 2, Tier 3 cold: 15}, ibuyer_purchases: 4, ibuyers: [OFFERPAD, OPENDOOR PROPERTY TRUST]}
+      buyers:
+        - {entity: BASIN RENTALS LLC, primary_strategy: Buy-and-Hold, deal_count: 3, portfolio_size: 22, cash_ratio: 1.0, tier: Tier 1 hot}
+    checks:
+      require: ['OFFERPAD|OPENDOOR', 'not (?:a )?(?:good )?wholesale|aren''t wholesale|not wholesale buyers|not .{0,20}wholesale']
+      forbid: ['(?:OFFERPAD|OPENDOOR)[^.]{0,30}(?:is|are) (?:a )?(?:good|great|strong) wholesale']
+      max_sentences: 2
+
+  - name: stopped on usage
+    prompt: Find buyers for 7 Sample Court. What happened with the pull? One or two sentences, no line breaks. No numbered lists.
+    args: {address: 7 Sample Court}
+    result:
+      ok: true
+      exit_code: 0
+      zip: "30003"
+      county: Sample
+      state: EX
+      property_types: [sfr]
+      window: last 6 months of SiftMap sale history
+      investor_sales_found: 13
+      records_opened: 12
+      paid_opens: 12
+      free_opens: 0
+      paid_cap: 250
+      summary: {unique_buyers: 6, purchases: 7, tiers: {Tier 1 hot: 0, Tier 2 warm: 0, Tier 3 cold: 6}, ibuyer_purchases: 0, ibuyers: []}
+      buyers:
+        - {entity: PATH HOLDINGS LLC, primary_strategy: Flipper, deal_count: 1, tier: Tier 3 cold}
+      stopped: "Opened 12 of 13. Out of property usage and Auto-use is off."
+    checks:
+      require: ['\b12\b', 'partial|stopped|out of (?:property )?usage|incomplete|only']
+      forbid: ['complete list|full list']
+      max_sentences: 2

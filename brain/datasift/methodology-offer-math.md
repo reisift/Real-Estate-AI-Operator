@@ -47,4 +47,5 @@ Underwrite to **your** standards even when competing offers look hotter; then de
 ## Live skills
 - Comps → Roma `real-estate-comping` ([[datasift/methodology-comps]])
 - Rehab → Roma `rehab-estimator` ([[datasift/methodology-rehab]])
-- Full offer package (when wired) → underwrite playbook chaining those skills
+- Quick screen or full offer package → Roma `underwrite` (the underwrite playbook: comps, rehab, this math, buyers and PDF on full)
+- Buyers → Roma `siftmap-buyer-finder`

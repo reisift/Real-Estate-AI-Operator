@@ -116,6 +116,9 @@ _OUTCOME = {
     "move-card": "moving the card",
     "real_estate_comping": "comps",
     "rehab_estimator": "the rehab estimate",
+    "underwrite": "the underwrite",
+    "siftmap_buyer_finder": "the buyer list",
+    "market_analysis": "the market analysis",
 }
 
 _LONG_READS = {"market-finder", "sold-properties", "map-search", "map-find"}
@@ -189,6 +192,8 @@ def scoped_args(tool: skills.Tool, args: dict, *, delegated: bool) -> dict:
             raise ValueError("Only named read inputs are allowed. No permission overrides.")
     elif tool.name in _ESTIMATES:
         args.update(post_note=False, commit_note=False, commit_map=False)
+    elif tool.name in {"siftmap_buyer_finder", "market_analysis"}:
+        args["spend_usage"] = False
     elif tool.name not in {
         "doors_to_deal", "lead_management_kpi_qa", "datasift_record_lookup",
         "market_weather", "property_counts", "value_band", "buy_box", "leads_overlay",
@@ -200,13 +205,69 @@ def scoped_args(tool: skills.Tool, args: dict, *, delegated: bool) -> dict:
     if tool.name == "datasift_record_lookup" and not (args.get("address") or args.get("uuid")):
         raise ValueError("Missing address or record ID for the lookup.")
     if tool.name in {
-        "doors_to_deal", "market_weather", "property_counts", "unique_buyers",
+        "doors_to_deal", "market_weather", "property_counts", "unique_buyers", "market_analysis",
         "value_band", "demand_score", "farm_rank", "buy_box", "closed_deal_overlay", "leads_overlay",
     } and not (args.get("county") and args.get("state")):
         raise ValueError("Missing county or state for this assignment.")
     for field in tool.schema.get("input_schema", {}).get("required", []):
         if not args.get(field):
             raise ValueError(f"Missing {field} for {tool.name}.")
+    return args
+
+
+_DIRECT = {
+    "underwrite": re.compile(r"\bunderwrit\w*|\boffer package\b|\bquick screen\b"),
+    "siftmap_buyer_finder": re.compile(
+        r"\bbuyers? (?:list|finder)\b|\bcash buyers?\b|\bfind (?:me |the |some )?buyers?\b"
+        r"|\bwho(?:'s| is| are)? (?:buying|the buyers?)\b|\bbuyers? (?:for|around|near|in)\b"
+    ),
+    "market_analysis": re.compile(
+        r"\bmarket (?:analysis|research)\b|\bbest zips?\b|\bbest zip codes?\b"
+        r"|\banalyze (?:the )?(?:market|county)\b|\bwhere (?:should|do) we market\b"
+    ),
+}
+_NO_WRITE = re.compile(
+    r"\b(?:don't|dont|do not|no|without|never|skip)\b[^.!?;]{0,30}\b(?:post|tag|upload|pdf|board|record|writ\w*|save)\b"
+    r"|\b(?:preview|dry run|just show|only show|show me first)\b"
+)
+_NO_SPEND = re.compile(
+    r"\b(?:don't|dont|do not|no|without|never|avoid)\b[^.!?;]{0,40}\b(?:spend\w*|usage|credits?|paid|charg\w*)\b"
+    r"|\bfree (?:records?|opens?|reads?) only\b"
+)
+
+
+def direct_grants(payload: dict, args: dict, tool_name: str) -> list[str]:
+    """Underwrite and buyer finder: the operator asking for it in their own words is the approval.
+
+    Underwrite gets usage and the record write (note, tags, PDF) unless they hold one back.
+    The buyer finder gets paid opens. A teammate's request or a rerun grants nothing.
+    """
+    pattern = _DIRECT.get(tool_name)
+    if pattern is None or not payload.get("operator_id") or any(payload.get(k) for k in (
+        "internal", "delegated", "handed_off_by", "rerun", "correction", "practice_id",
+    )):
+        return []
+    text = " ".join(str(payload.get("text") or "").replace("’", "'").casefold().split())
+    if not pattern.search(text) or re.search(r"\b(?:how (?:do|does|would|could)|what happens|explain|(?<!where )should we)\b", text):
+        return []
+    grants = [] if _NO_SPEND.search(text) else ["commit_map"]
+    if tool_name == "underwrite":
+        street = re.match(r"\s*(\d+\w*)\s+(\w+)", str(args.get("address") or "").casefold())
+        if not street or not re.search(rf"\b{re.escape(street[1])}\s+{re.escape(street[2])}", text):
+            return []
+        if "commit_map" not in grants:
+            return []
+        if not _NO_WRITE.search(text):
+            grants.append("post")
+    return grants
+
+
+def apply_direct(tool_name: str, args: dict, grants) -> dict:
+    """Grants replace whatever the model put in post / spend_usage."""
+    args = dict(args)
+    args["spend_usage"] = "commit_map" in grants
+    if tool_name == "underwrite":
+        args["post"] = "post" in grants
     return args
 
 
@@ -238,7 +299,11 @@ def approvals(payload: dict, args: dict, tool_name: str) -> list[str]:
 
 def branch(agent: Agent, tool: skills.Tool, args: dict, ask: str, *, delegated=False, expected="", operator=None) -> dict:
     inputs = scoped_args(tool, args, delegated=delegated)
-    grants = approvals(operator or {}, inputs, tool.name) if tool.name in _ESTIMATES and not delegated else []
+    grants = []
+    if tool.name in _ESTIMATES and not delegated:
+        grants = approvals(operator or {}, inputs, tool.name)
+    elif tool.name in _DIRECT and not delegated:
+        grants = direct_grants(operator or {}, inputs, tool.name)
     # Never replay an estimate, reported write or metered detail after a lost worker.
     safe = tool.name in {"datasift_record_lookup", "doors_to_deal"} or (
         tool.name == "datasift_account" and inputs.get("action") in _READS
@@ -392,6 +457,12 @@ def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
             args.update(post_note=False, commit_note=False)
         if args.get("commit_map") and "commit_map" not in grants:
             return {"ok": False, "source": tool_name, "error": "No direct property usage approval for this address."}
+    if tool_name in _DIRECT:
+        request = {"operator_id": payload.get("operator_id"), "text": payload.get("text"), "delegated": delegated}
+        grants = set(payload.get("approvals") or []) & set(direct_grants(request, args, tool_name))
+        args = apply_direct(tool_name, args, grants)
+        if tool_name == "underwrite" and "commit_map" not in grants:
+            return {"ok": False, "source": tool_name, "error": "Underwrite runs only on the operator's own request naming the address."}
     label = outcome_label(tool, args)
     attachments: list[dict] = []
     out, is_error = skills.run_tool(tool, args, attachments, private=delegated)

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import batch, brain, chat, config, datasets, jobs, llm, objectives, privacy, scope, skills, spend, timings
 from .hello import CHAIN
-from .registry import Agent
+from .registry import Agent, playbook_path
 
 
 @dataclass
@@ -571,6 +571,12 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
             args.update(post_note=False, commit_note=False)
         if args.get("commit_map") and "commit_map" not in grants:
             return "Opening property detail needs the operator's explicit usage approval for this address."
+    if tool.name in jobs._DIRECT:
+        grants = [] if managed else jobs.direct_grants(_direct_operator(payload, tool.name, heard, prior), args, tool.name)
+        args.update(jobs.apply_direct(tool.name, args, grants))
+        if tool.name == "underwrite" and "commit_map" not in grants:
+            return ("Underwrite runs only when the operator asks for it in their own words and names the address. "
+                    "Ask them to confirm the address, or run comps or rehab alone.")
     if tool.skill:
         try:
             jobs.scoped_args(tool, args, delegated=bool(
@@ -868,7 +874,8 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                 else:
                     private_read = read_batch and (tool.name == "datasift_account" or tool.name in _BOARD_NOTE_TOOLS)
                     owner_detail = owner_map_detail(payload, heard, prior, str(inp.get("action") or ""))
-                    job = jobs.branch(agent, tool, inp, heard, operator=payload, delegated=bool(
+                    operator = _direct_operator(payload, tool.name, heard, prior)
+                    job = jobs.branch(agent, tool, inp, operator.get("text") or heard, operator=operator, delegated=bool(
                         (private_read or payload.get("internal") or payload.get("delegated")) and not owner_detail
                     ))
                     pending = job["retry_key"]
@@ -1033,10 +1040,7 @@ _MARKET_EXECUTE = re.compile(
     r"|\bwhere (?:should|do) we market\b",
     re.I,
 )
-_PLAYBOOK_SKILLS = {
-    "market-weather", "property-counts", "unique-buyers", "value-band",
-    "demand-score", "farm-rank", "buy-box",
-}
+_PLAYBOOK_SKILLS = {"market-analysis"}
 _COMPS_EXECUTE = re.compile(
     r"\b(?:check|pull|run|execute|do|get|build|give)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+|that\s+|this\s+|another\s+)?"
     r"(?:comps?|comping|arv)\b"
@@ -1110,12 +1114,22 @@ _SKILL_NAMED = {
     "value-band": re.compile(r"value\s+band|middle\s+80", re.I),
     "demand-score": re.compile(r"demand\s+score", re.I),
     "farm-rank": re.compile(r"farm\s+rank|rank\s+(?:the\s+)?farm", re.I),
+    "market-analysis": re.compile(
+        r"market\s+(?:analysis|research)|best\s+zip|analyze\s+(?:the\s+)?(?:market|county)|where\s+(?:should|do)\s+we\s+market",
+        re.I,
+    ),
     "buy-box": re.compile(r"buy\s+box", re.I),
     "closed-deal-overlay": re.compile(r"closed[- ]deal|overlay.{0,20}(?:deals?|closings?)", re.I),
     "leads-overlay": re.compile(r"leads?\s+overlay|overlay.{0,20}leads?|rank.{0,20}leads?", re.I),
     "real-estate-comping": re.compile(r"\b(?:comps?|comping|arv)\b", re.I),
     "rehab-estimator": re.compile(r"\brehab\b", re.I),
     "lead-management-kpi-qa": re.compile(r"\b(?:kpi|lead\s+management)\b", re.I),
+    "underwrite": re.compile(r"\bunderwrit\w*|\boffer\s+package\b|\bquick\s+screen\b", re.I),
+    "siftmap-buyer-finder": re.compile(
+        r"\bbuyers?\s+(?:list|finder)\b|\bcash\s+buyers?\b|\bfind\s+(?:me\s+|the\s+|some\s+)?buyers?\b"
+        r"|\bwho(?:'s|\s+is|\s+are)?\s+(?:buying|the\s+buyers?)\b|\bbuyers?\s+(?:for|around|near|in)\b",
+        re.I,
+    ),
 }
 _SKILL_RUN = re.compile(
     r"\b("
@@ -1310,6 +1324,36 @@ _DATA_FOLLOW = re.compile(
 )
 
 
+def _type_answer(heard, question):
+    """'Single family' or 'yes' answers the property-type question we just asked."""
+    if "?" not in question or not re.search(r"\b(?:single[- ]family|property type|type|land|condos?)\b", question, re.I):
+        return False
+    if re.search(r"\b(?:no|not|don't|never|stop|wait|cancel|later)\b(?!\s+(?:land|condos?))", heard, re.I):
+        return False
+    return len(heard.strip()) <= 80 and "?" not in heard
+
+
+def _answered_request(heard: str, prior: str) -> str:
+    """The operator request a short answer completes: our last line asked them one question."""
+    before, _, last = (prior or "").rpartition("You: ")
+    request = before.rsplit("Operator: ", 1)[-1].strip()
+    if not before or "?" not in last or "Operator: " in last or "?" in heard:
+        return ""
+    if _location_answer(heard, last) or _type_answer(heard, last) or _GO_AHEAD.fullmatch(heard.strip()):
+        return request
+    return ""
+
+
+def _direct_operator(payload: dict, tool_name: str, heard: str, prior: str) -> dict:
+    """A market analysis asked for, then a county or type answer, is one request for approval purposes."""
+    if tool_name != "market_analysis":
+        return payload
+    request = _answered_request(heard, prior)
+    if not request or not jobs._DIRECT["market_analysis"].search(" ".join(request.casefold().split())):
+        return payload
+    return {**payload, "text": f"{request} {heard}"}
+
+
 def _location_answer(heard, question):
     """A bare 'Wake' or 'NC' can supply the place we just requested, not authorize new work."""
     if "?" not in question or not re.search(r"\b(?:county|state|neighborhood|zip)\b", question, re.I):
@@ -1394,10 +1438,10 @@ def skill_was_requested(heard: str, skill: str = "", *, prior: str = "") -> bool
                 return True
             if not _wondering(heard) and "?" not in heard:
                 if skill in (
-                    "doors-to-deal", "market-weather", "property-counts",
+                    "doors-to-deal", "market-weather", "property-counts", "market-analysis",
                     "unique-buyers", "value-band", "demand-score", "farm-rank", "buy-box",
                     "closed-deal-overlay", "leads-overlay",
-                ) and _location_answer(heard, last):
+                ) and (_location_answer(heard, last) or _type_answer(heard, last)):
                     return True
                 if re.search(r"\b(address|property)\b", last, re.I) and _RECORD_ASK.search(heard):
                     return True
@@ -1571,7 +1615,29 @@ def _shared_context(agent: Agent | None = None, extra: tuple[str, ...] = ()) -> 
     lane = brain.render_lane(_lane(agent, extra))
     if lane:
         parts.append("# Your lane pages (brain)\n\n" + lane)
+    books = _playbooks(agent)
+    if books:
+        parts.append(books)
     return parts
+
+
+def _playbooks(agent: Agent | None) -> str:
+    """Playbooks this agent owns. A playbook ask follows its Order; a single-piece ask runs that skill alone."""
+    if not agent:
+        return ""
+    pages = []
+    for name in agent.playbooks:
+        text = _read(playbook_path(name))
+        if text:
+            pages.append(f"## playbooks/{name}.md\n\n{text}")
+    if not pages:
+        return ""
+    return (
+        "# Your playbooks\n\n"
+        "When the operator asks for a whole playbook, run its steps in its order and reply the way it says. "
+        "When they ask for one piece, run that one skill. Never say a step ran when its tool did not.\n\n"
+        + "\n\n".join(pages)
+    )
 
 
 def _earlier_lines(agent: Agent, payload: dict) -> str:

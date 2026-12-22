@@ -26,6 +26,7 @@ class Agent:
     skills_path: Path | None = None  # override for A/B tests run before a skill is installed
     schedules: list[dict] = field(default_factory=list)  # see app/scheduler.py
     brain: list[str] = field(default_factory=list)  # lane pages always in this agent's prompt
+    playbooks: list[str] = field(default_factory=list)  # playbooks/<name>.md this agent runs
 
     @property
     def label(self) -> str:
@@ -82,7 +83,16 @@ def _load_one(folder: Path) -> Agent | None:
         next_teammate=data.get("next_teammate"),
         schedules=list(data.get("schedules") or []),
         brain=[str(page) for page in data.get("brain") or []],
+        playbooks=[str(name) for name in data.get("playbooks") or []],
     )
+
+
+def playbook_path(name: str) -> Path:
+    return config.REPO_ROOT / "playbooks" / f"{name.removesuffix('.md')}.md"
+
+
+def missing_playbooks(agent: Agent) -> list[str]:
+    return [name for name in agent.playbooks if not playbook_path(name).is_file()]
 
 
 def load_agents() -> dict[str, Agent]:

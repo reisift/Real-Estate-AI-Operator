@@ -16,7 +16,7 @@ for _parent in SKILL.parents:
         break
 
 from datasift_account import Account, CRMError, DataSiftAuthError  # noqa: E402
-from market_packet import DETAIL_CAP, demand_score, fail, need_type  # noqa: E402
+from market_packet import DETAIL_CAP, as_percent, demand_score, fail, need_type  # noqa: E402
 
 
 def digest(result: dict) -> str:
@@ -50,7 +50,7 @@ def run_safely(county: str = "", state: str = "", property_type: str = "", spend
         return types
     try:
         result = demand_score(Account(), county, state, types, spend_usage=spend_usage, detail_cap=detail_cap)
-        out = {"ok": True, "exit_code": 0, **result}
+        out = {"ok": True, "exit_code": 0, **as_percent(result)}
         out["digest"] = digest(out)
         return out
     except (CRMError, DataSiftAuthError, KeyError, TypeError, ValueError) as exc:

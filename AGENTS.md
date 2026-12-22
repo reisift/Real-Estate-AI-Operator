@@ -26,10 +26,10 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 
 | Employee | Role | Live skills |
 |----------|------|-------------|
-| **Atlas** | Market cartographer | `market-weather`, `property-counts`, `unique-buyers`, `value-band`, `demand-score`, `farm-rank`, `buy-box`, `closed-deal-overlay`, `leads-overlay`, and `doors-to-deal` (on request only); shared `datasift-account` |
+| **Atlas** | Market cartographer | `market-weather`, `property-counts`, `unique-buyers`, `value-band`, `demand-score`, `farm-rank`, `buy-box`, `closed-deal-overlay`, `leads-overlay`, `market-analysis` (runs `playbooks/market-analysis.md`), and `doors-to-deal` (on request only); shared `datasift-account` |
 | **Diggs** | OSINT investigator / PI | `datasift-record-lookup`; shared `datasift-account` |
 | **Reed** | Prospecting conversations | shared `datasift-account` (read notes for practice); no SMS/dialer |
-| **Roma** | Lead manager’s assistant / auditor | `lead-management-kpi-qa` (8:54 AM ET → `#roma`); `real-estate-comping`; `rehab-estimator`; shared `datasift-account` |
+| **Roma** | Lead manager’s assistant / auditor | `lead-management-kpi-qa` (8:54 AM ET → `#roma`); `real-estate-comping`; `rehab-estimator`; `siftmap-buyer-finder`; `underwrite` (runs `playbooks/underwrite.md`); shared `datasift-account` |
 | **Quinn** | Systems architect | shared `datasift-account` |
 
 - Chat: **Discord first**, Slack second (`CHAT_PLATFORM`; rooms in `channels.yaml`).

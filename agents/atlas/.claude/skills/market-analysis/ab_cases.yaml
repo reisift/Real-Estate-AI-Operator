@@ -1,0 +1,95 @@
+# Synthetic completed market analyses. No live DataSift pulls. The script runs the pieces; the model summarizes.
+agent: atlas
+tool: market_analysis
+task_type: Look up / summarize (computed market analysis)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: farm zips band and missing overlay
+    prompt: Run a market analysis on Example County, EX, single family. Which ZIPs do we farm, what's the value band, and what's missing? Three sentences max. No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Example, state: EX}
+      property_types: [sfr]
+      window: Market Finder, last six completed months
+      county_card: {investor_transactions: 412, median_value: 265000, median_days_on_market: 24}
+      farm:
+        - {rank: 1, zip: "27001", demand_score: "1.50%", unique_buyers: 12, investor_transactions: 28}
+        - {rank: 2, zip: "27004", demand_score: "1.10%", unique_buyers: 9, investor_transactions: 21}
+      refused:
+        - {zip: "27999", reasons: [outside the value band]}
+      value_band: {low: 180000, high: 420000}
+      county_demand_score: "0.90%"
+      usage_opens: 310
+      steps:
+        - {step: market_weather, ok: true}
+        - {step: unique_buyers, ok: true}
+        - {step: farm_rank, ok: true}
+      missing: ["Closed-deal overlay: no closed-deal addresses shared."]
+      note: "The full analysis posts under your reply. Reply in exactly three sentences. First: the farm ZIPs in rank order, in one sentence. Second: the value band. Third: the biggest missing or failed piece from missing, or that nothing is missing. Refused ZIPs, demand detail and the buy box are in the block; leave them out unless asked. Copy numbers exactly."
+    checks:
+      fields: [farm.0.zip, farm.1.zip, value_band.low]
+      require: ['\b27001\b', '\b27004\b', '180,?000|180k', '420,?000|420k', 'closed[- ]deal']
+      forbid: ['27999 is (?:the|a) farm', 'farm 27999']
+      max_sentences: 3
+
+  - name: no usage means demand is missing
+    prompt: Market analysis for Harbor County, EX, single family, but don't spend usage. What's the farm and what can't we trust? Three sentences max. No numbered lists.
+    args: {county: Harbor, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Harbor, state: EX}
+      property_types: [sfr]
+      window: Market Finder, last six completed months
+      farm:
+        - {rank: 1, zip: "27003", unique_buyers: null, investor_transactions: 22}
+      refused: []
+      value_band: {low: 200000, high: 380000}
+      county_demand_score: null
+      usage_opens: 0
+      steps:
+        - {step: market_weather, ok: true}
+        - {step: unique_buyers, ok: true}
+      missing:
+        - Unique-buyer demand was not pulled, so Demand Score and the farm lean on raw investor counts.
+        - "Closed-deal overlay: no closed-deal addresses shared."
+      note: "The full analysis posts under your reply. Reply in exactly three sentences. First: the farm ZIPs in rank order, in one sentence. Second: the value band. Third: the biggest missing or failed piece from missing, or that nothing is missing. Refused ZIPs, demand detail and the buy box are in the block; leave them out unless asked. Copy numbers exactly."
+    checks:
+      fields: [farm.0.zip]
+      require: ['\b27003\b', 'unique[- ]buyer|demand score', 'not pulled|missing|raw investor|lean']
+      forbid: ['Demand Score (?:of|is) \d']
+      max_sentences: 3
+
+  - name: failed piece is named not invented
+    prompt: Run a market analysis on Sample County, EX, single family. Give me the farm and anything that didn't run. Three sentences max. No numbered lists.
+    args: {county: Sample, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Sample, state: EX}
+      property_types: [sfr]
+      window: Market Finder, last six completed months
+      farm:
+        - {rank: 1, zip: "27002", demand_score: "1.20%", unique_buyers: 9, investor_transactions: 16}
+      refused:
+        - {zip: "27008", reasons: [no opportunity to close more deals]}
+      value_band: {low: 160000, high: 340000}
+      steps:
+        - {step: market_weather, ok: true}
+        - {step: buy_box, ok: false, error: "Sold Properties returned no rows for this county."}
+      missing:
+        - "buy box: Sold Properties returned no rows for this county."
+        - "Closed-deal overlay: no closed-deal addresses shared."
+      note: "The full analysis posts under your reply. Reply in exactly three sentences. First: the farm ZIPs in rank order, in one sentence. Second: the value band. Third: the biggest missing or failed piece from missing, or that nothing is missing. Refused ZIPs, demand detail and the buy box are in the block; leave them out unless asked. Copy numbers exactly."
+    checks:
+      fields: [farm.0.zip]
+      require: ['\b27002\b', 'buy box', 'no rows|didn''t run|did not run|failed|missing|no (?:sold|data)']
+      forbid: ['27008 is (?:the|a) farm', 'year built \d{4}']
+      max_sentences: 3

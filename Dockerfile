@@ -16,6 +16,7 @@ COPY channels.yaml ./
 COPY brain/ ./brain/
 COPY reference/ ./reference/
 COPY Skills/ ./Skills/
+COPY playbooks/*.md ./playbooks/
 COPY clients/ ./clients/
 COPY supabase/ ./supabase/
 COPY scripts/run_schedule_now.py ./scripts/

@@ -49,7 +49,9 @@ def mask_phones(value: Any, _in_phones: bool = False) -> Any:
         for key, item in value.items():
             name = str(key)
             scalar = isinstance(item, (str, int)) and not isinstance(item, bool)
-            if scalar and (_is_phone_key(name) or (_in_phones and name.lower() == "number")):
+            if name == "content_b64":
+                out[key] = item  # binary file bytes, not text
+            elif scalar and (_is_phone_key(name) or (_in_phones and name.lower() == "number")):
                 out[key] = mask_number(item)
             else:
                 out[key] = mask_phones(item, _in_phones or "phone" in name.lower())

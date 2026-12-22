@@ -2240,6 +2240,13 @@ class Account:
         got = self._call("POST", "/properties/search/", body=body, base="map")
         return {"total": got.get("total_results") if isinstance(got, dict) else None, "rows": _rows(got)}
 
+    def mark_fetched(self, rows: list[dict]) -> None:
+        """Search rows the server marked opened this period cost nothing to open again under a detail budget."""
+        for row in rows or ():
+            number = _int(row.get("id") or row.get("dataflik_id")) if isinstance(row, dict) else None
+            if number and row.get("fetched_this_period") is True:
+                self._already_fetched.add(number)
+
     def _map_rows(self, query: dict, limit: Any, offset: Any) -> dict:
         body = self._map_body(query)
         body.update(size=max(1, min(_int(limit) or 10, 25)), result_index=max(1, (_int(offset) or 0) + 1))

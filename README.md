@@ -9,10 +9,10 @@ Text chat is the required path. **Voice is optional**, and today it is a Discord
 | **Atlas** | Market analysis (weather, counts, unique buyers, value band, Demand Score, farm rank, buy box, closed-deal and leads overlays), SiftMap, and `doors-to-deal` on request. |
 | **Diggs** | Research. Live: `datasift-record-lookup` (read-only property record). |
 | **Reed** | Prospecting conversations and practice, in text or by invitation in Discord voice. |
-| **Roma** | Comps, rehab and `lead-management-kpi-qa` every morning at 8:54 AM ET in `#roma`. |
+| **Roma** | Comps, rehab, buyer lists, quick and full underwrites, and `lead-management-kpi-qa` every morning at 8:54 AM ET in `#roma`. |
 | **Quinn** | Systems design and account workflows. |
 
-**Claude Sonnet 5.5** handles conversation, coordination and fallback. ElevenLabs handles speech. A skill's A/B winner can write its text or scheduled summary ([`reference/models.md`](reference/models.md)). Every employee has shared DataSift reads and previews. Shared access cannot commit a CRM change. Only Roma's installed comps and rehab skills can post their own generated reports, on a direct request for that skill and property. Delegating work doesn't grant write or spending permission.
+**Claude Sonnet 5.5** handles conversation, coordination and fallback. ElevenLabs handles speech. A skill's A/B winner can write its text or scheduled summary ([`reference/models.md`](reference/models.md)). Every employee has shared DataSift reads and previews. Shared access cannot commit a CRM change. Only Roma's installed comps, rehab and underwrite skills can post their own generated reports, on a direct request for that skill and property. Delegating work doesn't grant write or spending permission.
 
 **Layers:** agent → skill → Python script. Bolt-on **apps** (SMS, scrapers) are separate machines, not skills. Full map: [`guides/HOW_THE_PIECES_FIT.md`](guides/HOW_THE_PIECES_FIT.md). Skills are **DataSift-first** — optional vendor APIs are documented in the skill, not required to run.
 

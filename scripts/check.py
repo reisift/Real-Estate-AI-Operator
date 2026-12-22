@@ -251,10 +251,15 @@ def check_routing() -> None:
     if "type: help-article" in rendered:
         problem("a help article is in every prompt; library pages should open only when needed")
     from app.registry import load_agents as _load_agents
+    from app.registry import missing_playbooks
 
     for _agent in _load_agents().values():
         for _page in brain.missing_lane_pages(_agent.brain):
             problem(f"agents/{_agent.name}/agent.yaml: brain page {_page!r} does not exist")
+        for _book in missing_playbooks(_agent):
+            problem(f"agents/{_agent.name}/agent.yaml: playbook {_book!r} is not in playbooks/")
+    if "COPY playbooks/" not in (REPO / "Dockerfile").read_text(encoding="utf-8"):
+        problem("Dockerfile must copy playbooks/; agents carry their playbooks in the prompt")
     _roma = _load_agents().get("roma")
     if _roma and "## datasift/methodology-comps.md" not in brain.render_lane(_roma.brain):
         problem("Roma's lane should carry datasift/methodology-comps.md; she runs comps")
@@ -1116,8 +1121,10 @@ def check_voice() -> None:
         problem("app/runner.py: run it after naming doors to deal should execute that skill")
     if skill_was_requested("what do you think about the Citrus County market", "farm-rank"):
         problem("app/runner.py: a market opinion should not run farm rank")
-    if not skill_was_requested("run a market analysis for Wake County", "farm-rank"):
-        problem("app/runner.py: a market analysis should run the farm-rank piece")
+    if not skill_was_requested("run a market analysis for Wake County", "market-analysis"):
+        problem("app/runner.py: a market analysis should run the market-analysis skill")
+    if skill_was_requested("run a market analysis for Wake County", "farm-rank"):
+        problem("app/runner.py: a full market analysis runs in one market_analysis call, not piece by piece")
     if skill_was_requested("run a market analysis for Wake County", "doors-to-deal"):
         problem("app/runner.py: a market analysis should not run doors to deal")
     if skill_was_requested("run a market analysis for Wake County", "closed-deal-overlay"):
@@ -1218,6 +1225,7 @@ def check_replays() -> None:
         "test_supervisor.GatewayTests",
         "test_throttle",
         "test_batch",
+        "test_playbooks",
     ])
     # Linux CI can run the real kernel timeout as well as the restart simulations.
     if os.name == "posix":
