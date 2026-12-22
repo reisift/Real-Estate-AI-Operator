@@ -37,8 +37,8 @@ Installed copies stay flat under `agents/<agent>/.claude/skills/<skill>/` (runti
 | `siftmap-buyer-finder` | sales | Roma |
 | `underwrite` | sales | Roma |
 | `lead-management-kpi-qa` | sales | Roma |
-| `acq-hygiene-audit` | sales | Roma (when live) |
-| `lm-hygiene-audit` | sales | Roma (when live) |
+| `acq-hygiene-audit` | sales | Roma |
+| `lm-hygiene-audit` | sales | Roma |
 | `datasift-record-lookup` | research | Diggs |
 | `datasift-account` | operations | **shared — every agent** |
 

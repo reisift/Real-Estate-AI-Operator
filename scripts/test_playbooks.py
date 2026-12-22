@@ -431,6 +431,29 @@ def _load_skill(relative, name):
     return module
 
 
+class DocumentUpload(unittest.TestCase):
+    def test_record_without_numeric_id_still_uploads_by_uuid(self):
+        import tempfile
+
+        import datasift_account as ds
+
+        uuid = "7415246f-bc30-44b8-aac3-a48257820a81"
+        posted = []
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = Path(folder) / "report.pdf"
+            pdf.write_bytes(b"%PDF-1.3 test")
+            account = ds.Account.__new__(ds.Account)
+            with patch.object(ds.Account, "record", lambda self, r: {"uuid": uuid, "dataflik_id": 29117066}), \
+                    patch.object(ds.Account, "_get", lambda self, path: {"storage_key": "k", "presigned_post": {"url": "u"}}), \
+                    patch.object(ds.Account, "_post_presigned_file", staticmethod(lambda *a: None)), \
+                    patch.object(ds.Account, "_call", lambda self, method, path, body=None, **k: posted.append((path, body)) or {"uuid": "d1"}):
+                out = account.upload_document(uuid, str(pdf), commit=True)
+        self.assertTrue(out["commit"])
+        self.assertEqual(posted[0][0], f"{ds.API}/property/{uuid}/document/")
+        self.assertNotIn("prop", posted[0][1])
+        self.assertEqual(posted[0][1]["storage_key"], "k")
+
+
 class Drain(unittest.TestCase):
     def test_draining_lane_stops_claiming_and_waits_for_running_jobs(self):
         import asyncio

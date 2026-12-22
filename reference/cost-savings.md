@@ -12,6 +12,7 @@ What each skill saves by running on its A/B winner instead of the Claude baselin
 <!-- savings:current:start -->
 | Skill | Agent | Tested | Baseline | Winner | Quality (winner vs baseline) | Skill step | Skill step savings | Whole run | Whole run savings | Saved per 1,000 runs | Sample |
 |---|---|---|---|---|---|---|---|---|---|---|---|
+| `acq-hygiene-audit` | roma | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 100% | $0.002083667 → $0.000432901 | 79.2% | — | — | $1.65 (skill only) | 3 cases × 2 trials |
 | `buy-box` | atlas | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 100% | $0.005630167 → $0.000596601 | 89.4% | — | — | $5.03 (skill only) | 3 cases × 2 trials |
 | `closed-deal-overlay` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 83% | $0.004035833 → $0.000311087 | 92.3% | — | — | $3.72 (skill only) | 3 cases × 2 trials |
 | `datasift-account` | quinn | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 58% | $0.001978067 → $0.000184803 | 90.7% | — | — | $1.79 (skill only) | 6 cases × 2 trials |
@@ -19,8 +20,9 @@ What each skill saves by running on its A/B winner instead of the Claude baselin
 | `demand-score` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 83% | $0.002771 → $0.000206971 | 92.5% | — | — | $2.56 (skill only) | 3 cases × 2 trials |
 | `doors-to-deal` | atlas | 2026-12-18 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 67% | $0.003226667 → $0.00030493 | 90.5% | — | — | $2.92 (skill only) | 3 cases × 2 trials |
 | `farm-rank` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 67% | $0.003138667 → $0.000559428 | 82.2% | — | — | $2.58 (skill only) | 3 cases × 2 trials |
-| `lead-management-kpi-qa` | roma | 2026-12-18 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 33% | $0.024655 → $0.000223171 | 99.1% | — | — | $24.43 (skill only) | 3 cases × 2 trials |
+| `lead-management-kpi-qa` | roma | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 83% | $0.007314833 → $0.000367169 | 95.0% | — | — | $6.95 (skill only) | 3 cases × 2 trials |
 | `leads-overlay` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 67% | $0.003278833 → $0.000435999 | 86.7% | — | — | $2.84 (skill only) | 3 cases × 2 trials |
+| `lm-hygiene-audit` | roma | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 83% | $0.001745667 → $0.000312854 | 82.1% | — | — | $1.43 (skill only) | 3 cases × 2 trials |
 | `market-analysis` | atlas | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 67% vs 33% | $0.002936167 → $0.000381981 | 87.0% | — | — | $2.55 (skill only) | 3 cases × 2 trials |
 | `market-weather` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 100% | $0.0024615 → $0.000301588 | 87.7% | — | — | $2.16 (skill only) | 3 cases × 2 trials |
 | `property-counts` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 100% | $0.002898 → $0.000269189 | 90.7% | — | — | $2.63 (skill only) | 3 cases × 2 trials |
@@ -68,4 +70,7 @@ Every `--apply`, oldest first. A rerun on the same day replaces that day's row.
 | 2026-12-21 | `buy-box` | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 92.6% | — | $4.03 (skill only) |
 | 2026-12-22 | `buy-box` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 89.4% | — | $5.03 (skill only) |
 | 2026-12-22 | `market-analysis` | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 87.0% | — | $2.55 (skill only) |
+| 2026-12-22 | `lead-management-kpi-qa` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 95.0% | — | $6.95 (skill only) |
+| 2026-12-22 | `lm-hygiene-audit` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 82.1% | — | $1.43 (skill only) |
+| 2026-12-22 | `acq-hygiene-audit` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 79.2% | — | $1.65 (skill only) |
 <!-- savings:history:end -->

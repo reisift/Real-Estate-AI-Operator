@@ -33,7 +33,7 @@ Lead temperature = when the seller will **sign**. Hot ~every 2 days · warm ~15 
 - Cold-call rehash: stop after ~3–6 attempts, then mail-only; score phones and dial Dial 1–2 first.
 
 ### Live skill
-**Roma** runs **`lead-management-kpi-qa`** (`lead_management_kpi_qa`) — scheduled ~8:54 AM ET and on demand. Read-only board / STAB'M-style health for the student’s account. How the QA is counted lives in that skill’s SKILL.md; this page is **why** STAB'M and cadence matter. Clear “run KPI / check the board” → run it. Unclear → ask what they expect. When done, ask if they need anything else, then wait.
+**Roma** runs **`lead-management-kpi-qa`** (`lead_management_kpi_qa`) — scheduled ~8:54 AM ET and on demand. Friday 3:00 PM ET she also runs **`lm-hygiene-audit`**. Read-only board / STAB'M-style health for the student’s account. How the QA is counted lives in that skill’s SKILL.md; this page is **why** STAB'M and cadence matter. Clear “run KPI / check the board” → run it. Unclear → ask what they expect. When done, ask if they need anything else, then wait.
 
 ## Market questions a lead manager asks
 The board is the account. Market analysis is [[datasift/methodology-market-analysis]].

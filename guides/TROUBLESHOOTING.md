@@ -24,7 +24,7 @@ First move for anything: paste the error into your AI assistant and say "fix thi
 | Bot online but missing from voice | Bots wait for invitations. Enter a voice room and type `Atlas, join me on voice` in the text channel. If a bot restarted, invite it again. |
 | Want to change which spoken replies appear in chat? | Say `chat copies on`, `chat copies off` or `chat copies status`. You can also type it in the inviting channel or thread while in voice. Each new conversation starts with copies off. |
 | A voice answer stopped | Say `say that again` to hear it without rerunning a lookup. Check the inviting channel for reports and files. `Stop talking` cuts speech, not the job. A new room doesn't pick up queued audio after a move. |
-| Roma's CSV doesn't show up | The Roma bot needs **Attach Files** in `#roma`. |
+| A skill file doesn't show up | That bot needs **Attach Files** in the channel. |
 | `PrivilegedIntentsRequired` / "requesting privileged intents" in the terminal | Message Content Intent is off on one of the bots. Turn it on in the Developer Portal → Bot. |
 
 ## Slack

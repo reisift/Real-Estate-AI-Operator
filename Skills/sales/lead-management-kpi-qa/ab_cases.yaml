@@ -27,7 +27,7 @@ cases:
           diagnosis: Warm follow-up completed but the LOOP sequence did not fire.
           fix: Restore the Warm follow-up preset and check the LOOP sequence.
       patterns: {diagnoses: {Warm LOOP did not fire: 7}}
-      note: The dashboard and CSV post beneath the summary. Recommend a fix only.
+      note: The dashboard posts beneath the summary, with every flagged address in the message. Recommend a fix only.
     checks:
       require:
         - '\b(?:7|seven)\b.{0,60}(?:missing|without|no |lack|need|don''t have|have no).{0,24}task|missing.{0,12}tasks?\D{0,12}(?:7|seven)\b'

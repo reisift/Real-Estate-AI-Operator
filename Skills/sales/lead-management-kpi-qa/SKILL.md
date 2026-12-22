@@ -2,7 +2,7 @@
 name: lead-management-kpi-qa
 description: "Roma's daily 8:54 AM Lead Management KPI and QA check. Counts and buckets every lead on the DataSift Lead Management board, STAB'Ms each one, scores yesterday's follow-up, and posts the dashboard to #roma."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-18: 99.1% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.024655 → $0.000223171).
+# A/B result 2026-12-22: 95.0% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.007314833 → $0.000367169).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:meta/muse-ember
@@ -13,7 +13,7 @@ model:
 
 **Owner:** Roma (the lead management agent)
 **Runs:** every day at 8:54 AM America/New_York, unattended (schedule lives in `agents/roma/agent.yaml`)
-**Delivers:** Roma's summary + the dashboard in `#roma` (plus the flagged-records CSV in a thread, or right under it if the bot can't open threads)
+**Delivers:** Roma's summary + the dashboard in `#roma`, with every address that needs a fix listed in the message
 **Mode:** read-only. Roma reports and recommends fixes. She never changes a status, task, assignee, board or note in this skill.
 
 This skill does two jobs at once:
@@ -30,15 +30,15 @@ The counting is fixed data and math, so a script does it. Roma only writes the j
 
 | Piece | Where | What it does |
 |---|---|---|
-| `scripts/kpi_qa.py` | this folder | Pulls DataSift live, applies every rule in sections 2-5, renders the dashboard (section 8) and the CSV. Deterministic: same data, same report. |
+| `scripts/kpi_qa.py` | this folder | Pulls DataSift live, applies every rule in sections 2-5, renders the dashboard (section 8) and the address list. Deterministic: same data, same report. |
 | Tool `lead_management_kpi_qa` | `app/skills.py` | Runs the script, keeps yesterday's totals (`kv_state`) for the +/- line, hands Roma the numbers. |
-| Roma | `agents/roma/` | Writes 3-6 lines on what she believes is going on and the fix that clears the most. The dashboard and CSV post verbatim under her, so no number is ever retyped by a model. |
+| Roma | `agents/roma/` | Writes 3-6 lines on what she believes is going on and the fix that clears the most. The dashboard posts verbatim under her, so no number is ever retyped by a model. |
 | `config.json` | this folder | Universal. Thresholds, timezone, optional name overrides. No IDs: names are resolved from the API every run. |
 | Scheduler | `app/scheduler.py` | Fires it at 8:54 AM ET from Roma's `schedules:` block. Once per day, even with several workers. |
 
 If DataSift auth fails or the API errors, the script returns the failure message (section 8.4) instead of numbers. Roma does **not** guess.
 
-Run it by hand: `python Skills/lead-management-kpi-qa/scripts/kpi_qa.py [--csv out.csv] [--json]`. Force the scheduled post: `python scripts/run_schedule_now.py roma lead-management-kpi-qa`.
+Run it by hand: `python Skills/sales/lead-management-kpi-qa/scripts/kpi_qa.py [--json]`. Force the scheduled post: `python scripts/run_schedule_now.py roma lead-management-kpi-qa`.
 
 ---
 
@@ -250,7 +250,7 @@ For every **lead management task** (Call New Lead, No Contact New Lead, Nurture 
 - Look for a call attempt on the **same record** on the **same day**.
 - If none, flag `TASK_COMPLETED_NO_CALL` and list: address, task name, who completed it, time completed.
 - Group the count by the user who completed the tasks. Patterns by person matter more than one-offs.
-- Don't flag a completed task when, in the same window, the card moved to a terminal phase or to Send to Acquisitions with a message board note. Show those as "closed without a call" in the detail file instead.
+- Don't flag a completed task when, in the same window, the card moved to a terminal phase or to Send to Acquisitions with a message board note. Show those as "closed without a call" in the Needs Attention list instead.
 
 If the account shows **zero** call events and **zero** Call Attempts changes across the whole window while tasks were completed, don't flag them one by one. Report once: "No call data in DataSift yesterday. Either the dialer isn't connected or calls aren't being logged. I can't verify follow-up." That itself is a finding.
 
@@ -319,7 +319,7 @@ Steps 1-8 are the script. Roma does step 9.
 5. STAB'M every record in scope; one-line diagnosis and fix per flagged record (section 4.4).
 6. Part B: new leads, follow-up by bucket, tasks due vs done, tasks completed without a call.
 7. Compare to yesterday's totals (kept by the app in `kv_state`): change in total leads, missing tasks, No Contact.
-8. Render the dashboard (section 8) and the CSV.
+8. Render the dashboard (section 8), including every flagged address in the message.
 9. **Roma's summary**, posted above the dashboard:
    - **At most 4 sentences, under 700 characters.** One short paragraph. No headers, bullets, `---` dividers, or "dashboard below" lines.
    - What she believes is going on: the pattern behind the flags (who, which phase, which root cause from section 4.4), whether the team is keeping up, and the single fix that clears the most.
@@ -331,7 +331,7 @@ Steps 1-8 are the script. Roma does step 9.
 
 ## 8. The Discord report
 
-Clean and scannable. Numbers first, problems second, no filler. Discord caps a message at 2,000 characters, so the main message holds the summary and the top issues; the full record list goes in a thread as a `.csv` (address, record link, bucket, phase, status, task, assignee, flags, diagnosis, suggested fix).
+Clean and scannable. Numbers first, problems second, no filler. Discord caps a message at 2,000 characters, so a long report splits across messages. Every address that needs a fix is listed in the message, grouped by issue. No CSV, no JSON dump.
 
 ### 8.1 Template
 
@@ -369,7 +369,9 @@ FIX FIRST
 2. ...
 3. ...
 
-Full list in thread ↓
+NEEDS ATTENTION
+missing a task (2)
+- {address}: {status} · {phase} · {task}. {diagnosis}. Fix: {fix}.
 ```
 
 ### 8.2 Rules for writing it
@@ -377,7 +379,7 @@ Full list in thread ↓
 - **Hide zero QA lines.** If every QA check is zero, replace the QA block with one line: "QA: clean. Every lead has the right task."
 - **Fix First** lists at most 5 records, ordered: New leads not called > Missing task > Orphan leads > Status/phase mismatch > Wrong task > Tasks completed with no call > everything else. Within a group, Hot before Warm before Cold.
 - Only add a one-line **callout** at the top when something crosses a line: a new lead not called, any lead missing a task, No Contact at or over the warning threshold, or tasks completed with no call. Don't comment on healthy numbers.
-- Use addresses, never record ids, in the message. Ids and links go in the CSV.
+- Use addresses, never record ids, in the message.
 - Plain language. No jargon beyond the build's own names (STAB'M, phases, presets).
 - Never invent a number. If a value couldn't be pulled, write "n/a" and add one line at the bottom saying what was missing.
 

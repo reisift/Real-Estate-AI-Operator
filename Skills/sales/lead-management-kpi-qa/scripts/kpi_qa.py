@@ -11,7 +11,6 @@ holds the timezone, thresholds and optional name overrides.
 
 Usage:
   python kpi_qa.py                    # print the dashboard
-  python kpi_qa.py --csv flagged.csv  # also write the flagged-records CSV
   python kpi_qa.py --json             # full result as JSON
 
 Exit codes: 0 ran, 1 API error, 2 auth problem.
@@ -20,8 +19,6 @@ Exit codes: 0 ran, 1 API error, 2 auth problem.
 from __future__ import annotations
 
 import argparse
-import csv
-import io
 import json
 import re
 import sys
@@ -369,6 +366,10 @@ def diagnose(rec: dict, res: Resolver) -> tuple[str, str]:
         return "No phone marked correct and primary", "Mark the right number correct and primary"
     if "CUSTOM_TASK" in flags:
         return "Open task isn't a preset", f"Replace it with {expected_label}"
+    if "OVERDUE_TASK" in flags:
+        return "Open task is overdue", "Work it or reschedule it"
+    if "QUALIFIED_NO_NOTES" in flags:
+        return "Qualified lead with no message-board notes", "Add the intake notes"
     return "", ""
 
 
@@ -756,8 +757,8 @@ def run_report(*, now: datetime | None = None, previous: dict | None = None, con
     if win["no_call"]:
         callouts.append(f"{len(win['no_call'])} task(s) completed with no call")
 
-    dashboard = render(cfg, local_now, yesterday, metrics, previous, fix_first, callouts, th, sat, res)
-    csv_text = render_csv(records)
+    flagged = [r for r in records if r["flags"]]
+    dashboard = render(cfg, local_now, yesterday, metrics, previous, fix_first, callouts, th, sat, res, flagged)
     duration = round(time.monotonic() - started, 1)
     return {
         "ok": True,
@@ -765,8 +766,7 @@ def run_report(*, now: datetime | None = None, previous: dict | None = None, con
         "run_at": local_now.strftime("%Y-%m-%d %H:%M %Z"),
         "window": yesterday.strftime("%Y-%m-%d"),
         "dashboard": dashboard,
-        "csv": csv_text,
-        "flagged_records": sum(1 for r in records if r["flags"]),
+        "flagged_records": len(flagged),
         "callouts": callouts,
         "mention": bool(callouts),
         "metrics": metrics,
@@ -793,7 +793,7 @@ def _n(v: Any) -> str:
     return "n/a" if v is None else str(v)
 
 
-def render(cfg, local_now, yesterday, m, previous, fix_first, callouts, th, sat, res) -> str:
+def render(cfg, local_now, yesterday, m, previous, fix_first, callouts, th, sat, res, flagged=None) -> str:
     q, w = m["qa"], m["window"]
     delta = ""
     if previous and previous.get("total") is not None:
@@ -877,22 +877,37 @@ def render(cfg, local_now, yesterday, m, previous, fix_first, callouts, th, sat,
             diag = f" {r['diagnosis']}." if r["diagnosis"] else ""
             fix = f" Fix: {r['fix']}" if r["fix"] else ""
             lines.append(f"{i}. {r['address']}: {FLAG_TEXT[flag]}.{diag}{fix}")
-        lines += ["", "Full list attached ↓"]
+    flagged = flagged or []
+    if flagged:
+        lines += ["", "**NEEDS ATTENTION**"]
+        grouped: dict[str, list[dict]] = defaultdict(list)
+        order = FIX_FIRST_ORDER + [
+            "NEW_LEAD_CALLED_NOT_MOVED", "STALE_HOT", "STALE_NO_CONTACT", "NEEDS_REVIEW_WAITING",
+            "NO_ASSIGNEE", "TASK_ASSIGNEE_MISMATCH", "NO_PRIMARY_NUMBER", "CUSTOM_TASK",
+            "DUPLICATE_TASKS", "UNMAPPED_STATUS", "TERMINAL_STATUS_ON_BOARD", "ON_BOTH_BOARDS",
+            "OVERDUE_TASK", "QUALIFIED_NO_NOTES", "ASSIGNEE_NOT_LEAD_MANAGER",
+        ]
+        order += [f for f in FLAG_TEXT if f not in order]
+        for rec in sorted(flagged, key=lambda r: (next((i for i, f in enumerate(order) if f in r["flags"]), 99), r["address"])):
+            primary = next((f for f in order if f in rec["flags"]), rec["flags"][0])
+            grouped[primary].append(rec)
+        for flag in order:
+            rows = grouped.get(flag) or []
+            if not rows:
+                continue
+            lines.append(f"{FLAG_TEXT[flag]} ({len(rows)})")
+            for rec in rows:
+                extra = [FLAG_TEXT[f] for f in rec["flags"] if f != flag and f in FLAG_TEXT]
+                also = f" Also: {', '.join(extra)}." if extra else ""
+                task = ", ".join(t.get("title") or "" for t in rec.get("open_tasks") or []) or "no open task"
+                diag = f" {rec['diagnosis']}." if rec.get("diagnosis") else ""
+                fix = f" Fix: {rec['fix']}." if rec.get("fix") else ""
+                status = "New Lead" if str(rec.get("status") or "") == "new_lead" else rec["status"]
+                lines.append(f"- {rec['address']}: {status} · {rec['phase']} · {task}.{diag}{fix}{also}")
+            lines.append("")
+        if lines[-1] == "":
+            lines.pop()
     return "\n".join(lines)
-
-
-def render_csv(records: list[dict]) -> str:
-    out = io.StringIO()
-    writer = csv.writer(out)
-    writer.writerow(["address", "record_uuid", "bucket", "phase", "status", "open_tasks", "assignee",
-                     "days_in_phase", "flags", "diagnosis", "suggested_fix"])
-    for r in sorted((r for r in records if r["flags"]), key=lambda r: (r["bucket"], r["address"])):
-        writer.writerow([
-            r["address"], r["uuid"], r["bucket"], r["phase"], r["status"],
-            " | ".join(t.get("title") or "" for t in r["open_tasks"]), r["assignee_name"],
-            _n(r["days_in_phase"]), " ".join(r["flags"]), r["diagnosis"], r["fix"],
-        ])
-    return out.getvalue()
 
 
 def failure_message(reason: str, local_date: str) -> str:
@@ -919,14 +934,11 @@ def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Read-only Lead Management KPI + QA report.")
-    parser.add_argument("--csv", help="write the flagged-records CSV here")
     parser.add_argument("--json", action="store_true", help="print the full result as JSON")
     args = parser.parse_args()
     result = run_safely()
-    if args.csv and result.get("csv"):
-        Path(args.csv).write_text(result["csv"], encoding="utf-8", newline="")
     if args.json:
-        print(json.dumps({k: v for k, v in result.items() if k != "csv"}, indent=2, default=str))
+        print(json.dumps(result, indent=2, default=str))
     else:
         print(result["dashboard"])
         if result.get("ok"):

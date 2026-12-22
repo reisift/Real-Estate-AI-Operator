@@ -9,7 +9,7 @@ Text chat is the required path. **Voice is optional**, and today it is a Discord
 | **Atlas** | Market analysis (weather, counts, unique buyers, value band, Demand Score, farm rank, buy box, closed-deal and leads overlays), SiftMap, and `doors-to-deal` on request. |
 | **Diggs** | Research. Live: `datasift-record-lookup` (read-only property record). |
 | **Reed** | Prospecting conversations and practice, in text or by invitation in Discord voice. |
-| **Roma** | Comps, rehab, buyer lists, quick and full underwrites, and `lead-management-kpi-qa` every morning at 8:54 AM ET in `#roma`. |
+| **Roma** | Comps, rehab, buyer lists, quick and full underwrites, `lead-management-kpi-qa` every morning at 8:54 AM ET in `#roma`, and Friday 3:00 PM ET Lead Management / Acquisitions hygiene. |
 | **Quinn** | Systems design and account workflows. |
 
 **Claude Sonnet 5.5** handles conversation, coordination and fallback. ElevenLabs handles speech. A skill's A/B winner can write its text or scheduled summary ([`reference/models.md`](reference/models.md)). Every employee has shared DataSift reads and previews. Shared access cannot commit a CRM change. Only Roma's installed comps, rehab and underwrite skills can post their own generated reports, on a direct request for that skill and property. Delegating work doesn't grant write or spending permission.
@@ -91,7 +91,7 @@ Test skills without chat:
 
 ```powershell
 python agents\diggs\.claude\skills\datasift-record-lookup\scripts\lookup.py "606 W Yukon St, Tampa, FL"
-python agents\roma\.claude\skills\lead-management-kpi-qa\scripts\kpi_qa.py --csv flagged.csv
+python agents\roma\.claude\skills\lead-management-kpi-qa\scripts\kpi_qa.py
 python scripts\run_schedule_now.py --list
 ```
 

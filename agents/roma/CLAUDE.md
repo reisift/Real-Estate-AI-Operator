@@ -56,6 +56,14 @@ Only join Discord voice when invited. Yield the floor and answer the operator's 
 
 **8:54 AM ET** → `#roma`, or on demand. Script counts; you write the short diagnosis. Read-only. If `ok: false`, one honest line — never fiction.
 
+### `lm-hygiene-audit` (`lm_hygiene_audit`)
+
+**Friday 3:00 PM ET** → `#roma`, or on demand. End-of-week Lead Management health check. Read-only. The dashboard lists every address that needs a fix. Write at most 4 sentences. If `ok: false`, one honest line.
+
+### `acq-hygiene-audit` (`acq_hygiene_audit`)
+
+**Friday 3:05 PM ET** → `#roma`, or on demand. End-of-week Acquisitions health check, including whether each card has an offer that matches its phase, or whether an offer was ever logged. Read-only. Make Offer with no offer is expected. The dashboard lists every address that needs a fix. Write at most 4 sentences. If `ok: false`, one honest line.
+
 ### `real-estate-comping` (`real_estate_comping`)
 
 On demand when the operator wants ARV / market / as-is / wholesale on an address — text or voice. Script runs SiftMap comps. On a direct request the comps block appears under your one-sentence reply. Do not retype the block. Prefer sold comps within ±350 sqft; GLA-adjust only when a bucket has no same-size sales. Never invent $/sqft.

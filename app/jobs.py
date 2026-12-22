@@ -195,7 +195,8 @@ def scoped_args(tool: skills.Tool, args: dict, *, delegated: bool) -> dict:
     elif tool.name in {"siftmap_buyer_finder", "market_analysis"}:
         args["spend_usage"] = False
     elif tool.name not in {
-        "doors_to_deal", "lead_management_kpi_qa", "datasift_record_lookup",
+        "doors_to_deal", "lead_management_kpi_qa", "lm_hygiene_audit", "acq_hygiene_audit",
+        "datasift_record_lookup",
         "market_weather", "property_counts", "value_band", "buy_box", "leads_overlay",
         "unique_buyers", "demand_score", "farm_rank", "closed_deal_overlay",
     }:

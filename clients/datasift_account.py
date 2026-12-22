@@ -1611,10 +1611,9 @@ class Account:
             return {"commit": False, "method": "POST", "path": f"{base}/",
                     "filename": name, "extension": extension, "size": size,
                     "note": "Attaches the file to the record Documents tab."}
+        # The record GET carries no numeric id; the uuid in the path names the record.
         detail = self.record(uuid)
         prop_id = detail.get("id") or detail.get("pk") or detail.get("prop")
-        if prop_id is None:
-            raise CRMError(f"Record {uuid} has no numeric id for the Documents tab.")
         presign = self._get(f"{base}/presigned-url/")
         if not isinstance(presign, dict):
             raise CRMError("Presign did not return an object.")
@@ -1623,8 +1622,9 @@ class Account:
         if not storage_key or not presigned_post:
             raise CRMError(f"Bad presign response keys={list(presign.keys())}")
         self._post_presigned_file(presigned_post, path, name)
-        body = {"filename": name, "extension": extension, "storage_key": storage_key,
-                "prop": int(prop_id), "size": size}
+        body = {"filename": name, "extension": extension, "storage_key": storage_key, "size": size}
+        if isinstance(prop_id, int) and not isinstance(prop_id, bool):
+            body["prop"] = prop_id
         created = self._call("POST", f"{base}/", body=body)
         return {"commit": True, "document": created, "filename": name, "size": size}
 

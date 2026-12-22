@@ -219,7 +219,7 @@ def _record_lookup(agent: Agent) -> Tool:
 
 
 def _compact_window(window: dict | None) -> dict | None:
-    """Per-task no-call lists go to the CSV; the model gets the counts."""
+    """Per-task no-call lists stay off the model payload; it gets the counts."""
     if not window:
         return None
     window = dict(window)
@@ -267,11 +267,10 @@ def _lead_kpi_qa(agent: Agent) -> Tool:
             "patterns": result["flag_patterns"],
             "flagged_records": result["flagged_records"],
             "api_errors": result["api_errors"],
-            "note": "The dashboard and the flagged-records CSV post automatically under your reply. "
+            "note": "The dashboard posts automatically under your reply, including every address that needs a fix. "
                     "Write only your summary: at most 4 sentences, under 700 characters, numbers "
                     "exactly as they appear here (no percentages or sums of your own).",
             "_attach_text": attach_text,
-            "_attach_files": [{"name": f"lead-management-flagged-{result['window']}.csv", "content": result["csv"]}],
         }
 
     return Tool(
@@ -283,12 +282,63 @@ def _lead_kpi_qa(agent: Agent) -> Tool:
                 "Read-only Lead Management KPI and QA report from DataSift: counts every lead on the "
                 "Lead Management board by bucket, runs the STAB'M audit (status, task, assignee, boards, "
                 "messages) on each, and scores yesterday's follow-up. Takes several minutes. Returns the "
-                "metrics, callouts, top fixes and patterns; the dashboard and CSV post automatically."
+                "metrics, callouts, top fixes and patterns; the dashboard posts automatically."
             ),
             "input_schema": {"type": "object", "properties": {}},
         },
         run=run,
     )
+
+
+def _hygiene_audit(agent: Agent, skill: str, script_name: str, tool_name: str, label: str) -> Tool:
+    script = agent.skills_dir / skill / "scripts" / script_name
+
+    def run(args: dict) -> dict:
+        audit = _load_module(script)
+        result = audit.run_safely(config=audit.load_config(script.parents[1] / "config.json"))
+        attach_text = result.get("dashboard") or ""
+        if not result.get("ok"):
+            return {"ok": False, "exit_code": result.get("exit_code", 1), "error": result.get("error"),
+                    "_attach_text": attach_text}
+        return {
+            "ok": True,
+            "exit_code": 0,
+            "board": result["board"],
+            "run_at": result["run_at"],
+            "cards": result["cards"],
+            "flagged": result["flagged"],
+            "phase_counts": result["phase_counts"],
+            "flag_counts": result["flag_counts"],
+            "fix_first": result["fix_first"],
+            "api_errors": result["api_errors"],
+            "note": "The dashboard posts automatically under your reply, including every address that needs a fix. "
+                    "Write only your summary: at most 4 sentences, under 700 characters, numbers "
+                    "exactly as they appear here (no percentages or sums of your own).",
+            "_attach_text": attach_text,
+        }
+
+    return Tool(
+        name=tool_name,
+        skill=skill,
+        schema={
+            "name": tool_name,
+            "description": (
+                f"Read-only {label} board hygiene from DataSift. Checks every card against the default "
+                "build and returns counts plus the first fixes. The dashboard, with every flagged "
+                "address, posts automatically."
+            ),
+            "input_schema": {"type": "object", "properties": {}},
+        },
+        run=run,
+    )
+
+
+def _lm_hygiene_audit(agent: Agent) -> Tool:
+    return _hygiene_audit(agent, "lm-hygiene-audit", "lm_hygiene.py", "lm_hygiene_audit", "Lead Management")
+
+
+def _acq_hygiene_audit(agent: Agent) -> Tool:
+    return _hygiene_audit(agent, "acq-hygiene-audit", "acq_hygiene.py", "acq_hygiene_audit", "Acquisitions")
 
 
 def _account_ops(agent: Agent) -> Tool:
@@ -1157,6 +1207,8 @@ _ADAPTERS: dict[str, Callable[[Agent], Tool]] = {
     "leads-overlay": _leads_overlay,
     "datasift-record-lookup": _record_lookup,
     "lead-management-kpi-qa": _lead_kpi_qa,
+    "lm-hygiene-audit": _lm_hygiene_audit,
+    "acq-hygiene-audit": _acq_hygiene_audit,
     "datasift-account": _account_ops,
     "real-estate-comping": _real_estate_comping,
     "rehab-estimator": _rehab_estimator,

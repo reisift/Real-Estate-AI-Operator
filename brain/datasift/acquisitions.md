@@ -54,6 +54,8 @@ These come from the Bootcamp, and any team can change them. A new account's Reje
 
 Work what's overdue, then what's due today. A new offer comes before everything but a booked appointment.
 
+**Roma** runs **`acq-hygiene-audit`** Friday 3:05 PM ET and on demand. Read-only. It checks status, task, and whether the record has an offer that matches the phase, or whether an offer was ever logged. Make Offer with no offer is expected.
+
 ## Getting to the number
 **How you plan to sell it sets the price.** Wholesale, flip and rental buyers each pay something different for the same house.
 

@@ -1055,7 +1055,19 @@ _REHAB_EXECUTE = re.compile(
 )
 _KPI_EXECUTE = re.compile(
     r"\b(?:check|pull|run|execute|do|get|audit)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+|that\s+|our\s+)?"
-    r"(?:kpi|lead\s+management)\b",
+    r"(?:kpi|lead\s+management(?!\s+hygiene))\b",
+    re.I,
+)
+_LM_HYGIENE_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|get|audit)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+|that\s+|our\s+)?"
+    r"(?:lm\s+hygiene|lead\s+management\s+hygiene|lm\s+board)\b"
+    r"|\blm\s+hygiene\b|\blead\s+management\s+hygiene\b",
+    re.I,
+)
+_ACQ_HYGIENE_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|get|audit)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+|that\s+|our\s+)?"
+    r"(?:acq(?:uisitions?)?\s+hygiene|acquisitions?\s+board|acq(?:uisitions?)?\s+qc)\b"
+    r"|\bacq(?:uisitions?)?\s+hygiene\b|\bacquisitions?\s+qc\b",
     re.I,
 )
 _WEATHER_EXECUTE = re.compile(
@@ -1123,7 +1135,11 @@ _SKILL_NAMED = {
     "leads-overlay": re.compile(r"leads?\s+overlay|overlay.{0,20}leads?|rank.{0,20}leads?", re.I),
     "real-estate-comping": re.compile(r"\b(?:comps?|comping|arv)\b", re.I),
     "rehab-estimator": re.compile(r"\brehab\b", re.I),
-    "lead-management-kpi-qa": re.compile(r"\b(?:kpi|lead\s+management)\b", re.I),
+    "lead-management-kpi-qa": re.compile(r"\b(?:kpi|lead\s+management(?!\s+hygiene))\b", re.I),
+    "lm-hygiene-audit": re.compile(r"\b(?:lm\s+hygiene|lead\s+management\s+hygiene|lm\s+board)\b", re.I),
+    "acq-hygiene-audit": re.compile(
+        r"\b(?:acq(?:uisitions?)?\s+hygiene|acquisitions?\s+qc|acquisitions?\s+board)\b", re.I
+    ),
     "underwrite": re.compile(r"\bunderwrit\w*|\boffer\s+package\b|\bquick\s+screen\b", re.I),
     "siftmap-buyer-finder": re.compile(
         r"\bbuyers?\s+(?:list|finder)\b|\bcash\s+buyers?\b|\bfind\s+(?:me\s+|the\s+|some\s+)?buyers?\b"
@@ -1379,6 +1395,10 @@ def _ask_matches(text: str, skill: str) -> bool:
     if skill in ("", "real-estate-comping") and not wondering and _COMPS_EXECUTE.search(text):
         return True
     if skill in ("", "rehab-estimator") and not wondering and _REHAB_EXECUTE.search(text):
+        return True
+    if skill in ("", "lm-hygiene-audit") and not wondering and _LM_HYGIENE_EXECUTE.search(text):
+        return True
+    if skill in ("", "acq-hygiene-audit") and not wondering and _ACQ_HYGIENE_EXECUTE.search(text):
         return True
     if skill in ("", "lead-management-kpi-qa") and not wondering and _KPI_EXECUTE.search(text):
         return True
