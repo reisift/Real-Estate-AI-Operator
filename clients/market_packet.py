@@ -913,16 +913,16 @@ def farm_rank(account: Account, county: str, state: str, types: list[str], *, sp
     return result
 
 
-BOX_VERSION = 2
+BOX_VERSION = 9
 BOX_YEAR_SPREAD = 25
 BOX_NEWEST_AGE = 10
 BOX_SQFT_STEP = 250
 BOX_MIN_SHARE = 0.03
 BOX_MAX_SITUATIONS = 12
-BOX_MAX_LAYERS = 3
-BOX_KEEP = 0.2
 BOX_MIN_SALES = 10
 SCORE_LAYER = "off_market_score_40"
+EQUITY_CODES = frozenset({"is_high_equity", "is_free_and_clear"})
+EQUITY_MIN = 30  # percent; SiftMap extra_equity_percent_min
 # Event flags drop off once the house sells, so today's SiftMap count undercounts six months of them.
 BOX_EVENTS = frozenset({
     "is_final_judgment", "is_lis_pendens", "is_notice_of_default", "is_notice_of_foreclosure", "is_court_order",
@@ -1006,13 +1006,14 @@ def seller_tenure(rows: list[dict]) -> dict | None:
             "rows": len(years), "of": len(rows), "in_filter": False}
 
 
-def _layer_filters(layers) -> dict:
-    """SiftMap filter for situations that must all be true (AND)."""
+def _layer_filters(layers, *, match: str = "all", min_match: int | None = None) -> dict:
+    """SiftMap filter for situations: 'all' (AND), 'any' (OR), or explicit min_match."""
     codes = [code for code in layers if code != SCORE_LAYER]
     out: dict = {}
     if codes:
+        need = min_match if min_match is not None else (1 if match == "any" else len(codes))
         out.update(distressors_method="custom", distressors_include=",".join(codes),
-                   distressors_include_min_match=len(codes))
+                   distressors_include_min_match=need)
     if SCORE_LAYER in layers:
         out["investor_off_market_score_min"] = SCORE_MIN
     return out
@@ -1023,71 +1024,174 @@ def _unique_buyers(rows: list[dict]) -> int:
 
 
 def _rung(layers: list[str], rows: list[dict], records: int | None, base_rate: float | None,
-          base_filters: dict) -> dict:
+          base_filters: dict, *, total_sales: int = 0, base_records: int | None = None,
+          match: str = "all", min_match: int | None = None, extra: dict | None = None,
+          label: str | None = None) -> dict:
     sales = len(rows)
     rate = round(1000.0 * sales / records, 1) if records else None
+    doors = round(records / sales, 1) if records and sales else None
     return {
-        "layers": [BOX_LABELS.get(code, code) for code in layers],
+        "layers": [label] if label else [BOX_LABELS.get(code, code) for code in layers],
         "codes": list(layers),
         "records": records,
+        "records_share": _share(records, base_records) if records is not None and base_records else None,
         "investor_sales": sales,
+        "sales_share": _share(sales, total_sales) if total_sales else None,
         "unique_buyers": _unique_buyers(rows),
+        "doors_per_sale": doors,
         "sales_per_1000_records": rate,
         "lift": f"{round(rate / base_rate, 1)}x" if rate is not None and base_rate else None,
-        "siftmap_filters": {**base_filters, **_layer_filters(layers)},
+        "siftmap_filters": {**base_filters, **_layer_filters(layers, match=match, min_match=min_match),
+                            **(extra or {})},
     }
 
 
 def stack_situations(rows: list[dict], count, base_filters: dict, *, score_unlocked: bool) -> dict:
-    """Rank situations by investor sales covered, then stack the next one that makes the list sharpest.
+    """Rank situations by doors per investor sale (tightest first), then build a data priority pyramid.
 
     `rows` are the investor sales inside the avatar. `count(filters)` is the SiftMap record count for the
-    avatar plus those filters. Every rung keeps at least 20% of the rung before it and 10 sales. Event
-    situations (BOX_EVENTS) are ranked but never stacked: their per-1,000 against today's records reads high.
+    avatar plus those filters. Situations sort from fewest doors per deal to widest. The pyramid expands
+    outward (OR / union) across evergreen situations in that priority order, skipping any layer that adds
+    fewer than 5% new avatar sales, so every tier shows cumulative records (% of avatar) and cumulative
+    investor sales (% captured). Event situations (BOX_EVENTS) sit at the top of the ranked list as their
+    own hot list and stay out of the evergreen pyramid because their flags turn over after sale.
     """
     flags = [_sale_flags(r, score_unlocked) for r in rows]
+    total_sales = len(rows)
     base_records = count({})
-    base_rate = round(1000.0 * len(rows) / base_records, 1) if base_records else None
-    base = _rung([], rows, base_records, base_rate, base_filters)
+    base_rate = round(1000.0 * total_sales / base_records, 1) if base_records else None
+    base = _rung([], rows, base_records, base_rate, base_filters,
+                 total_sales=total_sales, base_records=base_records)
     tally = Counter(code for f in flags for code in f)
-    floor = max(1, math.ceil(BOX_MIN_SHARE * len(rows)))
+    floor = max(1, math.ceil(BOX_MIN_SHARE * total_sales))
     candidates = [code for code, n in tally.most_common() if n >= floor][:BOX_MAX_SITUATIONS]
 
-    def matching(layers) -> list[dict]:
-        need = set(layers)
-        return [r for r, f in zip(rows, flags, strict=True) if need <= f]
+    def matching_any(layers) -> list[dict]:
+        want = set(layers)
+        return [r for r, f in zip(rows, flags, strict=True) if want & f]
 
     situations = []
     for code in candidates:
-        hit = matching([code])
-        rung = _rung([code], hit, count(_layer_filters([code])), base_rate, base_filters)
-        situations.append(rung)
-    standing = [s for s in situations if s["codes"][0] not in BOX_EVENTS]
-    stack: list[dict] = [dict(standing[0])] if standing else []
-    for rung in situations:
-        rung["share"] = _share(rung["investor_sales"], len(rows))
-        rung["turns_over"] = rung["codes"][0] in BOX_EVENTS
+        hit = matching_any([code])
+        rung = _rung([code], hit, count(_layer_filters([code])), base_rate, base_filters,
+                     total_sales=total_sales, base_records=base_records)
+        rung["share"] = rung["sales_share"]
+        rung["turns_over"] = code in BOX_EVENTS
         rung.pop("siftmap_filters")
-    while stack and len(stack) < BOX_MAX_LAYERS:
-        last = stack[-1]
-        keep = max(BOX_MIN_SALES, math.ceil(BOX_KEEP * last["investor_sales"]))
-        best = None
-        for code in candidates:
-            if code in last["codes"] or code in BOX_EVENTS:
+        situations.append(rung)
+    situations.sort(key=lambda r: (
+        r["doors_per_sale"] is None,
+        r["doors_per_sale"] if r["doors_per_sale"] is not None else float("inf"),
+        -r["investor_sales"],
+    ))
+
+    # Evergreen priority pyramid: expand outward from fewest doors/sale to widest capture.
+    # SCORE_LAYER cannot be OR'd with distressors_include in SiftMap, so keep it out of the OR union.
+    evergreen = [s["codes"][0] for s in situations
+                 if not s["turns_over"] and s["codes"][0] != SCORE_LAYER]
+    min_gain = max(5, math.ceil(0.05 * total_sales))
+    stack: list[dict] = []
+    chosen: list[str] = []
+    prev_sales = 0
+    for code in evergreen:
+        trial = [*chosen, code]
+        hit = matching_any(trial)
+        if chosen and len(hit) - prev_sales < min_gain:
+            continue
+        chosen = trial
+        prev_sales = len(hit)
+        rung = _rung(chosen, hit, count(_layer_filters(chosen, match="any")), base_rate, base_filters,
+                     total_sales=total_sales, base_records=base_records, match="any")
+        stack.append(rung)
+    # Combo niches: AND pairs of evergreen situations with at least BOX_MIN_SALES investor sales.
+    def matching_all(layers) -> list[dict]:
+        need = set(layers)
+        return [r for r, f in zip(rows, flags, strict=True) if need <= f]
+
+    combinations: list[dict] = []
+    for i, first in enumerate(evergreen):
+        for second in evergreen[i + 1:]:
+            hit = matching_all([first, second])
+            if len(hit) < BOX_MIN_SALES:
                 continue
-            layers = [*last["codes"], code]
-            hit = matching(layers)
-            if len(hit) < keep:
-                continue
-            rung = _rung(layers, hit, count(_layer_filters(layers)), base_rate, base_filters)
-            if rung["sales_per_1000_records"] is None:
-                continue
-            if best is None or rung["sales_per_1000_records"] > best["sales_per_1000_records"]:
-                best = rung
-        if best is None or (last["sales_per_1000_records"] or 0) >= best["sales_per_1000_records"]:
-            break
-        stack.append(best)
-    return {"base": base, "situations": situations, "stack": stack}
+            rung = _rung([first, second], hit, count(_layer_filters([first, second], match="all")),
+                         base_rate, base_filters, total_sales=total_sales, base_records=base_records, match="all")
+            combinations.append(rung)
+    combinations.sort(key=lambda r: (
+        r["doors_per_sale"] is None,
+        r["doors_per_sale"] if r["doors_per_sale"] is not None else float("inf"),
+        -r["investor_sales"],
+    ))
+    combinations = combinations[:8]
+    # Four mutually exclusive REISift Buckets: Vacant, Stacked (2+ niches w/ equity, not vacant),
+    # Ouchies (1 niche, not vacant), Equity (0 niches, equity only, not vacant).
+    niches = [code for code in candidates
+              if code not in EQUITY_CODES and code not in {"is_vacant_property", SCORE_LAYER}]
+    niche_set = set(niches)
+    vacant_rows = [r for r, f in zip(rows, flags, strict=True) if "is_vacant_property" in f]
+    non_vacant = [(r, f) for r, f in zip(rows, flags, strict=True) if "is_vacant_property" not in f]
+    stacked_rows = [r for r, f in non_vacant if (f & EQUITY_CODES) and len(f & niche_set) >= 2]
+    ouchies_rows = [r for r, f in non_vacant if len(f & niche_set) == 1]
+    equity_rows = [r for r, f in non_vacant if not (f & niche_set) and (f & EQUITY_CODES)]
+    eq_score_40 = sum(1 for r in equity_rows if (_num(r.get("investor_off_market_score")) or 0) >= SCORE_MIN)
+
+    buckets: list[dict] = []
+    if vacant_rows:
+        vac_f = {"distressors_method": "custom", "distressors_include": "is_vacant_property",
+                 "distressors_include_min_match": 1}
+        buckets.append(_rung(["is_vacant_property"], vacant_rows, count(vac_f), base_rate, base_filters,
+                             total_sales=total_sales, base_records=base_records, extra=vac_f,
+                             label="Vacant"))
+    if niches:
+        niche_csv = ",".join(niches)
+        st_f = {"distressors_method": "custom", "distressors_include": niche_csv,
+                "distressors_include_min_match": 2, "distressors_exclude": "is_vacant_property",
+                "extra_equity_percent_min": EQUITY_MIN}
+        if stacked_rows:
+            buckets.append(_rung(niches, stacked_rows, count(st_f), base_rate, base_filters,
+                                 total_sales=total_sales, base_records=base_records, min_match=2,
+                                 extra={"distressors_exclude": "is_vacant_property",
+                                        "extra_equity_percent_min": EQUITY_MIN},
+                                 label="Stacked (2+ niches w/ 30%+ equity, not vacant)"))
+        one_plus = count({"distressors_method": "custom", "distressors_include": niche_csv,
+                          "distressors_include_min_match": 1, "distressors_exclude": "is_vacant_property"})
+        two_plus = count({"distressors_method": "custom", "distressors_include": niche_csv,
+                          "distressors_include_min_match": 2, "distressors_exclude": "is_vacant_property"})
+        ouch_rec = (one_plus - two_plus) if one_plus is not None and two_plus is not None else None
+        if ouchies_rows:
+            buckets.append(_rung(niches, ouchies_rows, ouch_rec, base_rate, base_filters,
+                                 total_sales=total_sales, base_records=base_records, match="any",
+                                 extra={"distressors_exclude": "is_vacant_property"},
+                                 label="Ouchies (single distressor, not vacant)"))
+        eq_f = {"distressors_method": "custom",
+                "distressors_exclude": ",".join(["is_vacant_property", *niches]),
+                "extra_equity_percent_min": EQUITY_MIN}
+        if equity_rows:
+            eq_rung = _rung([], equity_rows, count(eq_f), base_rate, base_filters,
+                            total_sales=total_sales, base_records=base_records, extra=eq_f,
+                            label="Equity only (30%+ equity, no other distressors, not vacant)")
+            eq_rung["sold_ai_score_40_plus"] = eq_score_40
+            buckets.append(eq_rung)
+    # 5th category: AI Score Breakdown from Sold Properties (adds SiftMap record counts if unlocked).
+    score_bands: list[dict] = []
+    for label, lo, hi in (("80-100", 80, 100), ("60-79", 60, 79), ("40-59", 40, 59),
+                          ("20-39", 20, 39), ("0-19", 0, 19)):
+        band_rows = [r for r in rows
+                     if (s := _num(r.get("investor_off_market_score"))) is not None and lo <= s <= hi]
+        band_f = {"investor_off_market_score_min": lo, "investor_off_market_score_max": hi}
+        rec = count(band_f) if score_unlocked else None
+        score_bands.append(_rung([], band_rows, rec, base_rate, base_filters,
+                                 total_sales=total_sales, base_records=base_records,
+                                 extra=band_f if score_unlocked else None, label=f"AI Score {label}"))
+    scored_40 = [r for r in rows if (_num(r.get("investor_off_market_score")) or -1) >= SCORE_MIN]
+    if scored_40:
+        band_f = {"investor_off_market_score_min": SCORE_MIN, "investor_off_market_score_max": SCORE_MAX}
+        rec = count(band_f) if score_unlocked else None
+        score_bands.append(_rung([], scored_40, rec, base_rate, base_filters,
+                                 total_sales=total_sales, base_records=base_records,
+                                 extra=band_f if score_unlocked else None, label="AI Score 40+ (total)"))
+    return {"base": base, "buckets": buckets, "ai_score_breakdown": score_bands,
+            "situations": situations, "combinations": combinations, "stack": stack}
 
 
 def buy_box(account: Account, county: str, state: str, types: list[str], *, zip_code: str = "") -> dict:
@@ -1119,8 +1223,11 @@ def buy_box(account: Account, county: str, state: str, types: list[str], *, zip_
         zips = [z for z, _ in Counter(z for z in zip_of.values() if z).most_common(FARM)]
         zip_source = "most investor sales"
     notes = [
-        "Buy box is the property avatar from Sold Properties investor sales, then the situations those houses "
-        "had when they sold, stacked. Records are today's SiftMap count with the same filters.",
+        "Buy box is the property avatar from Sold Properties investor sales, then a data priority pyramid of the "
+        "situations those houses had when they sold. Records are today's SiftMap count with the same filters.",
+        "Fewer doors per sale is not automatically better: you still need list volume to produce deals, and at a "
+        "35-50% contact rate you only reach roughly a third to half of the sales in a tier. Work the tightest tiers "
+        "first with your highest-contact channels, then expand down the pyramid until the list has enough volume.",
         "Investor sales and unique buyers are Sold Properties, same window. Unique buyers here are distinct buyers "
         "on those sales, not the 12-month SiftMap sweep.",
         "Sqft and seller tenure are shown, not filtered. Beds and baths stay out unless asked.",
@@ -1179,10 +1286,11 @@ def buy_box(account: Account, county: str, state: str, types: list[str], *, zip_
     codes = {s["codes"][0] for s in ladder["situations"]}
     if codes & BOX_EVENTS:
         notes.append("Situations marked turns over drop off once the house sells. Today's records undercount six "
-                     "months of them, so their per 1,000 reads high. They are ranked, not stacked. Market them as "
-                     "their own list.")
-    if {"is_free_and_clear", "is_high_equity"} <= codes:
-        notes.append("Free and clear and high equity never stack. DataSift puts a house in one or the other.")
+                     "months of them, so their doors per sale reads low. Work them as their own hot list at the "
+                     "tip of the pyramid; they stay out of the evergreen union.")
+    notes.append("AI Score 20-39 still produces sales, but typically holds roughly as many properties as 40-100 "
+                 "with far fewer investor sales. Prioritize niche combinations and 40+ AI scores first; only scale "
+                 "into 20-39 by combining with distressors and/or Visual Distress AI score.")
     notes.append("siftmap_search plus a rung's siftmap_filters is the exact SiftMap search for that buy box.")
     result = {
         "version": BOX_VERSION,

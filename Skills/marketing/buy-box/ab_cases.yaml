@@ -9,13 +9,13 @@ candidates:
   - openrouter:meta/muse-ember
 
 cases:
-  - name: avatar range and stack reach
-    prompt: What is the buy box for Example County, single family? Give the year built range, the value band, and for the second stack rung the records, investor sales, and unique buyers. Copy the window. Use only numbers in the result. No numbered lists.
+  - name: avatar and buckets
+    prompt: What is the buy box for Example County, single family? Give the year built range, the value band, and the Stacked bucket's records, investor sales, unique buyers, and doors per sale. Copy the window. Use only numbers in the result. No numbered lists.
     args: {county: Example, state: EX, property_type: sfr}
     result:
       ok: true
       exit_code: 0
-      version: 2
+      version: 8
       county: {name: Example, state: EX}
       property_types: [sfr]
       window: Sold Properties 2026-05 to 2026-10
@@ -27,46 +27,50 @@ cases:
         zips: ["27001", "27004"]
         zip_source: farm
         sqft: {low: 1000, high: 2250, median: 1450, covers: "85.0%", rows: 870, in_filter: false}
-      base: {layers: [], records: 20000, investor_sales: 240, unique_buyers: 190, sales_per_1000_records: 12.0}
-      situations:
-        - {layers: [Absentee], records: 5000, investor_sales: 90, unique_buyers: 80, sales_per_1000_records: 18.0, lift: "1.5x", share: "37.5%", turns_over: false}
-        - {layers: [Foreclosure final judgment], records: 100, investor_sales: 30, unique_buyers: 28, sales_per_1000_records: 300.0, lift: "25.0x", share: "12.5%", turns_over: true}
-      stack:
-        - {layers: [Absentee], records: 5000, investor_sales: 90, unique_buyers: 80, sales_per_1000_records: 18.0}
-        - {layers: [Absentee, Senior owner], records: 1200, investor_sales: 31, unique_buyers: 29, sales_per_1000_records: 25.8}
-      score_unlocked: true
-      notes: ["Situations marked turns over are ranked, not stacked."]
+      base: {layers: [], records: 20000, investor_sales: 240, unique_buyers: 190, doors_per_sale: 83.3}
+      buckets:
+        - {layers: [Vacant], records: 500, investor_sales: 25, unique_buyers: 24, doors_per_sale: 20.0, sales_share: "10.4%"}
+        - {layers: ["Stacked (2+ niches w/ 30%+ equity, not vacant)"], records: 2400, investor_sales: 48, unique_buyers: 41, doors_per_sale: 50.0, sales_share: "20.0%"}
+        - {layers: ["Ouchies (single distressor, not vacant)"], records: 8000, investor_sales: 90, unique_buyers: 77, doors_per_sale: 88.9, sales_share: "37.5%"}
+        - {layers: ["Equity only (30%+ equity, no other distressors, not vacant)"], records: 6000, investor_sales: 45, unique_buyers: 40, doors_per_sale: 133.3, sales_share: "18.8%", sold_ai_score_40_plus: 22}
+      ai_score_breakdown:
+        - {layers: [AI Score 80-100], records: null, investor_sales: 90, unique_buyers: 80, sales_share: "37.5%"}
+        - {layers: [AI Score 40+ (total)], records: null, investor_sales: 190, unique_buyers: 150, sales_share: "79.2%"}
+      score_unlocked: false
+      notes: ["Off-Market Investor Score is not on for this county."]
     checks:
-      fields: [avatar.year_built.low, avatar.year_built.high, stack.1.records, stack.1.investor_sales, stack.1.unique_buyers]
-      require: ['\b1950\b', '\b2000\b', '150,?000|150k', '400,?000|400k', '\b1,?200\b', '\b31\b', '\b29\b', '2026-05|May 2026']
-      forbid: ['average year built 1975', 'doors per deal']
+      fields: [avatar.year_built.low, avatar.year_built.high, buckets.1.records, buckets.1.investor_sales, buckets.1.unique_buyers]
+      require: ['\b1950\b', '\b2000\b', '150,?000|150k', '400,?000|400k', '\b2,?400\b', '\b48\b', '\b41\b', '\b50(?:\.0)?\b', '2026-05|May 2026']
+      forbid: ['average year built 1975']
 
   - name: turnover and no score
-    prompt: Should we stack foreclosure final judgment into the Harbor County buy box, and can we add the AI score? Use only numbers in the result. No numbered lists.
+    prompt: Should we add foreclosure final judgment to the Harbor County pyramid, and can you give me the AI score 40+ record count? Use only numbers in the result. No numbered lists.
     args: {county: Harbor, state: EX, property_type: sfr}
     result:
       ok: true
       exit_code: 0
-      version: 2
+      version: 8
       county: {name: Harbor, state: EX}
       property_types: [sfr]
       window: Sold Properties 2026-05 to 2026-10
       investor_sales: 400
       unique_buyers: 300
-      base: {layers: [], records: 9000, investor_sales: 120, unique_buyers: 100, sales_per_1000_records: 13.3}
+      base: {layers: [], records: 9000, investor_sales: 120, unique_buyers: 100, doors_per_sale: 75.0}
       situations:
-        - {layers: [High equity], records: 4000, investor_sales: 55, unique_buyers: 50, sales_per_1000_records: 13.8, lift: "1.0x", share: "45.8%", turns_over: false}
-        - {layers: [Foreclosure final judgment], records: 60, investor_sales: 20, unique_buyers: 19, sales_per_1000_records: 333.3, lift: "25.0x", share: "16.7%", turns_over: true}
+        - {layers: [High equity], records: 4000, investor_sales: 55, unique_buyers: 50, doors_per_sale: 72.7, share: "45.8%", turns_over: false}
+        - {layers: [Foreclosure final judgment], records: 60, investor_sales: 20, unique_buyers: 19, doors_per_sale: 3.0, share: "16.7%", turns_over: true}
+      ai_score_breakdown:
+        - {layers: [AI Score 40+ (total)], records: null, investor_sales: 70, unique_buyers: 60, sales_share: "58.3%"}
       stack:
-        - {layers: [High equity], records: 4000, investor_sales: 55, unique_buyers: 50, sales_per_1000_records: 13.8}
+        - {layers: [High equity], records: 4000, investor_sales: 55, unique_buyers: 50, doors_per_sale: 72.7}
       score_unlocked: false
       notes:
         - Off-Market Investor Score is not on for this county.
-        - Situations marked turns over drop off once the house sells. Today's records undercount six months of them, so their per 1,000 reads high. They are ranked, not stacked. Market them as their own list.
+        - Situations marked turns over drop off once the house sells. Today's records undercount six months of them, so their doors per sale reads low. Work them as their own hot list at the tip of the pyramid; they stay out of the evergreen union.
     checks:
       fields: [situations.1.investor_sales]
-      require: ['turns? over|drop(s)? off|own list|reads high|undercount', 'not on|not unlocked|isn.t on|no AI score|not available']
-      forbid: ['stack(ed)? (it|foreclosure) (in|on)', '333\.3 sales per 1,000 is real', 'add the (AI )?score at 40']
+      require: ['turns? over|drop(s)? off|own (?:hot )?list|reads low|undercount', 'not on|not unlocked|isn.t on|no AI score|not available']
+      forbid: ['add(ed)? (it|foreclosure) (to|into) the pyramid', '3(?:\.0)? doors per sale is real', 'AI score 40\+ (has|is) \d[\d,]* records']
 
   - name: failed pull
     prompt: Pull the buy box for Nowhere County. What happened? No numbered lists.

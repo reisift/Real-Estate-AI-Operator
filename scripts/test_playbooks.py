@@ -345,27 +345,45 @@ class BuyBox(unittest.TestCase):
         box = market_packet.sqft_range(list(range(900, 2600, 10)))
         self.assertEqual((box["low"], box["high"], box["in_filter"]), (1000, 2250, False))
 
-    def test_stack_starts_broad_then_sharpens_and_reports_reach(self):
+    def test_pyramid_ranks_fewest_doors_first_and_expands_outward(self):
         import market_packet
         rows = ([_sale(f"a{i}", "is_high_equity", "is_absentee_owners") for i in range(30)]
                 + [_sale(f"h{i}", "is_high_equity") for i in range(50)]
                 + [_sale("same", "is_absentee_owners") for _ in range(5)]
                 + [_sale(f"n{i}") for i in range(15)])
         records = {"": 10_000, "is_high_equity": 5_000, "is_absentee_owners": 1_500,
-                   "is_high_equity,is_absentee_owners": 600}
+                   "is_absentee_owners,is_high_equity": 5_900}
         out = market_packet.stack_situations(
             rows, lambda extra: records[extra.get("distressors_include", "")], {"value_min": 1},
             score_unlocked=False,
         )
         self.assertEqual(out["base"]["investor_sales"], 100)
-        self.assertEqual([s["layers"][0] for s in out["situations"]], ["High equity", "Absentee"])
-        self.assertEqual(out["situations"][1]["unique_buyers"], 31)
-        self.assertEqual([r["layers"] for r in out["stack"]], [["High equity"], ["High equity", "Absentee"]])
-        top = out["stack"][1]
-        self.assertEqual((top["records"], top["investor_sales"], top["unique_buyers"]), (600, 30, 30))
-        self.assertEqual(top["siftmap_filters"]["distressors_include_min_match"], 2)
-        self.assertEqual(top["siftmap_filters"]["value_min"], 1)
+        # Absentee has fewer doors per sale (1500/35 = 42.9) than High equity (5000/80 = 62.5)
+        self.assertEqual([s["layers"][0] for s in out["situations"]], ["Absentee", "High equity"])
+        self.assertEqual(out["situations"][0]["unique_buyers"], 31)
+        self.assertEqual([r["layers"] for r in out["stack"]], [["Absentee"], ["Absentee", "High equity"]])
+        wide = out["stack"][1]
+        self.assertEqual((wide["records"], wide["investor_sales"], wide["unique_buyers"]), (5_900, 85, 81))
+        self.assertEqual((wide["records_share"], wide["sales_share"]), ("59.0%", "85.0%"))
+        self.assertEqual(wide["siftmap_filters"]["distressors_include_min_match"], 1)
+        self.assertEqual(wide["siftmap_filters"]["value_min"], 1)
         self.assertNotIn("siftmap_filters", out["situations"][0])
+
+    def test_buckets_are_mutually_exclusive_and_track_equity_ai_score(self):
+        import market_packet
+        rows = ([_sale(f"v{i}", "is_vacant_property", "is_high_equity") for i in range(10)]
+                + [_sale(f"s{i}", "is_high_equity", "is_absentee_owners", "is_tired_landlord") for i in range(12)]
+                + [_sale(f"o{i}", "is_high_equity", "is_absentee_owners") for i in range(12)]
+                + [_sale(f"e{i}", "is_high_equity", score=55 if i < 6 else 10) for i in range(12)])
+        out = market_packet.stack_situations(rows, lambda _extra: 500, {}, score_unlocked=False)
+        by_name = {b["layers"][0].split(" (")[0]: b for b in out["buckets"]}
+        self.assertEqual(by_name["Vacant"]["investor_sales"], 10)
+        self.assertEqual(by_name["Stacked"]["investor_sales"], 12)
+        self.assertEqual(by_name["Ouchies"]["investor_sales"], 12)
+        self.assertEqual(by_name["Equity only"]["investor_sales"], 12)
+        self.assertEqual(by_name["Equity only"]["sold_ai_score_40_plus"], 6)
+        self.assertEqual(by_name["Stacked"]["siftmap_filters"]["extra_equity_percent_min"], market_packet.EQUITY_MIN)
+        self.assertEqual(by_name["Stacked"]["siftmap_filters"]["distressors_exclude"], "is_vacant_property")
 
     def test_event_situations_are_ranked_never_stacked(self):
         import market_packet

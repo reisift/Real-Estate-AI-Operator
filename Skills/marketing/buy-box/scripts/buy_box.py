@@ -20,9 +20,11 @@ from market_packet import buy_box, fail, need_type  # noqa: E402
 
 
 def _reach(rung: dict) -> str:
-    rate = rung.get("sales_per_1000_records")
-    tail = f", {rate} sales per 1,000 records" if rate is not None else ""
-    return (f"{rung.get('records')} records, {rung.get('investor_sales')} investor sales, "
+    doors = rung.get("doors_per_sale")
+    rec_share = f" ({rung['records_share']} of avatar)" if rung.get("records_share") else ""
+    sales_share = f" ({rung['sales_share']} captured)" if rung.get("sales_share") else ""
+    tail = f", {doors} doors per sale" if doors is not None else ""
+    return (f"{rung.get('records')} records{rec_share}, {rung.get('investor_sales')} investor sales{sales_share}, "
             f"{rung.get('unique_buyers')} unique buyers{tail}")
 
 
@@ -55,21 +57,49 @@ def digest(result: dict) -> str:
         )
     base = result.get("base") or {}
     lines.append(f"Avatar alone: {_reach(base)}.")
+    buckets = result.get("buckets") or []
+    if buckets:
+        lines.append("Buckets (mutually exclusive — prioritize top to bottom):")
+        for row in buckets:
+            extra = ""
+            if "sold_ai_score_40_plus" in row:
+                extra = f" ({row['sold_ai_score_40_plus']} of those sales had AI Score 40+)"
+            lines.append(f"- {row['layers'][0]}: {_reach(row)}{extra}.")
+    score_bands = result.get("ai_score_breakdown") or []
+    if score_bands:
+        tail = "" if result.get("score_unlocked") else " (Sold Properties only; SiftMap counts need score add-on)"
+        lines.append(f"AI Score breakdown{tail}:")
+        for row in score_bands:
+            if not row.get("investor_sales") and not row.get("records"):
+                continue
+            if row.get("records") is not None:
+                lines.append(f"- {row['layers'][0]}: {_reach(row)}.")
+            else:
+                lines.append(
+                    f"- {row['layers'][0]}: {row.get('investor_sales')} investor sales "
+                    f"({row.get('sales_share')} of avatar), {row.get('unique_buyers')} unique buyers."
+                )
+    combos = result.get("combinations") or []
+    if combos:
+        lines.append("Combo niches (AND, fewest doors/sale):")
+        for row in combos:
+            lines.append(f"- {' AND '.join(row['layers'])}: {_reach(row)}.")
     situations = result.get("situations") or []
     if situations:
-        lines.append("Situations, by investor sales covered:")
+        lines.append("Single distressors and equity, fewest doors per investor sale to widest (overlap included):")
         for row in situations:
-            lift = f" ({row.get('lift')})" if row.get("lift") else ""
+            doors = f"{row.get('doors_per_sale')} doors/sale" if row.get("doors_per_sale") is not None else "no count"
             turns = ", turns over" if row.get("turns_over") else ""
             lines.append(
-                f"- {row['layers'][0]}: {row.get('investor_sales')} sales ({row.get('share')}), "
-                f"{row.get('records')} records, {row.get('sales_per_1000_records')} per 1,000{lift}{turns}."
+                f"- {row['layers'][0]}: {doors}, {row.get('records')} records, "
+                f"{row.get('investor_sales')} sales ({row.get('share')}){turns}."
             )
     stack = result.get("stack") or []
     if stack:
-        lines.append("Buy box stack:")
+        lines.append("Data priority pyramid (tightest to widest, cumulative OR):")
         for i, rung in enumerate(stack, 1):
-            lines.append(f"{i}. {' + '.join(rung['layers'])}: {_reach(rung)}.")
+            label = rung["layers"][0] if i == 1 else f"+ {rung['layers'][-1]}"
+            lines.append(f"{i}. {label}: {_reach(rung)}.")
     for note in result.get("notes") or []:
         lines.append(note)
     return "\n".join(lines)
