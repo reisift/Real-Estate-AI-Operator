@@ -20,7 +20,7 @@ Copy the repo URL, for example `https://github.com/<you>/my-ai-team.git`.
 
 ## 2. Point this folder at that repo
 
-You originally cloned the class repo (`reisift/AI-Operator`). Keep that as `upstream` for later updates, and add your repo as `origin`.
+You originally cloned the class repo (`reisift/Real-Estate-AI-Operator`). Keep that as `upstream` for later updates, and add your repo as `origin`.
 
 In the IDE terminal, from this project folder:
 

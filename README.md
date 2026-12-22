@@ -142,7 +142,7 @@ curl https://<your-app>.fly.dev/health
 ## Sharing
 
 ```text
-git clone https://github.com/reisift/AI-Operator.git
+git clone https://github.com/reisift/Real-Estate-AI-Operator.git
 ```
 
 Or `python scripts/pack.py` for a zip with no `.env`.
