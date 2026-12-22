@@ -1,5 +1,8 @@
 app = "your-app-name"  # pick your own: guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md step 2
 primary_region = "iad"
+# On deploy the worker stops claiming and finishes running jobs (app/dispatcher.py). Fly's max wait.
+kill_signal = "SIGTERM"
+kill_timeout = 300
 
 [build]
   dockerfile = "Dockerfile"

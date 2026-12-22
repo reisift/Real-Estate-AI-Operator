@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 import socket
 import time
 import traceback
@@ -19,6 +20,19 @@ from .registry import Agent, load_agents
 from .runner import run_agent
 
 WORKER_ID = f"{socket.gethostname()}-{os.getpid()}"
+# Fly sends SIGTERM on deploy and waits kill_timeout (fly.toml) before SIGKILL.
+DELIVERY_GRACE = 30
+_drain: asyncio.Event | None = None
+
+
+def draining() -> bool:
+    return _drain is not None and _drain.is_set()
+
+
+def _begin_drain() -> None:
+    if _drain is not None and not _drain.is_set():
+        print(f"[dispatcher] {WORKER_ID} draining: no new claims, finishing running jobs", flush=True)
+        _drain.set()
 
 
 def _chunks(text: str, size: int) -> list[str]:
@@ -265,6 +279,10 @@ async def _lane(name, slots, *, foreground=None):
     agents = await asyncio.to_thread(load_agents)
     poll = min(0.25, max(0.05, config.WORKER_POLL_SECONDS))
     while True:
+        if draining() and name in ("live", "work"):
+            if active:
+                await asyncio.wait(active.values())
+            return
         try:
             free = slots - len(active)
             if not free:
@@ -304,15 +322,42 @@ async def _periodic(fn, seconds):
         await asyncio.sleep(seconds)
 
 
+async def _deliver_remaining() -> None:
+    """After the last job finishes, give the answers lane time to post what it saved."""
+    deadline = time.monotonic() + DELIVERY_GRACE
+    while time.monotonic() < deadline:
+        try:
+            if not await asyncio.to_thread(bus.due, ("ready", "sending")):
+                return
+        except Exception as exc:
+            print(f"[dispatcher] drain check: {type(exc).__name__}", flush=True)
+            return
+        await asyncio.sleep(1)
+
+
 async def main() -> None:
+    global _drain
     print(f"[dispatcher] {WORKER_ID} memory_bus={bus._use_memory()}", flush=True)
+    loop = asyncio.get_running_loop()
     # Slots bound both long jobs and blocking adapters even on a single-core Fly VM.
-    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=22))
-    await asyncio.gather(
-        _lane("live", 4, foreground=True), _lane("work", 4, foreground=False),
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=22))
+    _drain = asyncio.Event()
+    try:
+        loop.add_signal_handler(signal.SIGTERM, _begin_drain)
+    except (NotImplementedError, RuntimeError, ValueError, AttributeError):
+        pass  # Windows, or the gateway's in-process thread: no drain, same as before.
+    workers = [asyncio.create_task(_lane("live", 4, foreground=True)),
+               asyncio.create_task(_lane("work", 4, foreground=False))]
+    background = [asyncio.create_task(coro) for coro in (
         _lane("answers", 3), _lane("receipts", 2),
         _periodic(scheduler.tick, 5), _periodic(work.recover, 15),
-    )
+    )]
+    await asyncio.gather(*workers)
+    await _deliver_remaining()
+    for task in background:
+        task.cancel()
+    await asyncio.gather(*background, return_exceptions=True)
+    print(f"[dispatcher] {WORKER_ID} drained", flush=True)
 
 
 if __name__ == "__main__":

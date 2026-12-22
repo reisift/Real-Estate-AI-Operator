@@ -431,6 +431,44 @@ def _load_skill(relative, name):
     return module
 
 
+class Drain(unittest.TestCase):
+    def test_draining_lane_stops_claiming_and_waits_for_running_jobs(self):
+        import asyncio
+
+        from app import dispatcher
+
+        finished = []
+
+        async def job():
+            await asyncio.sleep(0.05)
+            finished.append(True)
+
+        async def scenario():
+            dispatcher._drain = asyncio.Event()
+            claimed = []
+
+            def claim_batch(agents, worker, free, foreground=None):
+                claimed.append(free)
+                return [] if claimed[1:] else [{"id": "t1", "claimed_by": "c1", "target_agent": "atlas"}]
+
+            def handle(agent, task):
+                dispatcher._begin_drain()
+                return job()
+
+            with patch.object(dispatcher.bus, "claim_batch", claim_batch), \
+                    patch.object(dispatcher, "handle", handle), \
+                    patch.object(dispatcher, "load_agents", lambda: {"atlas": object()}):
+                await asyncio.wait_for(dispatcher._lane("work", 2, foreground=False), 2)
+            return claimed
+
+        try:
+            claimed = asyncio.run(scenario())
+        finally:
+            dispatcher._drain = None
+        self.assertEqual(claimed, [2])
+        self.assertEqual(finished, [True])
+
+
 class Wiring(unittest.TestCase):
     def test_owners_carry_their_playbooks(self):
         agents = load_agents()

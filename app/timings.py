@@ -24,6 +24,10 @@ DEFAULTS = {
     "datasift:market-finder": 2.26,
     "datasift:map-detail": 1.49,
     "llm:turn": 4.0,
+    # Guess, not a benchmark: a full county analysis runs weather, counts, band, unique buyers, demand,
+    # farm, buy box and overlays, and nothing has finished to record yet. The rolling average replaces this
+    # after the first completed run. Without a seed, the quote falls back to ~7s and is never shown.
+    "tool:market_analysis": 180.0,
 }
 DEFAULT_SECONDS = 3.0
 # Weight of the newest run in the rolling average.
