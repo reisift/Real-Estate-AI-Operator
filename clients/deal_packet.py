@@ -82,8 +82,12 @@ def offer(comps: dict, rehab: dict, *, arv: float | None = None, fee: float = WH
         arv = _num(subject.get("estimated_value")) or _num((rehab.get("subject") or {}).get("estimated_value"))
         arv_source = "estimate"
     tier = rehab.get("recommended") or "medium"
-    rehab_total = _num(rehab.get("interior_plus_capex_add_on")) or _num(rehab.get("recommended_buffered")) or 0
-    capex = round(rehab_total - (_num(rehab.get("recommended_buffered")) or rehab_total))
+    interior = _num(rehab.get("recommended_buffered")) or 0
+    rehab_total = _num(rehab.get("interior_plus_capex_add_on")) or interior
+    capex = round(rehab_total - interior) if interior else 0
+    scenario = next((s for s in (rehab.get("scenarios") or []) if s.get("scenario") == tier), None) or {}
+    capex_all = round(_num((rehab.get("capex_costs") or {}).get("catalog_total")) or 0)
+    rehab_all_capex = round((interior or rehab_total) + capex_all) if capex_all else None
     out = {
         "arv": round(arv) if arv else None,
         "arv_source": arv_source,
@@ -92,8 +96,11 @@ def offer(comps: dict, rehab: dict, *, arv: float | None = None, fee: float = WH
         "comp_count": comps.get("usable_count"),
         "dom_days": (comps.get("dom") or {}).get("avg_days_on_market"),
         "rehab_tier": tier,
+        "rehab_note": str(scenario.get("note") or "").strip() or None,
         "rehab_total": round(rehab_total),
         "capex_add_on": max(0, capex),
+        "capex_all": capex_all or None,
+        "rehab_all_capex": rehab_all_capex,
         "fee": round(fee),
         "flags": [],
     }
@@ -103,6 +110,8 @@ def offer(comps: dict, rehab: dict, *, arv: float | None = None, fee: float = WH
     if arv_source == "estimate":
         out["flags"].append("ARV is the SiftMap estimated value, not a verified after-repair value.")
     out["rough_mao"] = round(arv * ARV_PCT - rehab_total - fee)
+    if rehab_all_capex is not None:
+        out["rough_mao_all_capex"] = round(arv * ARV_PCT - rehab_all_capex - fee)
     dom = _num(out["dom_days"])
     market = round(dom / 30, 1) if dom else DEFAULT_MARKET_MONTHS
     if not dom:
@@ -156,7 +165,15 @@ def note(address: str, mode: str, numbers: dict, buyers: dict | None, *, agent: 
         f"Flippers paid {_money(numbers.get('wholesale_anchor'))}."
     )
     capex = f", with {_money(numbers['capex_add_on'])} CapEx" if numbers.get("capex_add_on") else ""
-    lines.append(f"Rehab: {numbers['rehab_tier'].replace('_', ' ')} {_money(numbers['rehab_total'])}{capex}.")
+    assumes = f" ({numbers['rehab_note']})" if numbers.get("rehab_note") else ""
+    lines.append(f"Rehab: {numbers['rehab_tier'].replace('_', ' ')} {_money(numbers['rehab_total'])}{capex}{assumes}.")
+    if numbers.get("rehab_all_capex") is not None:
+        worst_mao = (f", Rough MAO {_money(numbers['rough_mao_all_capex'])}"
+                     if numbers.get("rough_mao_all_capex") is not None else "")
+        lines.append(
+            f"If all CapEx needs replaced (+{_money(numbers['capex_all'])} for roof, HVAC, water heater, "
+            f"plumbing, electrical, junk): rehab {_money(numbers['rehab_all_capex'])}{worst_mao}."
+        )
     if numbers.get("rough_mao") is not None:
         lines.append(f"Rough MAO {_money(numbers['rough_mao'])} (ARV x 70% - rehab - {_money(numbers['fee'])} fee).")
     full = numbers.get("full")
