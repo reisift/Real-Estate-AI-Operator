@@ -2,10 +2,10 @@
 name: market-analysis
 description: "Full county market analysis in one call: weather, counts, value band, unique buyers, Demand Score, farm rank, buy box, and the closed-deal or leads overlay when asked. Runs playbooks/market-analysis.md in order with one unique-buyers pull."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-21: 84.7% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0028395 → $0.000434471).
+# A/B result 2026-12-21: 90.0% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.002912833 → $0.000290761).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember-1.1
+  primary: openrouter:xiaomi/mimo-v2.6-pro
   fallback: anthropic:claude-sonnet-5-5
 ---
 # Market analysis

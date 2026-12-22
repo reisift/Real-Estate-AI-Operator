@@ -128,7 +128,8 @@ def _combine(results: dict[str, dict], types: list[str], *, closed_deals: bool) 
         "county_unique_buyers": demand.get("county_unique_buyers"),
         "county_inventory": counts.get("county_inventory") or demand.get("county_inventory"),
         "usage_opens": (results.get("unique_buyers") or {}).get("usage_opens"),
-        "buy_box": {k: box.get(k) for k in ("investor_sales", "averages", "combinations", "remainder") if box.get(k) is not None},
+        "buy_box": {k: box.get(k) for k in ("window", "investor_sales", "unique_buyers", "avatar", "base", "stack",
+                                            "siftmap_search") if box.get(k) is not None},
         "steps": steps,
         "missing": missing,
     }

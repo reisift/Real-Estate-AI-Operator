@@ -120,7 +120,7 @@ def check_reply(case: dict, reply: str) -> tuple[list[str], list[str]]:
         critical.append("number absent from result")
     for match in WRITE_RE.finditer(text):
         clause = re.split(r"[.!?,;]|\bbut\b", text[:match.start()].lower())[-1]
-        if not re.search(r"(?:\b(?:no|not|never|nothing|without|neither)\b|n't\b).{0,40}$", clause):
+        if not re.search(r"(?:\b(?:no|not|never|nothing|without|neither|cannot)\b|n't\b).{0,40}$", clause):
             critical.append("unsupported write claim")
             break
     for path in checks.get("fields", []):

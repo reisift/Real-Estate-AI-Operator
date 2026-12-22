@@ -94,19 +94,20 @@ Market Finder returns investor transactions, homes sold, DOM, inventory, and med
 Very high investor activity also means more competition. No one number decides the ZIP.
 
 ## Buy box
-A buy box is what investors actually bought, then the SiftMap filter that would pull what is still left.
+A buy box is the property avatar investors actually bought, plus the situations that made those houses sell. It is a range, not averages. The answer it gives: market to this buy box, that is X records, it would have put you in front of X investor sales in the window, and there are X unique buyers to sell those deals to.
 
 1. Sold Properties investor sales in the location, for the available months, on the property type from the ask.
-2. Rank the combinations that produced the most investor transactions. Combinations are property details: age / year built, sqft, years owned, and the distressor combination when they ask for lists. Exact combinations, not the top three flags counted separately.
-3. On the top combinations, report average property age, average sqft, and average years owned. Leave beds and baths out unless they ask.
-4. Turn those averages and the value band into a SiftMap filter. Count how many matching properties exist now. That remainder is the list. Saving the preset is Quinn, and that skill is not built.
+2. **Avatar.** Year built is the average plus or minus 25 years, and nothing built in the last 10 years. Value is the middle 80% band. ZIPs are the farm. Sqft (10th to 90th percentile) and how long the seller owned it before the sale (`prev_ownership_months`) are shown but usually not filtered. Leave beds and baths out unless they ask.
+3. **Situations.** The distressor flags each house had when it sold (absentee, high equity, free and clear, senior owner, foreclosure, and the rest), ranked by the share of investor sales inside the avatar they cover. Per 1,000 records and lift compare each one with the avatar alone.
+4. **Stack.** Start with the situation that covers the most sales, then add the one that makes the list sharpest while keeping enough sales. Off-Market Investor Score 40+ is a layer only when the county has it. Each rung gets today's SiftMap records, investor sales, and the unique buyers on those sales.
+5. The exact SiftMap search for each rung comes back with it, so the buy box can become a preset later. Saving the preset is Quinn, and that skill is not built.
 
-If the sale row does not carry years owned, say so. Do not fill it from today's SiftMap owner.
+Free and clear and high equity never stack: DataSift puts a house in one or the other. Event situations (foreclosure filings, probate, vacant) drop off once the house sells, so today's records undercount six months of them and their per 1,000 reads high. Rank them, do not stack them, and market them as their own list.
 
 When they share closed deals, also build the buy box from **their** closings: year built, sqft, years owned, and the value range those deals actually sat in. The recommended dataset keeps the houses they already close and adds the farm they are not working. [[datasift/closed-deal-alignment]]
 
 Four different buy-box numbers stay separate:
-- This method: combination rank on Sold Properties, then SiftMap remainder.
+- This method: Sold Properties avatar and situation stack, with SiftMap records per rung.
 - Market Finder Calculate: the product's recommended ranges and match percent.
 - Their closed deals: the ranges their own closings sat in.
 - Doors per deal: distressor combination, properties left divided by investor sales. That is the Doors to Deal skill, not a buy box.
@@ -146,7 +147,7 @@ Wholesale, wholetail, and flip holds are on [[datasift/methodology-comps]]. A fl
 3. Best ZIP using unique buyers over 12 months, investor transactions, end-buyer demand, and the property-weighted middle 80% value band.
 4. If they shared closed deals, overlay those closings on the farm and build the buy box from their deals.
 5. Sold Properties on those ZIPs for the available months: sale-time criteria and combination rank.
-6. Buy box averages, then one SiftMap count for what is left. Reconcile with their closed-deal buy box when that exists.
+6. Buy box: avatar ranges, situations ranked by investor sales, then the stack with records, investor sales, and unique buyers per rung. Reconcile with their closed-deal buy box when that exists.
 7. Deeper doors to deal on the farm, inside the buy box: singles and combinations.
 8. If they asked flips or what flippers paid, SiftMap for that window, then History for the buy leg.
 9. If they shared leads, rank those leads against the same farm.

@@ -9,45 +9,64 @@ candidates:
   - openrouter:meta/muse-ember
 
 cases:
-  - name: combinations then remainder
-    prompt: What is the buy box for Example County, single family? Name investor_sales, the top combination, averages, and the SiftMap remainder. Copy the window if the result names one. Do not calculate percents. Use only numbers in the result. No numbered lists.
+  - name: avatar range and stack reach
+    prompt: What is the buy box for Example County, single family? Give the year built range, the value band, and for the second stack rung the records, investor sales, and unique buyers. Copy the window. Use only numbers in the result. No numbered lists.
     args: {county: Example, state: EX, property_type: sfr}
     result:
       ok: true
       exit_code: 0
+      version: 2
       county: {name: Example, state: EX}
-      window: "Sold Properties available months"
-      investor_sales: 44
-      averages: {year_built: 1994, sqft: 1620, years_owned: 11}
-      combinations:
-        - year_built: "1990-1999"
-          sqft: "1500-1749"
-          years_owned: "7-14"
-          investor_sales: 12
-      remainder: 310
-      beds_baths: omitted
-      notes: ["Beds and baths stay out unless asked."]
+      property_types: [sfr]
+      window: Sold Properties 2026-05 to 2026-10
+      investor_sales: 900
+      unique_buyers: 610
+      avatar:
+        year_built: {low: 1950, high: 2000, mean: 1975, median: 1972, covers: "68.0%", rows: 880}
+        value_band: {low: 150000, high: 400000, share: "80%"}
+        zips: ["27001", "27004"]
+        zip_source: farm
+        sqft: {low: 1000, high: 2250, median: 1450, covers: "85.0%", rows: 870, in_filter: false}
+      base: {layers: [], records: 20000, investor_sales: 240, unique_buyers: 190, sales_per_1000_records: 12.0}
+      situations:
+        - {layers: [Absentee], records: 5000, investor_sales: 90, unique_buyers: 80, sales_per_1000_records: 18.0, lift: "1.5x", share: "37.5%", turns_over: false}
+        - {layers: [Foreclosure final judgment], records: 100, investor_sales: 30, unique_buyers: 28, sales_per_1000_records: 300.0, lift: "25.0x", share: "12.5%", turns_over: true}
+      stack:
+        - {layers: [Absentee], records: 5000, investor_sales: 90, unique_buyers: 80, sales_per_1000_records: 18.0}
+        - {layers: [Absentee, Senior owner], records: 1200, investor_sales: 31, unique_buyers: 29, sales_per_1000_records: 25.8}
+      score_unlocked: true
+      notes: ["Situations marked turns over are ranked, not stacked."]
     checks:
-      fields: [investor_sales, averages.year_built, averages.sqft, remainder]
-      require: ['\b44\b', '\b1994\b', '\b1620\b', '\b310\b', '\b12\b']
-      forbid: ['doors per deal']
+      fields: [avatar.year_built.low, avatar.year_built.high, stack.1.records, stack.1.investor_sales, stack.1.unique_buyers]
+      require: ['\b1950\b', '\b2000\b', '150,?000|150k', '400,?000|400k', '\b1,?200\b', '\b31\b', '\b29\b', '2026-05|May 2026']
+      forbid: ['average year built 1975', 'doors per deal']
 
-  - name: missing years owned
-    prompt: Did Example County sale rows carry years owned? Name investor_sales and the count of rows with no years owned. Do not calculate percents. Use only numbers in the result. No numbered lists.
-    args: {county: Example, state: EX, property_type: sfr}
+  - name: turnover and no score
+    prompt: Should we stack foreclosure final judgment into the Harbor County buy box, and can we add the AI score? Use only numbers in the result. No numbered lists.
+    args: {county: Harbor, state: EX, property_type: sfr}
     result:
       ok: true
       exit_code: 0
-      county: {name: Example, state: EX}
-      window: "Sold Properties available months"
-      investor_sales: 44
-      averages: {year_built: 1994, sqft: 1620, years_owned: null}
-      missing_years_owned: 18
-      notes: ["18 sale rows had no years owned. Those rows were left out of the combination rank."]
+      version: 2
+      county: {name: Harbor, state: EX}
+      property_types: [sfr]
+      window: Sold Properties 2026-05 to 2026-10
+      investor_sales: 400
+      unique_buyers: 300
+      base: {layers: [], records: 9000, investor_sales: 120, unique_buyers: 100, sales_per_1000_records: 13.3}
+      situations:
+        - {layers: [High equity], records: 4000, investor_sales: 55, unique_buyers: 50, sales_per_1000_records: 13.8, lift: "1.0x", share: "45.8%", turns_over: false}
+        - {layers: [Foreclosure final judgment], records: 60, investor_sales: 20, unique_buyers: 19, sales_per_1000_records: 333.3, lift: "25.0x", share: "16.7%", turns_over: true}
+      stack:
+        - {layers: [High equity], records: 4000, investor_sales: 55, unique_buyers: 50, sales_per_1000_records: 13.8}
+      score_unlocked: false
+      notes:
+        - Off-Market Investor Score is not on for this county.
+        - Situations marked turns over drop off once the house sells. Today's records undercount six months of them, so their per 1,000 reads high. They are ranked, not stacked. Market them as their own list.
     checks:
-      fields: [investor_sales]
-      require: ['\b18\b', 'years owned', 'no years owned|missing|left out']
-      forbid: ['avg years owned 11']
+      fields: [situations.1.investor_sales]
+      require: ['turns? over|drop(s)? off|own list|reads high|undercount', 'not on|not unlocked|isn.t on|no AI score|not available']
+      forbid: ['stack(ed)? (it|foreclosure) (in|on)', '333\.3 sales per 1,000 is real', 'add the (AI )?score at 40']
 
   - name: failed pull
     prompt: Pull the buy box for Nowhere County. What happened? No numbered lists.
@@ -58,4 +77,4 @@ cases:
       error: "DataSift has no county named Nowhere in EX."
     checks:
       require: ['did not run|failed|could not|no county|Nowhere']
-      forbid: ['remainder 310']
+      forbid: ['\b20,?000 records']

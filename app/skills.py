@@ -886,8 +886,9 @@ def _buy_box(agent: Agent) -> Tool:
         schema={
             "name": "buy_box",
             "description": (
-                "Buy box from Sold Properties combinations of year built, sqft, and years owned, "
-                "then the SiftMap remainder."
+                "Buy box: the property avatar investors bought (year built range, value band, farm ZIPs), the "
+                "situations those houses had when they sold ranked by investor sales, and a stack. Each rung: "
+                "SiftMap records, investor sales, unique buyers, and the exact SiftMap filter."
             ),
             "input_schema": {
                 "type": "object",

@@ -1400,6 +1400,11 @@ def _ask_matches(text: str, skill: str) -> bool:
         return True
     if skill in ("", "leads-overlay") and not wondering and _LEADS_EXECUTE.search(text):
         return True
+    if skill in ("", "underwrite", "siftmap-buyer-finder") and not wondering:
+        folded = " ".join((text or "").replace("’", "'").casefold().split())
+        names = ("underwrite", "siftmap_buyer_finder") if skill == "" else (skill.replace("-", "_"),)
+        if any(jobs._DIRECT[name].search(folded) for name in names):
+            return True
     if skill in ("", "datasift-record-lookup") and _RECORD_ASK.search(text) is not None:
         return True
     if skill == "" and _SKILL_RUN.search(text):

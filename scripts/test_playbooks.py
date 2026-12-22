@@ -298,6 +298,14 @@ class MarketApproval(unittest.TestCase):
         self.assertTrue(runner.skill_was_requested("single family", "market-analysis", prior=self.PRIOR))
         self.assertFalse(runner.skill_was_requested("what do you think about market analysis?", "market-analysis"))
 
+    def test_gate_lets_direct_underwrite_and_buyer_asks_through(self):
+        self.assertTrue(runner.skill_was_requested("underwrite 10987 Copper Hill Dr", "underwrite"))
+        self.assertTrue(runner.skill_was_requested("Run a quick screen on 12 Main St", "underwrite"))
+        self.assertTrue(runner.skill_was_requested("find me buyers for 12 Main St", "siftmap-buyer-finder"))
+        self.assertTrue(runner.skill_was_requested("underwrite 12 Main St"))
+        self.assertFalse(runner.skill_was_requested("what do you think about underwriting 12 Main?", "underwrite"))
+        self.assertFalse(runner.skill_was_requested("underwrite 12 Main St", "siftmap-buyer-finder"))
+
 
 class ScoreAddon(unittest.TestCase):
     def test_missing_addon_is_not_unlocked_not_an_error(self):
@@ -318,6 +326,67 @@ class ScoreAddon(unittest.TestCase):
         with patch.object(market_packet, "_map_count", side_effect=[500, CRMError("HTTP 500 on POST /properties/search/")]):
             with self.assertRaises(CRMError):
                 market_packet.sees_off_market_score(object(), "Duval", "FL", ["sfr"])
+
+
+def _sale(buyer: str, *flags: str, score: int = 0) -> dict:
+    return {"buyer_id": buyer, "investor_off_market_score": score,
+            "distressor_data": {code: {"is_active": True} for code in flags}}
+
+
+class BuyBox(unittest.TestCase):
+    def test_year_range_is_average_plus_minus_25_and_never_the_last_10_years(self):
+        import market_packet
+        self.assertEqual({k: market_packet.year_range([1960, 1970, 1980], 2026)[k] for k in ("low", "high")},
+                         {"low": 1945, "high": 1995})
+        self.assertEqual(market_packet.year_range([2000, 2010], 2026)["high"], 2016)
+
+    def test_sqft_range_rounds_down_to_250(self):
+        import market_packet
+        box = market_packet.sqft_range(list(range(900, 2600, 10)))
+        self.assertEqual((box["low"], box["high"], box["in_filter"]), (1000, 2250, False))
+
+    def test_stack_starts_broad_then_sharpens_and_reports_reach(self):
+        import market_packet
+        rows = ([_sale(f"a{i}", "is_high_equity", "is_absentee_owners") for i in range(30)]
+                + [_sale(f"h{i}", "is_high_equity") for i in range(50)]
+                + [_sale("same", "is_absentee_owners") for _ in range(5)]
+                + [_sale(f"n{i}") for i in range(15)])
+        records = {"": 10_000, "is_high_equity": 5_000, "is_absentee_owners": 1_500,
+                   "is_high_equity,is_absentee_owners": 600}
+        out = market_packet.stack_situations(
+            rows, lambda extra: records[extra.get("distressors_include", "")], {"value_min": 1},
+            score_unlocked=False,
+        )
+        self.assertEqual(out["base"]["investor_sales"], 100)
+        self.assertEqual([s["layers"][0] for s in out["situations"]], ["High equity", "Absentee"])
+        self.assertEqual(out["situations"][1]["unique_buyers"], 31)
+        self.assertEqual([r["layers"] for r in out["stack"]], [["High equity"], ["High equity", "Absentee"]])
+        top = out["stack"][1]
+        self.assertEqual((top["records"], top["investor_sales"], top["unique_buyers"]), (600, 30, 30))
+        self.assertEqual(top["siftmap_filters"]["distressors_include_min_match"], 2)
+        self.assertEqual(top["siftmap_filters"]["value_min"], 1)
+        self.assertNotIn("siftmap_filters", out["situations"][0])
+
+    def test_event_situations_are_ranked_never_stacked(self):
+        import market_packet
+        rows = ([_sale(f"f{i}", "is_final_judgment", "is_high_equity") for i in range(40)]
+                + [_sale(f"h{i}", "is_high_equity") for i in range(60)])
+        records = {"": 9_000, "is_high_equity": 4_000, "is_final_judgment": 50,
+                   "is_high_equity,is_final_judgment": 40}
+        out = market_packet.stack_situations(
+            rows, lambda extra: records[extra.get("distressors_include", "")], {}, score_unlocked=False,
+        )
+        judgment = next(s for s in out["situations"] if s["codes"] == ["is_final_judgment"])
+        self.assertTrue(judgment["turns_over"])
+        self.assertEqual([r["codes"] for r in out["stack"]], [["is_high_equity"]])
+
+    def test_score_layer_only_when_unlocked(self):
+        import market_packet
+        rows = [_sale(f"s{i}", "is_absentee_owners", score=60) for i in range(20)]
+        locked = market_packet.stack_situations(rows, lambda extra: 100, {}, score_unlocked=False)
+        self.assertNotIn(market_packet.SCORE_LAYER, {s["codes"][0] for s in locked["situations"]})
+        unlocked = market_packet.stack_situations(rows, lambda extra: 100, {}, score_unlocked=True)
+        self.assertIn(market_packet.SCORE_LAYER, {s["codes"][0] for s in unlocked["situations"]})
 
 
 class PdfClaim(unittest.TestCase):

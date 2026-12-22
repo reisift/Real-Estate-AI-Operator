@@ -913,131 +913,297 @@ def farm_rank(account: Account, county: str, state: str, types: list[str], *, sp
     return result
 
 
-def _sale_fields(row: dict) -> dict:
-    year = _num(row.get("year_built") or row.get("year"))
-    sqft = _num(row.get("sqft") or row.get("living_area") or row.get("living_area_sqft") or row.get("square_feet"))
-    owned = _num(row.get("years_owned") or row.get("ownership_years") or row.get("yearsOwned"))
-    score = _num(row.get("investor_score") or row.get("off_market_investor_score"))
-    sale_amount = _num(row.get("sale_amount"))
-    return {"year_built": year, "sqft": sqft, "years_owned": owned, "investor_score": score, "sale_amount": sale_amount}
+BOX_VERSION = 2
+BOX_YEAR_SPREAD = 25
+BOX_NEWEST_AGE = 10
+BOX_SQFT_STEP = 250
+BOX_MIN_SHARE = 0.03
+BOX_MAX_SITUATIONS = 12
+BOX_MAX_LAYERS = 3
+BOX_KEEP = 0.2
+BOX_MIN_SALES = 10
+SCORE_LAYER = "off_market_score_40"
+# Event flags drop off once the house sells, so today's SiftMap count undercounts six months of them.
+BOX_EVENTS = frozenset({
+    "is_final_judgment", "is_lis_pendens", "is_notice_of_default", "is_notice_of_foreclosure", "is_court_order",
+    "is_probate_properties", "is_pre_probate", "is_obituary_property", "is_estate_sales", "is_inheritance_property",
+    "is_vacant_property", "is_divorce_property", "is_bankruptcy_property", "is_eviction", "is_zombie_property",
+})
+# Sale-row distressor codes that SiftMap also filters on (reference/siftmap-filters.md), in plain words.
+BOX_LABELS = {
+    "is_absentee_owners": "Absentee", "is_free_and_clear": "Free and clear", "is_high_equity": "High equity",
+    "is_senior_homeowners": "Senior owner", "is_oos_owners": "Out-of-state owner", "is_tired_landlord": "Tired landlord",
+    "is_vacant_property": "Vacant", "is_final_judgment": "Foreclosure final judgment", "is_lis_pendens": "Lis pendens",
+    "is_notice_of_default": "Notice of default", "is_notice_of_foreclosure": "Notice of foreclosure",
+    "is_heirs_property": "Heirs", "is_probate_properties": "Probate", "is_pre_probate": "Pre-probate",
+    "is_inheritance_property": "Inheritance", "is_estate_sales": "Estate sale", "is_obituary_property": "Obituary",
+    "is_recent_deliquent": "Tax delinquent", "is_state_tax": "Tax lien", "is_federal_lien": "Federal lien",
+    "is_hoa_lien": "HOA lien", "is_other_lien": "Other lien", "is_judgment_liens": "Judgment lien",
+    "is_court_order": "Court order", "is_bankruptcy_property": "Bankruptcy", "is_divorce_property": "Divorce",
+    "is_eviction": "Eviction", "is_bad_credit": "Bad credit", "is_low_income": "Low income",
+    "is_zombie_property": "Zombie", "is_short_term_loan": "Short-term loan", "is_criminal_felony": "Criminal felony",
+    SCORE_LAYER: f"Off-Market Investor Score {SCORE_MIN}+",
+}
 
 
-def _bucket_year(year) -> str | None:
-    if year is None:
+def _sale_flags(row: dict, score_unlocked: bool = False) -> set[str]:
+    data = row.get("distressor_data") if isinstance(row.get("distressor_data"), dict) else {}
+    flags = {code for code, on in data.items()
+             if code in BOX_LABELS and (on is True or (isinstance(on, dict) and on.get("is_active") is True))}
+    if score_unlocked and (_num(row.get("investor_off_market_score")) or 0) >= SCORE_MIN:
+        flags.add(SCORE_LAYER)
+    return flags
+
+
+def _percentile(values, share: float) -> float | None:
+    nums = sorted(float(v) for v in values if v is not None)
+    if not nums:
         return None
-    year = int(year)
-    start = (year // 10) * 10
-    return f"{start}-{start + 9}"
+    pos = (len(nums) - 1) * share
+    low = int(pos)
+    high = min(low + 1, len(nums) - 1)
+    return nums[low] + (nums[high] - nums[low]) * (pos - low)
 
 
-def _bucket_sqft(sqft) -> str | None:
-    if sqft is None:
-        return None
-    sqft = int(sqft)
-    start = (sqft // 250) * 250
-    return f"{start}-{start + 249}"
+def _share(part: int, whole: int) -> str | None:
+    return None if not whole else f"{round(100.0 * part / whole, 1)}%"
 
 
-def _bucket_owned(years) -> str | None:
-    if years is None:
-        return None
-    years = float(years)
-    if years < 2:
-        return "0-1"
-    if years < 7:
-        return "2-6"
-    if years < 15:
-        return "7-14"
-    return "15+"
-
-
-def _avg(values: list[float]) -> float | None:
-    nums = [float(v) for v in values if v is not None]
+def year_range(years, this_year: int) -> dict | None:
+    """Average year built plus or minus 25 years, and nothing built in the last 10 years."""
+    nums = [int(y) for y in years if _num(y)]
     if not nums:
         return None
     mean = sum(nums) / len(nums)
-    return int(mean) if mean.is_integer() else round(mean, 1)
+    low = round(mean) - BOX_YEAR_SPREAD
+    high = min(round(mean) + BOX_YEAR_SPREAD, this_year - BOX_NEWEST_AGE)
+    inside = sum(1 for y in nums if low <= y <= high)
+    return {"low": low, "high": high, "mean": round(mean), "median": round(_percentile(nums, 0.5)),
+            "covers": _share(inside, len(nums)), "rows": len(nums)}
+
+
+def sqft_range(sqfts) -> dict | None:
+    """10th to 90th percentile living area, each end rounded down to 250 sqft. Shown, not filtered."""
+    nums = [float(s) for s in sqfts if _num(s)]
+    if not nums:
+        return None
+    low = int(_percentile(nums, 0.1) // BOX_SQFT_STEP * BOX_SQFT_STEP)
+    high = int(_percentile(nums, 0.9) // BOX_SQFT_STEP * BOX_SQFT_STEP)
+    if high <= low:
+        high = low + BOX_SQFT_STEP
+    inside = sum(1 for s in nums if low <= s <= high)
+    return {"low": low, "high": high, "median": round(_percentile(nums, 0.5)), "covers": _share(inside, len(nums)),
+            "rows": len(nums), "in_filter": False}
+
+
+def seller_tenure(rows: list[dict]) -> dict | None:
+    """How long the seller owned the house before this sale (prev_ownership_months). Shown, not filtered."""
+    years = [m / 12.0 for m in (_num(r.get("prev_ownership_months")) for r in rows) if m is not None]
+    if not years:
+        return None
+    return {"median": round(_percentile(years, 0.5), 1),
+            "middle_half": [round(_percentile(years, 0.25), 1), round(_percentile(years, 0.75), 1)],
+            "rows": len(years), "of": len(rows), "in_filter": False}
+
+
+def _layer_filters(layers) -> dict:
+    """SiftMap filter for situations that must all be true (AND)."""
+    codes = [code for code in layers if code != SCORE_LAYER]
+    out: dict = {}
+    if codes:
+        out.update(distressors_method="custom", distressors_include=",".join(codes),
+                   distressors_include_min_match=len(codes))
+    if SCORE_LAYER in layers:
+        out["investor_off_market_score_min"] = SCORE_MIN
+    return out
+
+
+def _unique_buyers(rows: list[dict]) -> int:
+    return len({r.get("buyer_id") for r in rows if r.get("buyer_id")})
+
+
+def _rung(layers: list[str], rows: list[dict], records: int | None, base_rate: float | None,
+          base_filters: dict) -> dict:
+    sales = len(rows)
+    rate = round(1000.0 * sales / records, 1) if records else None
+    return {
+        "layers": [BOX_LABELS.get(code, code) for code in layers],
+        "codes": list(layers),
+        "records": records,
+        "investor_sales": sales,
+        "unique_buyers": _unique_buyers(rows),
+        "sales_per_1000_records": rate,
+        "lift": f"{round(rate / base_rate, 1)}x" if rate is not None and base_rate else None,
+        "siftmap_filters": {**base_filters, **_layer_filters(layers)},
+    }
+
+
+def stack_situations(rows: list[dict], count, base_filters: dict, *, score_unlocked: bool) -> dict:
+    """Rank situations by investor sales covered, then stack the next one that makes the list sharpest.
+
+    `rows` are the investor sales inside the avatar. `count(filters)` is the SiftMap record count for the
+    avatar plus those filters. Every rung keeps at least 20% of the rung before it and 10 sales. Event
+    situations (BOX_EVENTS) are ranked but never stacked: their per-1,000 against today's records reads high.
+    """
+    flags = [_sale_flags(r, score_unlocked) for r in rows]
+    base_records = count({})
+    base_rate = round(1000.0 * len(rows) / base_records, 1) if base_records else None
+    base = _rung([], rows, base_records, base_rate, base_filters)
+    tally = Counter(code for f in flags for code in f)
+    floor = max(1, math.ceil(BOX_MIN_SHARE * len(rows)))
+    candidates = [code for code, n in tally.most_common() if n >= floor][:BOX_MAX_SITUATIONS]
+
+    def matching(layers) -> list[dict]:
+        need = set(layers)
+        return [r for r, f in zip(rows, flags, strict=True) if need <= f]
+
+    situations = []
+    for code in candidates:
+        hit = matching([code])
+        rung = _rung([code], hit, count(_layer_filters([code])), base_rate, base_filters)
+        situations.append(rung)
+    standing = [s for s in situations if s["codes"][0] not in BOX_EVENTS]
+    stack: list[dict] = [dict(standing[0])] if standing else []
+    for rung in situations:
+        rung["share"] = _share(rung["investor_sales"], len(rows))
+        rung["turns_over"] = rung["codes"][0] in BOX_EVENTS
+        rung.pop("siftmap_filters")
+    while stack and len(stack) < BOX_MAX_LAYERS:
+        last = stack[-1]
+        keep = max(BOX_MIN_SALES, math.ceil(BOX_KEEP * last["investor_sales"]))
+        best = None
+        for code in candidates:
+            if code in last["codes"] or code in BOX_EVENTS:
+                continue
+            layers = [*last["codes"], code]
+            hit = matching(layers)
+            if len(hit) < keep:
+                continue
+            rung = _rung(layers, hit, count(_layer_filters(layers)), base_rate, base_filters)
+            if rung["sales_per_1000_records"] is None:
+                continue
+            if best is None or rung["sales_per_1000_records"] > best["sales_per_1000_records"]:
+                best = rung
+        if best is None or (last["sales_per_1000_records"] or 0) >= best["sales_per_1000_records"]:
+            break
+        stack.append(best)
+    return {"base": base, "situations": situations, "stack": stack}
 
 
 def buy_box(account: Account, county: str, state: str, types: list[str], *, zip_code: str = "") -> dict:
+    """The property avatar investors bought, the situations that made them sell, and what marketing to it reaches.
+
+    Avatar: year built range, value band, and the farm ZIPs. Situations: Sold Properties distressor flags at the
+    sale, ranked by investor sales covered, then stacked. Every rung reports SiftMap records today, investor sales
+    in the Sold Properties window, and the unique buyers on those sales.
+    """
     packet = load_packet(county, state, types)
-    if packet.get("buy_box") and not zip_code:
-        return packet["buy_box"]
+    cached = packet.get("buy_box")
+    if cached and cached.get("version") == BOX_VERSION and not zip_code:
+        return cached
     name, state_code, _fips = resolve(account, county, state)
-    filters = _sold_filters(types, zip_code=zip_code)
-    table = account.sold_table(name, state_code, filters=filters)
+    table = account.sold_table(name, state_code, filters=_sold_filters(types, zip_code=zip_code))
+    rows = table.get("rows") or []
+    scope = table.get("scope") or {}
+    months = sorted(str(m)[:7] for m in scope.get("months") or [])
+    window = f"Sold Properties {months[0]} to {months[-1]}" if months else "Sold Properties available months"
+    packet = load_packet(name, state_code, types)
+    band = (packet.get("band") or {}).get("value_band") or {}
+    farm = [str(r["zip"]) for r in (packet.get("farm") or {}).get("farm") or [] if r.get("zip")]
+    zip_of = {id(r): str(r.get("property_zip") or "")[:5] for r in rows}
+    if zip_code:
+        zips, zip_source = [zip_code], "asked"
+    elif farm:
+        zips, zip_source = farm, "farm"
+    else:
+        zips = [z for z, _ in Counter(z for z in zip_of.values() if z).most_common(FARM)]
+        zip_source = "most investor sales"
     notes = [
-        "Buy box is Sold Properties combinations, then the SiftMap remainder. Beds and baths stay out unless asked.",
-        "Sold Properties is the available months, typically a month behind.",
+        "Buy box is the property avatar from Sold Properties investor sales, then the situations those houses "
+        "had when they sold, stacked. Records are today's SiftMap count with the same filters.",
+        "Investor sales and unique buyers are Sold Properties, same window. Unique buyers here are distinct buyers "
+        "on those sales, not the 12-month SiftMap sweep.",
+        "Sqft and seller tenure are shown, not filtered. Beds and baths stay out unless asked.",
     ]
-    combos: dict[tuple, list[dict]] = defaultdict(list)
-    missing_owned = 0
-    investor_rows = []
-    for raw in table.get("rows") or []:
-        fields = _sale_fields(raw)
-        investor_rows.append({**fields, "zip": str(raw.get("property_zip") or "")[:5]})
-        if fields["years_owned"] is None:
-            missing_owned += 1
-        key = (_bucket_year(fields["year_built"]), _bucket_sqft(fields["sqft"]), _bucket_owned(fields["years_owned"]))
-        if None in key:
-            continue
-        combos[key].append(fields)
-    ranked = []
-    for key, items in combos.items():
-        ranked.append({
-            "year_built": key[0],
-            "sqft": key[1],
-            "years_owned": key[2],
-            "investor_sales": len(items),
-            "avg_year_built": _avg([i["year_built"] for i in items]),
-            "avg_sqft": _avg([i["sqft"] for i in items]),
-            "avg_years_owned": _avg([i["years_owned"] for i in items]),
-        })
-    ranked.sort(key=lambda r: (-r["investor_sales"], str(r["year_built"]), str(r["sqft"])))
-    if missing_owned:
-        notes.append(f"{missing_owned} sale rows had no years owned. Those rows were left out of the combination rank.")
-    top = ranked[:8]
-    band = (load_packet(name, state_code, types).get("band") or {}).get("value_band") or {}
-    remainder = None
-    filters_used = {}
-    if top:
-        years = [c["avg_year_built"] for c in top if c.get("avg_year_built") is not None]
-        sqfts = [c["avg_sqft"] for c in top if c.get("avg_sqft") is not None]
-        owned = [c["avg_years_owned"] for c in top if c.get("avg_years_owned") is not None]
-        extra = {}
+    if zip_source == "most investor sales":
+        notes.append("No farm in the packet, so the ZIPs are the five with the most investor sales.")
+    years = year_range([r.get("year_built") for r in rows], datetime.now(timezone.utc).year)
+    base_filters: dict = {}
+    if years:
+        base_filters.update(extra_year_built_min=years["low"], extra_year_built_max=years["high"])
+    if band.get("low") is not None and band.get("high") is not None:
+        base_filters.update(value_type="est_value", value_min=band["low"], value_max=band["high"])
+    else:
+        notes.append("No value band in the packet, so the avatar has no value range.")
+
+    def inside(row: dict) -> bool:
+        if zip_of[id(row)] not in zips:
+            return False
         if years:
-            extra["extra_year_built_min"] = int(min(years) - 5)
-            extra["extra_year_built_max"] = int(max(years) + 5)
-        if sqfts:
-            extra["extra_sqft_min"] = int(min(sqfts) * 0.9)
-            extra["extra_sqft_max"] = int(max(sqfts) * 1.1)
-        if owned:
-            extra["extra_years_owned_min"] = max(0, int(min(owned) - 1))
-        if band.get("low") is not None:
-            extra["value_type"] = "est_value"
-            extra["value_min"] = band["low"]
-            extra["value_max"] = band["high"]
-        filters_used = extra
+            built = _num(row.get("year_built"))
+            if built is None or not years["low"] <= built <= years["high"]:
+                return False
+        if "value_min" in base_filters:
+            value = _num(row.get("property_value"))
+            if value is None or not base_filters["value_min"] <= value <= base_filters["value_max"]:
+                return False
+        return True
+
+    avatar_rows = [r for r in rows if inside(r)]
+    unlocked = (packet.get("counts") or {}).get("ai_licensed")
+    if unlocked is None:
         try:
-            remainder = _map_count(account, name, state_code, types, zip_code=zip_code, extra=extra)
-        except CRMError as exc:
-            notes.append(f"SiftMap remainder did not load: {exc}")
-    averages = {
-        "year_built": _avg([r["year_built"] for r in investor_rows]),
-        "sqft": _avg([r["sqft"] for r in investor_rows]),
-        "years_owned": _avg([r["years_owned"] for r in investor_rows]),
-        "sale_amount": _avg([r["sale_amount"] for r in investor_rows]),
-    }
+            unlocked = sees_off_market_score(account, name, state_code, types)
+        except CRMError:
+            unlocked = False
+    if not unlocked:
+        notes.append("Off-Market Investor Score is not on for this county.")
+    counted: dict[str, int | None] = {}
+
+    def count(extra: dict) -> int | None:
+        key = json.dumps(extra, sort_keys=True)
+        if key not in counted:
+            found = account.map_search({
+                "county": name, "state": state_code, "zips": zips,
+                "property_types": [MAP_TYPE[t] for t in types], "filters": {**base_filters, **extra},
+            }, limit=1)
+            total = found.get("total")
+            counted[key] = int(total) if isinstance(total, int) else None
+        return counted[key]
+
+    try:
+        ladder = stack_situations(avatar_rows, count, base_filters, score_unlocked=bool(unlocked))
+    except CRMError as exc:
+        notes.append(f"SiftMap record counts did not load: {exc}")
+        ladder = stack_situations(avatar_rows, lambda _extra: None, base_filters, score_unlocked=bool(unlocked))
+    codes = {s["codes"][0] for s in ladder["situations"]}
+    if codes & BOX_EVENTS:
+        notes.append("Situations marked turns over drop off once the house sells. Today's records undercount six "
+                     "months of them, so their per 1,000 reads high. They are ranked, not stacked. Market them as "
+                     "their own list.")
+    if {"is_free_and_clear", "is_high_equity"} <= codes:
+        notes.append("Free and clear and high equity never stack. DataSift puts a house in one or the other.")
+    notes.append("siftmap_search plus a rung's siftmap_filters is the exact SiftMap search for that buy box.")
     result = {
+        "version": BOX_VERSION,
         "county": {"name": name, "state": state_code},
         "property_types": types,
-        "window": table.get("scope"),
-        "investor_sales": len(table.get("rows") or []),
-        "averages": averages,
-        "combinations": top,
-        "siftmap_filters": filters_used,
-        "remainder": remainder,
-        "value_band": band or None,
+        "window": window,
+        "investor_sales": len(rows),
+        "unique_buyers": _unique_buyers(rows),
+        "avatar": {
+            "year_built": years,
+            "value_band": band or None,
+            "zips": zips,
+            "zip_source": zip_source,
+            "sqft": sqft_range([r.get("living_area_sqft") for r in rows]),
+            "seller_years_owned": seller_tenure(rows),
+        },
+        "avatar_sales_left_out": len(rows) - len(avatar_rows),
+        "score_unlocked": bool(unlocked),
+        "siftmap_search": {"county": name, "state": state_code, "zips": zips,
+                           "property_types": [MAP_TYPE[t] for t in types]},
+        **ladder,
         "notes": notes,
     }
     if not zip_code:

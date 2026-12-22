@@ -1,4 +1,4 @@
-"""Buy box from Sold Properties combinations, then the SiftMap remainder.
+"""Buy box: the property avatar investors bought, the situations that sold, and what marketing to it reaches.
 
     python Skills/marketing/buy-box/scripts/buy_box.py --county Wake --state NC --property-type sfr
 """
@@ -19,20 +19,57 @@ from datasift_account import Account, CRMError, DataSiftAuthError  # noqa: E402
 from market_packet import buy_box, fail, need_type  # noqa: E402
 
 
+def _reach(rung: dict) -> str:
+    rate = rung.get("sales_per_1000_records")
+    tail = f", {rate} sales per 1,000 records" if rate is not None else ""
+    return (f"{rung.get('records')} records, {rung.get('investor_sales')} investor sales, "
+            f"{rung.get('unique_buyers')} unique buyers{tail}")
+
+
 def digest(result: dict) -> str:
     county = result["county"]
-    avg = result.get("averages") or {}
+    avatar = result.get("avatar") or {}
+    years = avatar.get("year_built") or {}
+    band = avatar.get("value_band") or {}
+    sqft = avatar.get("sqft") or {}
+    tenure = avatar.get("seller_years_owned") or {}
     lines = [
         f"# {county['name']}, {county['state']} buy box",
-        f"Type: {', '.join(result['property_types'])}. {result.get('investor_sales')} Sold Properties rows.",
-        f"Averages: year built {avg.get('year_built')}, sqft {avg.get('sqft')}, years owned {avg.get('years_owned')}.",
-        f"SiftMap remainder: {result.get('remainder')}.",
+        f"Type: {', '.join(result['property_types'])}. {result.get('window')}: "
+        f"{result.get('investor_sales')} investor sales, {result.get('unique_buyers')} unique buyers.",
     ]
-    for row in result.get("combinations") or []:
+    parts = []
+    if years:
+        parts.append(f"built {years.get('low')}-{years.get('high')} ({years.get('covers')} of investor sales)")
+    if band:
+        parts.append(f"value {band.get('low')} to {band.get('high')}")
+    parts.append(f"ZIPs {', '.join(avatar.get('zips') or [])} ({avatar.get('zip_source')})")
+    lines.append("Avatar: " + ", ".join(parts) + ".")
+    if sqft:
+        lines.append(f"Sqft {sqft.get('low')}-{sqft.get('high')} ({sqft.get('covers')} of sales). Shown, not filtered.")
+    if tenure:
+        low, high = tenure.get("middle_half") or [None, None]
         lines.append(
-            f"{row.get('investor_sales')} sales: year {row.get('year_built')}, sqft {row.get('sqft')}, "
-            f"owned {row.get('years_owned')}."
+            f"Sellers had owned it a median {tenure.get('median')} years (middle half {low}-{high}), "
+            f"on {tenure.get('rows')} of {tenure.get('of')} sales. Shown, not filtered."
         )
+    base = result.get("base") or {}
+    lines.append(f"Avatar alone: {_reach(base)}.")
+    situations = result.get("situations") or []
+    if situations:
+        lines.append("Situations, by investor sales covered:")
+        for row in situations:
+            lift = f" ({row.get('lift')})" if row.get("lift") else ""
+            turns = ", turns over" if row.get("turns_over") else ""
+            lines.append(
+                f"- {row['layers'][0]}: {row.get('investor_sales')} sales ({row.get('share')}), "
+                f"{row.get('records')} records, {row.get('sales_per_1000_records')} per 1,000{lift}{turns}."
+            )
+    stack = result.get("stack") or []
+    if stack:
+        lines.append("Buy box stack:")
+        for i, rung in enumerate(stack, 1):
+            lines.append(f"{i}. {' + '.join(rung['layers'])}: {_reach(rung)}.")
     for note in result.get("notes") or []:
         lines.append(note)
     return "\n".join(lines)
