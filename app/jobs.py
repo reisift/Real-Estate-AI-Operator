@@ -155,11 +155,21 @@ def outcome_label(tool: skills.Tool | None, args: dict | None = None) -> str:
     return "that pull"
 
 
+def preview_write_tool(tool: skills.Tool | None) -> bool:
+    """Short account-write skills expose commit. Reads, previews, and commits stay on the turn."""
+    if tool is None:
+        return False
+    props = ((tool.schema or {}).get("input_schema") or {}).get("properties") or {}
+    return "commit" in props
+
+
 def is_background_tool(tool: skills.Tool | None, args: dict | None = None) -> bool:
     """True when this tool should not block chat/voice."""
     if tool is None:
         return False
     if tool.name in _INLINE or not tool.skill:
+        return False
+    if preview_write_tool(tool):
         return False
     if tool.name == "datasift_account":
         action = str((args or {}).get("action") or "").strip()
@@ -201,10 +211,7 @@ def scoped_args(tool: skills.Tool, args: dict, *, delegated: bool) -> dict:
         args.update(post_note=False, commit_note=False, commit_map=False)
     elif tool.name in {"siftmap_buyer_finder", "market_analysis"}:
         args["spend_usage"] = False
-    elif tool.name in {
-        "records_filter_presets", "siftmap_filter_presets",
-        "account_tags", "account_lists", "task_presets",
-    }:
+    elif preview_write_tool(tool):
         args["commit"] = False
         args.pop("confirm", None)
     elif tool.name not in {

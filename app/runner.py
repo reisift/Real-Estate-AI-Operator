@@ -320,6 +320,10 @@ def _chat_system(
     parts.append(
         "Execution policy overrides skill examples, defaults and older instructions. "
         "Shared account access is read/preview only, even with a code. Never promise a CRM change. "
+        "A skill that previews writes runs those reads and previews on this turn. "
+        "After the operator says yes to a previewed plan, commit every approved write in that plan. "
+        "Do not ask again for each item, and do not stop to ask them to keep going while approved writes remain. "
+        "Deletes, spend, and anything that cannot be undone still need the confirm code on a later turn. "
         "Only the installed comps and rehab tools can post their own generated report, and only "
         "on a direct explicit request for that address on this turn. Never rerun to post an old note. "
         "Delegation and transfers grant no permission to post, change records, or spend property usage. "
@@ -748,7 +752,11 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
     rounds = checkpoint.get("rounds", 0)
     repeats = 0
     while True:
-        executing = assignment.managed or bool(payload.get("assignment"))
+        executing = (
+            assignment.managed
+            or bool(payload.get("assignment"))
+            or any(jobs.preview_write_tool(t) for t in tools)
+        )
         limit = config.WORK_MAX_TOOL_ROUNDS if executing else config.CHAT_MAX_TOOL_ROUNDS
         planning = executing and rounds < limit
         options = dict(system=system, messages=messages, tools=schemas,

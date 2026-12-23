@@ -26,6 +26,34 @@ class Access(unittest.TestCase):
         self.enterContext(patch("urllib.request.urlopen", side_effect=AssertionError("unexpected network")))
         self.enterContext(patch("httpx.Client.send", side_effect=AssertionError("unexpected network")))
 
+    def test_preview_write_skills_stay_on_the_turn_for_every_employee(self):
+        write_tools = {
+            "records_filter_presets", "siftmap_filter_presets", "account_tags", "account_lists",
+            "task_presets", "siftline", "custom_fields", "account_statuses", "sequences",
+        }
+        seen = set()
+        for agent in self.agents.values():
+            for tool in skills.tools_for(agent):
+                if tool.name in write_tools:
+                    seen.add(tool.name)
+                    self.assertTrue(jobs.preview_write_tool(tool), tool.name)
+                    self.assertFalse(jobs.is_background_tool(tool, {"action": "tags"}))
+                    self.assertFalse(jobs.is_background_tool(tool, {"action": "create", "commit": True}))
+                elif tool.name == "datasift_account":
+                    self.assertFalse(jobs.preview_write_tool(tool))
+                    self.assertFalse(jobs.is_background_tool(tool, {"action": "lists"}))
+                elif tool.skill:
+                    self.assertFalse(jobs.preview_write_tool(tool), tool.name)
+                    self.assertTrue(jobs.is_background_tool(tool, {"address": ADDRESS}))
+        self.assertEqual(seen, write_tools)
+        quinn = self.agents["quinn"]
+        tags = next(t for t in skills.tools_for(quinn) if t.name == "account_tags")
+        with self.assertRaisesRegex(ValueError, "direct approval"):
+            jobs.scoped_args(tags, {"action": "create", "title": "Review", "commit": True}, delegated=True)
+        preview = jobs.scoped_args(tags, {"action": "create", "title": "Review"}, delegated=True)
+        self.assertFalse(preview["commit"])
+        self.assertNotIn("confirm", preview)
+
     def test_every_employee_can_read_and_preview_but_cannot_commit(self):
         with patch.object(client.Account, "_call", return_value={"count": 3}) as wire:
             for agent in self.agents.values():
