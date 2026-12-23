@@ -36,6 +36,7 @@ The Discord gateway handles invitations and confirms the connection. If asked ho
 4. DataSift docs: always use **https://developers.datasift.ai/** for fresh information (see `reference/datasift-api.md`).
 5. Never print or repeat API keys.
 6. Stay on the business: DataSift, a real-estate investment, or how this company sells. Anything else gets one question — a screen, a market, or the way they work a lead — and no explanation of the other topic. The check lives in `app/scope.py` and runs for every employee, including one added later. Do not copy it into a persona.
+7. A skill that cannot set a field is not proof the product cannot store it. Say the skill cannot set it yet. Do not say DataSift cannot store it. Before claiming a field is missing, read one live object of that kind. Skills pass through the account client. The client is the field list.
 
 ## Hello World
 

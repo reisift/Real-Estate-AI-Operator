@@ -75,21 +75,21 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
         title = str(args.get("title") or "").strip()
         if not title:
             raise ValueError("Pass title.")
-        return account.run("create-board", {"title": title}, commit=commit, confirm=confirm)
+        return account.run("create-board", _library().accepted("create-board", {**args, "title": title}),
+                           commit=commit, confirm=confirm)
     if action == "rename-board":
         board = str(args.get("board") or "").strip()
         title = str(args.get("new_title") or args.get("title") or "").strip()
         if not board or not title:
             raise ValueError("Pass board and new_title.")
-        return account.run("update-board", {"board": board, "title": title}, commit=commit, confirm=confirm)
+        return account.run("update-board", _library().accepted("update-board", {**args, "board": board, "title": title}),
+                           commit=commit, confirm=confirm)
     if action == "create-column":
         board = str(args.get("board") or "").strip()
         title = str(args.get("title") or "").strip()
         if not board or not title:
             raise ValueError("Pass board and title.")
-        payload = {"board": board, "title": title}
-        if args.get("order") not in (None, ""):
-            payload["order"] = args.get("order")
+        payload = _library().accepted("create-column", {**args, "board": board, "title": title})
         return account.run("create-column", payload, commit=commit, confirm=confirm)
     if action == "rename-column":
         board = str(args.get("board") or "").strip()
@@ -97,9 +97,7 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
         title = str(args.get("new_title") or args.get("title") or "").strip()
         if not board or not column or not title:
             raise ValueError("Pass board, column, and new_title.")
-        payload = {"board": board, "column": column, "title": title}
-        if args.get("order") not in (None, ""):
-            payload["order"] = args.get("order")
+        payload = _library().accepted("update-column", {**args, "board": board, "column": column, "title": title})
         return account.run("update-column", payload, commit=commit, confirm=confirm)
     if action == "delete-column":
         board = str(args.get("board") or "").strip()

@@ -96,22 +96,14 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
         group = str(args.get("group") or "").strip()
         if not title or not group:
             raise ValueError("Pass title and group.")
-        payload = {
-            "title": title,
-            "group": group,
-            "order": args.get("order"),
-            "notes": str(args.get("notes") or ""),
-            "skip_weekends": args.get("skip_weekends"),
-            "all_day": args.get("all_day"),
-        }
+        payload = _library().accepted("create-task-preset", {**args, "title": title, "group": group})
         return account.run("create-task-preset", payload, commit=commit, confirm=confirm)
     if action == "update-preset":
         preset = str(args.get("preset") or "").strip()
         fields = _obj(args.get("fields"), "fields")
-        if args.get("title"):
-            fields["title"] = str(args["title"])
-        if args.get("notes") is not None:
-            fields["notes"] = str(args.get("notes") or "")
+        for key, value in args.items():
+            if key not in {"preset", "fields", "action", "commit", "confirm"} and value not in (None, ""):
+                fields.setdefault(key, value)
         if not preset or not fields:
             raise ValueError("Pass preset and fields to change.")
         return account.run("update-task-preset", {"preset": preset, "fields": fields}, commit=commit, confirm=confirm)

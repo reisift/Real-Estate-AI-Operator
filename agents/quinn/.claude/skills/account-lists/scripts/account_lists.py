@@ -103,7 +103,7 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
             raise ValueError("Pass title.")
         if _custom_exists(account, title):
             raise ValueError(f"Custom list {title} is already on the account.")
-        return account.run("create-list", {"title": title, "folder": str(args.get("folder") or "")},
+        return account.run("create-list", _library().accepted("create-list", {**args, "title": title}),
                            commit=commit, confirm=confirm)
     if action == "create-folder":
         title = str(args.get("title") or args.get("folder") or "").strip()
@@ -121,7 +121,10 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
             if _custom_exists(account, title):
                 rows.append({"title": title, "status": "already_there", "also_system_list": also_system})
             else:
-                write = account.run("create-list", {"title": title, "folder": folder}, commit=commit, confirm=confirm)
+                write = account.run(
+                    "create-list", _library().accepted("create-list", {**args, "title": title, "folder": folder}),
+                    commit=commit, confirm=confirm,
+                )
                 rows.append({
                     "title": title,
                     "status": "created" if commit else "would_create",

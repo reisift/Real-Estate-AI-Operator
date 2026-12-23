@@ -2,7 +2,7 @@
 name: account-tags
 description: "Create, rename, and list property tags and tag folders so Records filters can use them. Preview first. Commit only after the operator says yes."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 84.3% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0018123 → $0.000283823).
+# A/B result 2026-12-22: 86.8% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0018549 → $0.000243939).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:meta/muse-ember-1.1
@@ -20,12 +20,12 @@ Quinn's write skill for property tags. Shared `datasift_account` can read and pr
 | Ask | Action |
 |---|---|
 | What tags exist | `tags` (`search`, `folder` optional), `folders`, `phone-tags` |
-| Make one tag or folder | `create` (`title`, `folder` optional), `create-folder` (`title`) |
+| Make one tag or folder | `create` (`title`, plus any other value the account client accepts for `create-tag`), `create-folder` (`title`) |
 | Make every missing tag a filter needs | `ensure` with `titles` |
 | Rename or remove | `rename` (`tag`, `new_title`), `delete` (`tag`) |
 | Phone tag | `create-phone-tag` (`title`) |
 
-`ensure` skips titles already on the account. Do Not Market and Returned Mail are already there on a Default Build account.
+`ensure` skips titles already on the account. Do Not Market and Returned Mail are already there on a Default Build account. The account client is the field list. Pass those values through. If this skill cannot set a field, say the skill cannot set it yet. Read one live tag before saying a field cannot be stored.
 
 ## Writes
 

@@ -71,18 +71,14 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
         title = str(args.get("title") or "").strip()
         if not title:
             raise ValueError("Pass title.")
-        payload = {"title": title, "is_active": True}
-        if args.get("color"):
-            payload["color"] = str(args.get("color"))
+        payload = _library().accepted("create-status", {**args, "title": title, "is_active": True})
         return account.run("create-status", payload, commit=commit, confirm=confirm)
     if action == "rename":
         status = str(args.get("status") or args.get("title") or "").strip()
         title = str(args.get("new_title") or "").strip()
         if not status or not title:
             raise ValueError("Pass status and new_title.")
-        payload = {"status": status, "title": title}
-        if args.get("color"):
-            payload["color"] = str(args.get("color"))
+        payload = _library().accepted("update-status", {**args, "status": status, "title": title})
         return account.run("update-status", payload, commit=commit, confirm=confirm)
     if action == "turn-on":
         status = str(args.get("status") or args.get("title") or "").strip()

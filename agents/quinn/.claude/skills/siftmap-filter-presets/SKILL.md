@@ -2,10 +2,10 @@
 name: siftmap-filter-presets
 description: "Save, update, and search SiftMap filter presets. Preview first. Auto-add spends usage and needs a confirm code. There is no SiftMap CSV download route."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 93.1% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0026795 → $0.000183912).
+# A/B result 2026-12-22: 91.4% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.002672667 → $0.000230848).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember-1.1
+  primary: openrouter:xiaomi/mimo-v2.6-pro
   fallback: anthropic:claude-sonnet-5-5
 ---
 
@@ -22,12 +22,12 @@ Quinn's write skill for saved SiftMap filters. Records presets are a different s
 | What SiftMap filters are saved | `list`, `show` (`filter_id` or name) |
 | Which keys exist | `keys` |
 | What a filter matches now | `search` with `filters` / `addresses` / `filter_data` |
-| Save a filter | `create` with `name` and `filter_data` |
+| Save a filter | `create` with `name`, `filter_data`, plus any other value the account client accepts for `create-map-filter` |
 | Change or remove | `update`, `delete` |
 
 `filter_data` is `{addresses, filters}`. SiftMap keys are not Records keys. Read `keys` before building. Unknown keys are ignored and the search widens.
 
-`auto_add` keeps adding matches and spending property usage. It needs `limit` and `limit_type` (`hourly`, `daily`, `weekly`, `monthly`). Leave auto-add off unless they asked for it.
+`auto_add` keeps adding matches and spending property usage. It needs `limit` and `limit_type` (`hourly`, `daily`, `weekly`, `monthly`). Leave auto-add off unless they asked for it. The account client is the field list. Pass those values through. If this skill cannot set a field, say the skill cannot set it yet. Read one live saved filter with `show` before saying a field cannot be stored.
 
 ## Download
 

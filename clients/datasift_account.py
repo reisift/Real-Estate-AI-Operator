@@ -138,6 +138,13 @@ def usage(name: str) -> str:
     return f"{name}({args})" + (" [write]" if a["write"] else "")
 
 
+def accepted(name: str, args: dict | None) -> dict:
+    """Keep only the values this client action accepts. Skills pass these through."""
+    spec = ACTIONS[name]
+    allowed = set(spec["required"] + spec["optional"])
+    return {k: v for k, v in (args or {}).items() if k in allowed and v not in (None, "")}
+
+
 def menu() -> str:
     """Every action on one line per area. Used as the chat tool's description."""
     areas: dict[str, list[str]] = {}
@@ -2248,7 +2255,9 @@ class Account:
         out = []
         for group in self._index("task group"):
             for preset in self._all(f"{API}/task-group/{group['uuid']}/task-preset/"):
-                out.append({"uuid": preset.get("uuid"), "title": preset.get("title"), "group": group.get("title")})
+                row = dict(preset)
+                row["group"] = group.get("title")
+                out.append(row)
         return out
 
     @action("create-task", "Tasks", "Put a task on a record from a task preset")
@@ -2306,7 +2315,9 @@ class Account:
 
     @action("create-task-preset", "Tasks", "Make a task preset in a group. order is required by the API")
     def create_task_preset(self, title: str, group: str, order: Any = None, notes: str = "",
-                           skip_weekends: Any = None, all_day: Any = None, *, commit: bool = False) -> dict:
+                           skip_weekends: Any = None, all_day: Any = None, expires_in: Any = None,
+                           due_time: Any = None, assigned_to_role: Any = None, assigned_to_user: Any = None,
+                           assigned_to_users: Any = None, round_robin: Any = None, *, commit: bool = False) -> dict:
         group_uuid = self.resolve("task group", group)
         if order in (None, ""):
             existing = self._all(f"{API}/task-group/{group_uuid}/task-preset/")
@@ -2315,9 +2326,21 @@ class Account:
         if notes:
             body["notes"] = notes
         if skip_weekends is not None:
-            body["skip_weekends"] = bool(skip_weekends) if not isinstance(skip_weekends, str) else skip_weekends.strip().lower() in ("1", "true", "yes")
+            body["skip_weekends"] = _flag(skip_weekends)
         if all_day is not None:
-            body["all_day"] = bool(all_day) if not isinstance(all_day, str) else all_day.strip().lower() in ("1", "true", "yes")
+            body["all_day"] = _flag(all_day)
+        if expires_in not in (None, ""):
+            body["expires_in"] = _obj(expires_in, "expires_in") if not isinstance(expires_in, dict) else expires_in
+        if due_time not in (None, ""):
+            body["due_time"] = due_time
+        if assigned_to_role not in (None, ""):
+            body["assigned_to_role"] = assigned_to_role
+        if assigned_to_user not in (None, ""):
+            body["assigned_to_user"] = assigned_to_user
+        if assigned_to_users not in (None, ""):
+            body["assigned_to_users"] = _many(assigned_to_users)
+        if round_robin is not None:
+            body["round_robin"] = _flag(round_robin)
         return self._write("POST", f"{API}/task-preset/", body, commit=commit)
 
     @action("update-task-preset", "Tasks", "Change a task preset")

@@ -2,10 +2,10 @@
 name: sequences
 description: "List sequences and create a sequence from a trigger, conditions, and actions. Preview first. Commit only after the operator says yes."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 90.2% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0029043 → $0.00028382).
+# A/B result 2026-12-22: 90.4% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0031708 → $0.000303597).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember
+  primary: openrouter:meta/muse-ember-1.1
   fallback: anthropic:claude-sonnet-5-5
 ---
 
@@ -22,10 +22,10 @@ Map: `reference/sequences.md`. Call `catalog` before inventing a payload. Copy a
 | Ask | Action |
 |---|---|
 | What exists | `folders`, `sequences` (`folder` optional), `show` (`sequence`), `catalog` |
-| Make a folder or sequence | `create-folder` (`title`), `create` (`title`, `trigger`, `folder`, `conditions`, `actions`) |
+| Make a folder or sequence | `create-folder` (`title`), `create` (`title`, `trigger`, `folder`, plus any other value the account client accepts for `create-sequence`) |
 | Change, on/off, remove | `update`, `turn-on`, `turn-off`, `delete` |
 
-`create` resolves board, column, task preset, tag, and list titles to uuids.
+`create` resolves board, column, task preset, tag, and list titles to uuids. The account client is the field list. Pass those values through. If this skill cannot set a field, say the skill cannot set it yet. Read one live sequence with `show` before saying a field cannot be stored.
 
 Live triggers on this account: `card.moved`, `task.completed`, `property.status.updated`, `property.tags.added`.
 

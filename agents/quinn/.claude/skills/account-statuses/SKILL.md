@@ -2,7 +2,7 @@
 name: account-statuses
 description: "Create property statuses and turn them on or off. Preview first. Commit only after the operator says yes."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 84.8% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0016015 → $0.000243047).
+# A/B result 2026-12-22: 85.7% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0016818 → $0.000241227).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:meta/muse-ember-1.1
@@ -24,12 +24,12 @@ Turning a status off removes it from every property that has it. Move those reco
 | Ask | Action |
 |---|---|
 | What statuses exist | `statuses`, `global-statuses` |
-| Make a status | `create` (`title`, optional `color`) |
-| Rename or recolor | `rename` (`status`, `new_title`, optional `color`) |
+| Make a status | `create` (`title`, plus any other value the account client accepts for `create-status`) |
+| Rename or recolor | `rename` (`status`, `new_title`, plus any other value the account client accepts for `update-status`) |
 | On or off | `turn-on` (`status`), `turn-off` (`status`) |
 | Remove | `delete` (`status`) |
 
-Setting a record to a status is a different job.
+Setting a record to a status is a different job. The account client is the field list. Pass those values through. If this skill cannot set a field, say the skill cannot set it yet. Read one live status before saying a field cannot be stored.
 
 ## Writes
 

@@ -2,10 +2,10 @@
 name: custom-fields
 description: "Create custom field groups and fields, including field types and select options. Preview first. Commit only after the operator says yes."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 86.5% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0031128 → $0.000421215).
+# A/B result 2026-12-22: 92.1% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0032438 → $0.000254684).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember-1.1
+  primary: openrouter:xiaomi/mimo-v2.6-pro
   fallback: anthropic:claude-sonnet-5-5
 ---
 
@@ -29,10 +29,10 @@ Map: `reference/custom-fields.md`.
 |---|---|
 | What groups or fields exist | `groups`, `fields` (`group` optional), `types` |
 | Make a group | `create-group` (`title`) |
-| Make a field | `create-field` (`label`, `field_type`, `group`, optional `options`, `placeholder`, `required`, `position`) |
+| Make a field | `create-field` (`label`, `field_type`, `group`, plus any other value the account client accepts for `create-custom-field`) |
 | Change | `update-group`, `update-field`, `add-option` (`field`, `option`) |
 
-Deleting a definition is not in this skill. The published guide says that is app-only.
+Deleting a definition is not in this skill. The published guide says that is app-only. The account client is the field list. Pass those values through. If this skill cannot set a field, say the skill cannot set it yet. Read one live field before saying a field cannot be stored.
 
 ## Writes
 

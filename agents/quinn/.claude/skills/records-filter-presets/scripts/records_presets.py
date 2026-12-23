@@ -232,7 +232,10 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
         title = str(args.get("title") or args.get("folder") or "").strip()
         if not title:
             raise ValueError("Pass title.")
-        return _preview_write(account, "create-filter-folder", {"title": title}, commit=commit, confirm=confirm)
+        return _preview_write(
+            account, "create-filter-folder", _library().accepted("create-filter-folder", {**args, "title": title}),
+            commit=commit, confirm=confirm,
+        )
     if action == "create-preset":
         folder = str(args.get("folder") or "").strip()
         title = str(args.get("title") or "").strip()
@@ -241,7 +244,8 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
             raise ValueError("Pass folder, title, and must.")
         checked = account.check_filter(must)
         preview = _preview_write(
-            account, "create-filter-preset", {"folder": folder, "title": title, "must": must},
+            account, "create-filter-preset",
+            _library().accepted("create-filter-preset", {**args, "folder": folder, "title": title, "must": must}),
             commit=commit, confirm=confirm,
         )
         return {"check": checked, "write": preview}
@@ -268,7 +272,9 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
             if planned["folder_exists"] or commit:
                 writes.append(_preview_write(
                     account, "create-filter-preset",
-                    {"folder": folder_name, "title": row["title"], "must": row["must"]},
+                    _library().accepted("create-filter-preset", {
+                        "folder": folder_name, "title": row["title"], "must": row["must"],
+                    }),
                     commit=commit, confirm=confirm,
                 ))
             else:
@@ -297,6 +303,7 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
             payload["title"] = str(args["title"])
         if args.get("must") or args.get("filters"):
             payload["must"] = _obj(args.get("must") or args.get("filters"), "must")
+        payload = _library().accepted("update-filter-preset", {**args, **payload, "preset": preset})
         return _preview_write(account, "update-filter-preset", payload, commit=commit, confirm=confirm)
     if action == "delete-preset":
         preset = str(args.get("preset") or args.get("title") or "").strip()

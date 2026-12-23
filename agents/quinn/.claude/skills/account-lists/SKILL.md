@@ -2,7 +2,7 @@
 name: account-lists
 description: "Create, rename, and list custom lists and list folders. System lists are read-only. Preview first. Commit only after the operator says yes."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 92.0% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0020381 → $0.000163867).
+# A/B result 2026-12-22: 87.9% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0020543 → $0.000248267).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:xiaomi/mimo-v2.6-pro
@@ -20,11 +20,11 @@ Quinn's write skill for custom lists. Shared `datasift_account` can read and pre
 | Ask | Action |
 |---|---|
 | What lists exist | `lists`, `system-lists`, `folders` |
-| Make one list or folder | `create` (`title`, `folder` optional), `create-folder` (`title`) |
+| Make one list or folder | `create` (`title`, plus any other value the account client accepts for `create-list`), `create-folder` (`title`) |
 | Make every missing custom list a filter needs | `ensure` with `titles` |
 | Rename or remove | `rename` (`list`, `new_title`), `delete` (`list`) |
 
-`ensure` looks at custom lists only. If the custom list is already there, leave it. If it is missing, preview creating it. A same-named system list does not count as the custom list.
+`ensure` looks at custom lists only. If the custom list is already there, leave it. If it is missing, preview creating it. A same-named system list does not count as the custom list. The account client is the field list. Pass those values through. If this skill cannot set a field, say the skill cannot set it yet. Read one live list before saying a field cannot be stored.
 
 ## Writes
 

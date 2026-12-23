@@ -95,18 +95,17 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
         folder = str(args.get("folder") or "").strip()
         if not title or not trigger or not folder:
             raise ValueError("Pass title, trigger, and folder.")
-        payload = {
-            "title": title,
-            "trigger": trigger,
-            "folder": folder,
-            "conditions": args.get("conditions"),
-            "actions": args.get("actions"),
+        payload = _library().accepted("create-sequence", {
+            **args, "title": title, "trigger": trigger, "folder": folder,
             "is_active": True if args.get("is_active") in (None, "") else _flag(args.get("is_active")),
-        }
+        })
         return account.run("create-sequence", payload, commit=commit, confirm=confirm)
     if action == "update":
         sequence = str(args.get("sequence") or args.get("title") or "").strip()
         fields = _obj(args.get("fields"), "fields")
+        for key, value in args.items():
+            if key not in {"sequence", "title", "fields", "action", "commit", "confirm"} and value not in (None, ""):
+                fields.setdefault(key, value)
         if not sequence or not fields:
             raise ValueError("Pass sequence and fields.")
         return account.run("update-sequence", {"sequence": sequence, "fields": fields}, commit=commit, confirm=confirm)

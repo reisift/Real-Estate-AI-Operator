@@ -95,7 +95,7 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
         title = str(args.get("title") or "").strip()
         if not title:
             raise ValueError("Pass title.")
-        return account.run("create-tag", {"title": title, "folder": str(args.get("folder") or "")},
+        return account.run("create-tag", _library().accepted("create-tag", {**args, "title": title}),
                            commit=commit, confirm=confirm)
     if action == "create-folder":
         title = str(args.get("title") or args.get("folder") or "").strip()
@@ -112,7 +112,10 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
             if _exists(account, "tag", title):
                 rows.append({"title": title, "status": "already_there"})
             else:
-                write = account.run("create-tag", {"title": title, "folder": folder}, commit=commit, confirm=confirm)
+                write = account.run(
+                    "create-tag", _library().accepted("create-tag", {**args, "title": title, "folder": folder}),
+                    commit=commit, confirm=confirm,
+                )
                 rows.append({"title": title, "status": "created" if commit else "would_create", "write": write})
         return {
             "tags": rows,

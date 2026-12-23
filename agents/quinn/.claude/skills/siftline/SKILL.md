@@ -2,10 +2,10 @@
 name: siftline
 description: "List SiftLine boards and phases, and create or rename boards and phases. Preview first. Commit only after the operator says yes."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 88.8% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0017415 → $0.000194392).
+# A/B result 2026-12-22: 88.0% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0018055 → $0.000217448).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember-1.1
+  primary: openrouter:xiaomi/mimo-v2.6-pro
   fallback: anthropic:claude-sonnet-5-5
 ---
 
@@ -22,11 +22,11 @@ Map: `reference/siftline.md`.
 | Ask | Action |
 |---|---|
 | What boards and phases exist | `boards`, `columns` (`board`) |
-| Make a board or phase | `create-board` (`title`), `create-column` (`board`, `title`, optional `order`) |
+| Make a board or phase | `create-board` (`title`), `create-column` (`board`, `title`, plus any other value the account client accepts for `create-column`) |
 | Rename | `rename-board` (`board`, `new_title`), `rename-column` (`board`, `column`, `new_title`) |
 | Remove a phase | `delete-column` (`board`, `column`) |
 
-Card moves stay on the shared account preview unless a later skill owns them.
+Card moves stay on the shared account preview unless a later skill owns them. The account client is the field list. Pass those values through. If this skill cannot set a field, say the skill cannot set it yet. Read one live board or phase before saying a field cannot be stored.
 
 ## Writes
 

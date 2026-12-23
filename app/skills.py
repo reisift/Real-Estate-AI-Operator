@@ -1140,7 +1140,16 @@ def _buyer_finder(agent: Agent) -> Tool:
     )
 
 
-def _preset_skill(agent: Agent, skill: str, script_name: str, tool_name: str, description: str) -> Tool:
+def _client_usage(names: tuple[str, ...]) -> str:
+    from datasift_account import usage
+
+    return " Account client: " + "; ".join(usage(name) for name in names) + "."
+
+
+def _preset_skill(
+    agent: Agent, skill: str, script_name: str, tool_name: str, description: str,
+    client_actions: tuple[str, ...] = (),
+) -> Tool:
     script = agent.skills_dir / skill / "scripts" / script_name
 
     def run(args: dict) -> dict:
@@ -1154,57 +1163,15 @@ def _preset_skill(agent: Agent, skill: str, script_name: str, tool_name: str, de
         skill=skill,
         schema={
             "name": tool_name,
-            "description": description,
+            "description": description + _client_usage(client_actions),
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "description": "One action from the skill runbook"},
                     "commit": {"type": "boolean", "description": "True only after the operator says yes"},
                     "confirm": {"type": "string", "description": "Confirm code from a delete or auto-add preview"},
-                    "folder": {"type": "string"},
-                    "title": {"type": "string"},
-                    "preset": {"type": "string"},
-                    "must": {"type": "object"},
-                    "presets": {},
-                    "lists": {},
-                    "tags": {},
-                    "titles": {},
-                    "search": {"type": "string"},
-                    "tag": {"type": "string"},
-                    "list": {"type": "string"},
-                    "group": {"type": "string"},
-                    "notes": {"type": "string"},
-                    "order": {},
-                    "new_title": {"type": "string"},
-                    "skip_weekends": {"type": "boolean"},
-                    "all_day": {"type": "boolean"},
-                    "name": {"type": "string"},
-                    "filter_id": {},
-                    "filter_data": {"type": "object"},
-                    "filters": {"type": "object"},
-                    "addresses": {},
-                    "fields": {"type": "object"},
-                    "auto_add": {"type": "boolean"},
-                    "limit": {},
-                    "limit_type": {"type": "string"},
-                    "board": {"type": "string"},
-                    "column": {"type": "string"},
-                    "field_type": {"type": "string"},
-                    "options": {},
-                    "placeholder": {"type": "string"},
-                    "required": {"type": "boolean"},
-                    "position": {},
-                    "color": {"type": "string"},
-                    "is_active": {"type": "boolean"},
-                    "status": {"type": "string"},
-                    "trigger": {"type": "string"},
-                    "conditions": {},
-                    "actions": {},
-                    "sequence": {"type": "string"},
-                    "label": {"type": "string"},
-                    "option": {"type": "string"},
-                    "field": {"type": "string"},
                 },
+                "additionalProperties": True,
                 "required": ["action"],
             },
         },
@@ -1217,6 +1184,8 @@ def _records_filter_presets(agent: Agent) -> Tool:
         agent, "records-filter-presets", "records_presets.py", "records_filter_presets",
         "Build Records filter-preset folders and presets from a folder and the named filters. "
         "Preview writes, and commit only after the operator says yes. Shared account access cannot save these.",
+        ("filter-folders", "filter-presets", "filter-preset", "create-filter-folder", "create-filter-preset",
+         "update-filter-preset", "delete-filter-preset"),
     )
 
 
@@ -1225,6 +1194,7 @@ def _siftmap_filter_presets(agent: Agent) -> Tool:
         agent, "siftmap-filter-presets", "siftmap_presets.py", "siftmap_filter_presets",
         "Save and search SiftMap filter presets. Preview writes. Auto-add and delete need a confirm code. "
         "Search returns rows; there is no SiftMap CSV export. There are no SiftMap filter folders.",
+        ("map-filters", "map-filter", "map-filter-keys", "create-map-filter", "update-map-filter", "delete-map-filter"),
     )
 
 
@@ -1232,6 +1202,8 @@ def _account_tags(agent: Agent) -> Tool:
     return _preset_skill(
         agent, "account-tags", "account_tags.py", "account_tags",
         "Create and list property tags and tag folders. Preview writes. Commit only after the operator says yes.",
+        ("tags", "tag-folders", "phone-tags", "create-tag", "create-tag-folder", "rename-tag", "delete-tag",
+         "create-phone-tag"),
     )
 
 
@@ -1240,6 +1212,7 @@ def _account_lists(agent: Agent) -> Tool:
         agent, "account-lists", "account_lists.py", "account_lists",
         "Create and list custom lists and list folders. A named list is the custom list "
         "unless they asked for the system list. Preview writes. Commit only after the operator says yes.",
+        ("lists", "system-lists", "list-folders", "create-list", "create-list-folder", "rename-list", "delete-list"),
     )
 
 
@@ -1248,6 +1221,8 @@ def _task_presets(agent: Agent) -> Tool:
         agent, "task-presets", "task_presets.py", "task_presets",
         "Create and list task preset groups and task presets. Preview writes. "
         "Commit only after the operator says yes.",
+        ("task-presets", "task-preset", "create-task-group", "create-task-preset", "update-task-preset",
+         "delete-task-preset", "rename-task-group", "delete-task-group"),
     )
 
 
@@ -1256,6 +1231,7 @@ def _siftline(agent: Agent) -> Tool:
         agent, "siftline", "siftline_boards.py", "siftline",
         "List SiftLine boards and phases, and create or rename boards and phases. "
         "Preview writes. Commit only after the operator says yes.",
+        ("siftline", "create-board", "update-board", "create-column", "update-column", "delete-column"),
     )
 
 
@@ -1264,6 +1240,8 @@ def _custom_fields(agent: Agent) -> Tool:
         agent, "custom-fields", "custom_fields.py", "custom_fields",
         "Create custom field groups and fields, including field types and select options. "
         "Preview writes. Commit only after the operator says yes.",
+        ("custom-fields", "custom-field-groups", "create-custom-field-group", "update-custom-field-group",
+         "create-custom-field", "update-custom-field", "add-field-option"),
     )
 
 
@@ -1272,6 +1250,7 @@ def _account_statuses(agent: Agent) -> Tool:
         agent, "account-statuses", "account_statuses.py", "account_statuses",
         "Create property statuses and turn them on or off. Preview writes. "
         "Commit only after the operator says yes.",
+        ("property-statuses", "statuses", "create-status", "update-status", "delete-status"),
     )
 
 
@@ -1280,6 +1259,8 @@ def _sequences(agent: Agent) -> Tool:
         agent, "sequences", "account_sequences.py", "sequences",
         "List sequences and create a sequence from a trigger, conditions, and actions. "
         "Preview writes. Commit only after the operator says yes.",
+        ("sequence-folders", "sequences", "sequence", "sequence-catalog", "create-sequence-folder",
+         "create-sequence", "update-sequence", "delete-sequence"),
     )
 
 

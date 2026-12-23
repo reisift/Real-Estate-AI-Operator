@@ -189,7 +189,12 @@ def contract(text: str, *, expected="", private=False) -> dict:
                 goal["where"] = {"completed": status[1] == "completed"}
                 goal["operations"].append("filter")
         elif re.search(r"\bsift ?map\b|\bmap search\b", words) and (grouping or aggregate or re.search(
-                r"\b(?:all|every|each|results?|properties|how many)\b", words)):
+                r"\b(?:all|every|each|results?|properties|how many)\b", words)
+              ) and not re.search(
+                r"\b(?:make|create|save|build)\b.{0,80}\bsift ?map\b.{0,40}\b(?:filter )?presets?"
+                r"|\b(?:make|create|save|build)\b.{0,40}\b(?:filter )?presets?\b.{0,40}\bsift ?map",
+                words,
+              ):
             goal["required_data"].append("siftmap")
         elif "sold properties" in words and (grouping or aggregate or sold_profile or re.search(
                 r"\b(?:address(?:es)?|sales? (?:price|amount|rows?|table)|sold (?:price|for)|distress\w*|"

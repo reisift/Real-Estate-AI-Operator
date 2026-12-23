@@ -121,13 +121,9 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
             raise ValueError("Pass name.")
         data = _filter_data(args)
         auto_add = _flag(args.get("auto_add"))
-        payload = {
-            "name": name,
-            "filter_data": data,
-            "auto_add": auto_add,
-            "limit": args.get("limit"),
-            "limit_type": str(args.get("limit_type") or ""),
-        }
+        payload = _library().accepted("create-map-filter", {
+            **args, "name": name, "filter_data": data, "auto_add": auto_add,
+        })
         return account.run("create-map-filter", payload, commit=commit, confirm=confirm)
     if action == "update":
         filter_id = args.get("filter_id") or args.get("id")
@@ -138,6 +134,9 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
             fields["filter_data"] = _filter_data(args)
         if args.get("name"):
             fields["name"] = str(args["name"])
+        for key, value in args.items():
+            if key not in {"filter_id", "id", "name", "fields", "filter_data", "filters", "addresses", "action", "commit", "confirm"} and value not in (None, ""):
+                fields.setdefault(key, value)
         if not fields:
             raise ValueError("Pass fields to change.")
         return account.run("update-map-filter", {"filter_id": filter_id, "fields": fields}, commit=commit, confirm=confirm)

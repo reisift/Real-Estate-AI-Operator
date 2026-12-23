@@ -86,7 +86,8 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
             "entity_type": "property",
             "field_types": list(_library().FIELD_TYPES),
             "select_types": ["select", "multiselect"],
-            "create_field": ["label", "field_type", "group", "options", "placeholder", "required", "position"],
+            "create_field": _library().ACTIONS["create-custom-field"]["required"]
+            + _library().ACTIONS["create-custom-field"]["optional"],
         }
     if action == "create-group":
         title = str(args.get("title") or args.get("group") or "").strip()
@@ -100,6 +101,9 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
             fields["label"] = str(args["new_title"])
         if args.get("is_active") is not None:
             fields["is_active"] = _flag(args.get("is_active"))
+        for key, value in args.items():
+            if key not in {"group", "title", "new_title", "fields", "action", "commit", "confirm"} and value not in (None, ""):
+                fields.setdefault(key, value)
         if not group or not fields:
             raise ValueError("Pass group and fields to change.")
         return account.run("update-custom-field-group", {"group": group, "fields": fields}, commit=commit, confirm=confirm)
@@ -108,21 +112,18 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
         field_type = str(args.get("field_type") or "").strip()
         if not label or not field_type:
             raise ValueError("Pass label and field_type.")
-        payload = {
-            "label": label,
-            "field_type": field_type,
-            "group": str(args.get("group") or ""),
-            "options": args.get("options"),
-            "placeholder": str(args.get("placeholder") or ""),
-            "required": args.get("required"),
-            "position": args.get("position"),
-        }
+        payload = _library().accepted("create-custom-field", {
+            **args, "label": label, "field_type": field_type, "group": str(args.get("group") or ""),
+        })
         return account.run("create-custom-field", payload, commit=commit, confirm=confirm)
     if action == "update-field":
         field = str(args.get("field") or args.get("label") or args.get("title") or "").strip()
         fields = _obj(args.get("fields"), "fields")
         if args.get("new_title"):
             fields["label"] = str(args["new_title"])
+        for key, value in args.items():
+            if key not in {"field", "label", "title", "new_title", "fields", "action", "commit", "confirm"} and value not in (None, ""):
+                fields.setdefault(key, value)
         if not field or not fields:
             raise ValueError("Pass field and fields to change.")
         return account.run("update-custom-field", {"field_id": field, "fields": fields}, commit=commit, confirm=confirm)

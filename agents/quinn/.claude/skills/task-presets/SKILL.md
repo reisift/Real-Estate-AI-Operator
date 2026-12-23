@@ -2,7 +2,7 @@
 name: task-presets
 description: "Create, update, and list task preset groups and task presets. Preview first. Commit only after the operator says yes."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 91.7% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0018934 → $0.0001575).
+# A/B result 2026-12-22: 91.1% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0018112 → $0.000160544).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:xiaomi/mimo-v2.6-pro
@@ -20,10 +20,10 @@ Quinn's write skill for task preset groups and task presets. A group is the fold
 | Ask | Action |
 |---|---|
 | What groups / presets exist | `groups`, `presets` (`group` optional), `show` (`preset`) |
-| Make a group or preset | `create-group` (`title`), `create-preset` (`title`, `group`, optional `notes`, `order`, `skip_weekends`, `all_day`) |
+| Make a group or preset | `create-group` (`title`), `create-preset` (`title`, `group`, plus any other value the account client accepts for `create-task-preset`) |
 | Change or remove | `update-preset`, `delete-preset`, `rename-group`, `delete-group` |
 
-The API requires `title` and `order`. If `order` is omitted, the skill uses the current count in that group.
+The account client is the field list. Pass those values through. Do not keep a second list here. If `order` is omitted, the client uses the current count in that group. Read one live preset with `show` before saying a field cannot be stored.
 
 Putting a task on a record is a different job. This skill only builds the presets.
 

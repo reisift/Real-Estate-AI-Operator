@@ -189,6 +189,19 @@ class ObjectiveTests(unittest.TestCase):
             self.assertEqual(objectives.contract(text)["required_data"], ["board"])
         self.assertNotIn("board", objectives.contract("Check all cards on that board."))
         self.assertFalse(objectives.contract("Get the leads in the Hot phase of the Intake board.")["required_data"])
+        preset_ask = (
+            "Quinn, run a test on the account.\n\n"
+            "Make a SiftMap preset for Fort Walton Beach Florida, absentee owners, 50% equity, and senior owners.\n\n"
+            "Make a filter folder called Quinn Test. Create tags Quinn Test, SmartSkip Skipped, and DirectSkip Skipped.\n\n"
+            "In that folder make these presets, all with the Quinn Test tag:\n"
+            "- new records with no number and not skip traced\n"
+            "Make a property status called Quinn."
+        )
+        self.assertNotIn("siftmap", objectives.contract(preset_ask)["required_data"])
+        self.assertEqual(
+            objectives.contract("In SiftMap, what's the median estimated value of absentee homes in 32210?")["required_data"],
+            ["siftmap"],
+        )
         self.assertIn("three twenty-two oh nine", speech.for_mouth("ZIP 32209 ranked 2."))
         self.assertIn("one hundred sixty-two thousand", speech.for_mouth("$162,000"))
         digit_request = ["Read ZIP codes one digit at a time."]

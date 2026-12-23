@@ -2,10 +2,10 @@
 name: records-filter-presets
 description: "Build Records filter-preset folders and presets from a folder name and the filters the operator or a playbook names. Preview first. Commit only after the operator says yes."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 92.4% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.004904333 → $0.000373523).
+# A/B result 2026-12-22: 92.1% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.004730333 → $0.000373465).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember-1.1
+  primary: openrouter:meta/muse-ember
   fallback: anthropic:claude-sonnet-5-5
 ---
 
@@ -22,14 +22,14 @@ Quinn's write skill for Records folders and presets. Shared `datasift_account` c
 | What folders / presets exist | `folders`, `presets` (`folder` optional), `show` (`preset`) |
 | Test a filter / how many match | `check` or `count` with `must` |
 | Cross-check a folder | `plan` with `folder` and `presets` (`[{title, must}]`) |
-| Make one folder or preset | `create-folder` (`title`), `create-preset` (`folder`, `title`, `must`) |
+| Make one folder or preset | `create-folder` (`title`), `create-preset` (`folder`, `title`, `must`, plus any other value the account client accepts for `create-filter-preset`) |
 | Build what was planned | `apply` with the same `folder` and `presets` |
 | Rename or replace a filter | `update-preset` |
 | Remove a preset | `delete-preset` |
 
 `plan` reads the live account. If the folder is already there, it reports which named presets exist and which are missing. Extra presets already in the folder stay. Do not rebuild Default Build unless the operator asked to create a missing piece.
 
-If a tag or custom list is missing, stop and create it with the tags or lists skill, then plan again. A same-named system list does not replace the custom list.
+If a tag or custom list is missing, stop and create it with the tags or lists skill, then plan again. A same-named system list does not replace the custom list. The account client is the field list. Pass those values through. If this skill cannot set a field, say the skill cannot set it yet. Read one live preset with `show` before saying a field cannot be stored.
 
 ## Mapping
 
