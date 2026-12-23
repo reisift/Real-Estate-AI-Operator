@@ -2,10 +2,10 @@
 name: records-filter-presets
 description: "Build Records filter-preset folders and presets from a folder name and the filters the operator or a playbook names. Preview first. Commit only after the operator says yes."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 92.1% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.004730333 → $0.000373465).
+# A/B result 2026-12-23: 93.2% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.005208667 → $0.000352493).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember
+  primary: openrouter:meta/muse-ember-1.1
   fallback: anthropic:claude-sonnet-5-5
 ---
 

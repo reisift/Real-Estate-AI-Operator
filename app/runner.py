@@ -581,11 +581,15 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
         if tool.name == "underwrite" and "commit_map" not in grants:
             return ("Underwrite runs only when the operator asks for it in their own words and names the address. "
                     "Ask them to confirm the address, or run comps or rehab alone.")
+    if jobs.preview_write_tool(tool):
+        denied = jobs.check_write_approval(payload, heard, tool.name, args, managed=managed)
+        if denied:
+            return denied
     if tool.skill:
         try:
             jobs.scoped_args(tool, args, delegated=bool(
                 (private or payload.get("internal") or payload.get("delegated")
-                 or managed and tool.name == "datasift_account")
+                 or managed and (tool.name == "datasift_account" or jobs.preview_write_tool(tool)))
                 and not owner_map_detail(payload, heard, prior, str(args.get("action") or ""))
             ))
         except ValueError as exc:
@@ -891,7 +895,25 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                         children.append(job)
                     out, is_error = "", False
             else:
-                out, is_error = skills.run_tool(tool, inp, attachments)
+                if jobs.preview_write_tool(tool) and inp.get("commit") is True:
+                    prior_op = jobs.get_write_op(payload, tool.name, inp)
+                    if prior_op and prior_op.get("status") == "done":
+                        out, is_error = prior_op["out"], bool(prior_op.get("is_error"))
+                    elif prior_op and prior_op.get("status") == "in_flight":
+                        out = json.dumps({
+                            "ok": False,
+                            "error": "Previous write attempt did not finish before the worker stopped. Check DataSift before repeating.",
+                        })
+                        is_error = True
+                    else:
+                        jobs.start_write_op(payload, tool.name, inp)
+                        out, is_error = skills.run_tool(tool, inp, attachments)
+                        jobs.finish_write_op(payload, tool.name, inp, out, is_error)
+                        jobs.consume_write_approval(payload, tool.name, inp)
+                else:
+                    out, is_error = skills.run_tool(tool, inp, attachments)
+                    if jobs.preview_write_tool(tool) and not is_error and not inp.get("commit"):
+                        jobs.record_preview(payload, tool.name, inp, out)
                 assignment.record(tool, inp, out, is_error)
                 if tool.name == "update_brain" and not is_error:
                     saved_feedback = json.loads(out).get("persisted") == "kv_state"

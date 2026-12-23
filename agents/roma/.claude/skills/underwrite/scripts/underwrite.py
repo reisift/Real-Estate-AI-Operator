@@ -105,6 +105,8 @@ def run_safely(address: str, *, mode: str = "quick", arv: float | None = None, p
                 notes.append("Buyer list skipped: comps did not return the ZIP, county and state.")
             buyer_list = _with_comp_buyers(buyer_list, comps, str(state or ""))
         crm_uuid = comps.get("crm_uuid") or (rehab.get("subject") or {}).get("crm_uuid")
+        if crm_uuid and not deal_packet.subject_matches(address, comps):
+            crm_uuid = None
         label = subject.get("formatted") or address
         pdf_name = None
         pdf_bytes = None

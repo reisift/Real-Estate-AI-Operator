@@ -9,7 +9,7 @@ import re
 import time
 import uuid
 
-from . import batch, bus, config, datasets, objectives, privacy, rooms
+from . import batch, bus, config, datasets, objectives, privacy, rate_queue, rooms
 from .scope import neighborhood_search
 from .talk import conversation_mode
 
@@ -414,9 +414,10 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             for row in possible:
                 _cancel(tx, row)
             long_jobs = batch.cancel(tx, agent=target, channel=channel)
+            deferred = rate_queue.cancel(tx, conversation_id=scope, agent=target)
             payload["direct_reply"] = (
                 "Stopped and cleared. Ready for the next thing."
-                if possible or long_jobs else "Nothing is running or queued. Ready for the next thing."
+                if possible or long_jobs or deferred else "Nothing is running or queued. Ready for the next thing."
             )
             possible = []
             assignment = None

@@ -105,7 +105,10 @@ def start(task):
         tx.save(row)
         tx.event(row["id"], row["target_agent"], "started", {"attempt": row["attempts"]})
         data = deepcopy(row["payload"])
-        data.update(kind=row["task_type"], hop=row["hop"], internal=bool(row["parent_task_id"]))
+        data.update(
+            kind=row["task_type"], hop=row["hop"], internal=bool(row["parent_task_id"]),
+            task_id=str(row["id"]), conversation_id=row.get("conversation_id") or "",
+        )
         if row["conversation_id"] and not (data.get("checkpoint") or {}).get("prompt"):
             data["verified"] = []
             data["history"], data["active"] = conversation.context(tx, row, verified=data["verified"])

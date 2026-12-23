@@ -2,7 +2,7 @@
 name: account-tags
 description: "Create, rename, and list property tags and tag folders so Records filters can use them. Preview first. Commit only after the operator says yes."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 86.8% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0018549 → $0.000243939).
+# A/B result 2026-12-23: 86.0% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0018549 → $0.000259952).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:meta/muse-ember-1.1

@@ -110,9 +110,12 @@ def _missing_titles(account, kind: str, titles: list[str]) -> list[str]:
                 missing.append(title)
             continue
         try:
-            account.resolve(kind, title)
-        except Exception:
-            missing.append(title)
+            account.resolve(kind, title, exact=True)
+        except Exception as exc:
+            if f"No {kind} titled" in str(exc):
+                missing.append(title)
+            else:
+                raise
     return missing
 
 
@@ -257,6 +260,10 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
         planned = _inspect(account, folder, presets)
         if planned["missing_tags"] or planned["missing_lists"]:
             raise ValueError(planned["next"])
+        blocked = [r for r in planned["presets"] if r.get("status") == "blocked"]
+        if blocked:
+            details = "; ".join(f"{r['title']}: {r.get('error') or 'blocked'}" for r in blocked)
+            raise ValueError(f"Plan blocked before writing. Fix or retry: {details}")
         writes = []
         if not planned["folder_exists"]:
             writes.append(_preview_write(

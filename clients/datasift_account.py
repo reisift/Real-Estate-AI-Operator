@@ -1268,11 +1268,11 @@ class Account:
             self._cache[kind] = self._all(API + paths[kind])
         return self._cache[kind]
 
-    def resolve(self, kind: str, name: str) -> str:
+    def resolve(self, kind: str, name: str, *, exact: bool = False) -> str:
         """A uuid for a title. Refuses to guess between two.
 
         Lists also search system lists (Absentee Owners, Free & Clear, …).
-        A unique title substring counts (Absentee → Absentee Owners).
+        A unique title substring counts (Absentee → Absentee Owners) unless `exact=True`.
         When a title exists on both a user list and a system list, prefer the **user**
         list uuid — property filters (`any_lists`) only match those.
         """
@@ -1303,12 +1303,14 @@ class Account:
                 raise CRMError(f"{len(hits)} {kind}s are titled '{name}'. Use the uuid: {_titles(hits[:10])}")
             return None
 
-        exact = [r for r in rows if r.get("title") == name] or [r for r in rows if _fold(r.get("title")) == needle]
-        if kind == "status" and not exact:
-            exact = [r for r in rows if any(_fold(label) == needle for label in (r.get("statuses") or []) if label)]
-        got = _pick(exact)
+        exact_hits = [r for r in rows if r.get("title") == name] or [r for r in rows if _fold(r.get("title")) == needle]
+        if kind == "status" and not exact_hits:
+            exact_hits = [r for r in rows if any(_fold(label) == needle for label in (r.get("statuses") or []) if label)]
+        got = _pick(exact_hits)
         if got:
             return got
+        if exact:
+            raise CRMError(f"No {kind} titled '{name}'.")
         near = [
             r for r in rows
             if needle and (
@@ -1448,6 +1450,8 @@ class Account:
                 values = value if isinstance(value, list) else _many(value)
                 if TITLE_FILTERS[key] == "status":
                     out[key] = [self._status_filter_value(v) for v in values]
+                elif TITLE_FILTERS[key] == "tag":
+                    out[key] = [self.resolve("tag", v, exact=True) for v in values]
                 else:
                     out[key] = [self.resolve(TITLE_FILTERS[key], v) for v in values]
             elif key in SYSTEM_LIST_FILTERS:

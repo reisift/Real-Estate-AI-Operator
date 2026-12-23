@@ -17,7 +17,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import bus, chat, rate_queue, skills, state
+from . import bus, chat, rate_queue, skills
 from .registry import Agent, load_agents
 
 DEFAULT_TZ = "America/New_York"
@@ -53,24 +53,37 @@ def resolve_channel(agent: Agent, schedule: dict) -> str | None:
     return chat.channel_id_for(channel, agent=agent.name)
 
 
-def enqueue(agent: Agent, schedule: dict, *, reason: str) -> dict | None:
-    channel_id = resolve_channel(agent, schedule)
+def enqueue(
+    agent: Agent, schedule: dict, *, reason: str, tx=None, channel_id: str | None = None,
+) -> dict | None:
+    channel_id = channel_id or resolve_channel(agent, schedule)
     if not channel_id:
         _log(f"{agent.name}/{schedule['skill']}: can't find {chat.name()} channel '{schedule.get('channel')}'")
-    task = bus.enqueue(
-        target_agent=agent.name,
-        task_type="scheduled_skill",
-        payload={
-            "skill": schedule["skill"],
-            "room": agent.name,
-            "room_kind": "agent",
-            "members": [agent.name],
-            "channel_id": channel_id or "",
-            "reason": reason,
-        },
-        source="scheduler",
-        slack_channel=channel_id,
-    )
+        return None
+    payload = {
+        "skill": schedule["skill"],
+        "room": agent.name,
+        "room_kind": "agent",
+        "members": [agent.name],
+        "channel_id": channel_id,
+        "reason": reason,
+    }
+    if tx is not None:
+        task = tx.insert(
+            target_agent=agent.name,
+            task_type="scheduled_skill",
+            payload=payload,
+            source="scheduler",
+            slack_channel=channel_id,
+        )
+    else:
+        task = bus.enqueue(
+            target_agent=agent.name,
+            task_type="scheduled_skill",
+            payload=payload,
+            source="scheduler",
+            slack_channel=channel_id,
+        )
     _log(f"enqueued {agent.name}/{schedule['skill']} ({reason}) task={task['id']}")
     return task
 
@@ -107,9 +120,18 @@ def tick(now: datetime | None = None, *, force: bool = False) -> list[dict]:
                 _warn_once(f"{agent.name}:{skill}", f"{agent.name}/{skill} is scheduled but not active (installed + routed)")
                 continue
             key = due_key(agent, schedule, now)
-            if key and state.claim_once(key, {"at": now.isoformat()}):
-                task = enqueue(agent, schedule, reason="scheduled")
+            if not key:
+                continue
+            channel_id = resolve_channel(agent, schedule)
+            if not channel_id:
+                _log(f"{agent.name}/{skill}: can't find {chat.name()} channel '{schedule.get('channel')}'")
+                continue
+            with bus.transaction(f"kv:{key}") as tx:
+                if tx.get(key, lock=True) is not None:
+                    continue
+                task = enqueue(agent, schedule, reason="scheduled", tx=tx, channel_id=channel_id)
                 if task:
+                    tx.put(key, {"at": now.isoformat()})
                     fired.append(task)
     fired.extend(rate_queue.drain(now))
     rate_queue.hourly_update(now)

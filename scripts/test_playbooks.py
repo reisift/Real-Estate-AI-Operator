@@ -510,5 +510,45 @@ class Wiring(unittest.TestCase):
         self.assertNotEqual(out["text"], "555-123-4567")
 
 
+class PropertyIdentityAndApproval(unittest.TestCase):
+    def test_deal_packet_separates_cities_and_units_and_reuses_repeat(self):
+        import json
+        import tempfile
+        raleigh = "100 Sample Street, Raleigh, NC 27601"
+        tampa = "100 Sample Street, Tampa, FL 33602"
+        unit_a = "100 Sample Street, Apt 1, Raleigh, NC 27601"
+        unit_b = "100 Sample Street, Apt 2, Raleigh, NC 27601"
+        self.assertNotEqual(deal_packet.key(raleigh), deal_packet.key(tampa))
+        self.assertNotEqual(deal_packet.key(unit_a), deal_packet.key(unit_b))
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(deal_packet, "CACHE", Path(tmp)):
+                deal_packet.save(raleigh, "comps", {
+                    "ok": True, "crm_uuid": "raleigh-id", "arv": {"anchor_value": 250000},
+                    "subject": {"formatted": raleigh, "city": "Raleigh", "state": "NC", "zip": "27601"},
+                })
+                self.assertEqual(deal_packet.load(tampa), {})
+                self.assertEqual(deal_packet.load(unit_b), {})
+                self.assertEqual(deal_packet.load(raleigh)["comps"]["crm_uuid"], "raleigh-id")
+                # Legacy ambiguous entry without saved_address or subject.formatted is rejected.
+                legacy = Path(tmp) / f"{deal_packet.key(tampa)}.json"
+                legacy.write_text(json.dumps({"comps": {"ok": True, "crm_uuid": "bad", "saved_at": 9999999999}}))
+                self.assertEqual(deal_packet.load(tampa), {})
+
+    def test_direct_grants_bind_full_address(self):
+        op = {**OPERATOR, "text": "Underwrite 100 Sample Street, Raleigh, NC 27601"}
+        self.assertEqual(jobs.direct_grants(op, {"address": "100 Sample Street, Raleigh, NC 27601"}, "underwrite"),
+                         ["commit_map", "post"])
+        self.assertEqual(jobs.direct_grants(op, {"address": "100 Sample Avenue, Raleigh, NC 27601"}, "underwrite"), [])
+        self.assertEqual(jobs.direct_grants(op, {"address": "100 Sample Street, Tampa, FL 33602"}, "underwrite"), [])
+        self.assertEqual(jobs.direct_grants(
+            {**OPERATOR, "text": "Underwrite 100 Sampleton Street, Raleigh, NC 27601"},
+            {"address": "100 Sample Street, Raleigh, NC 27601"}, "underwrite",
+        ), [])
+        self.assertEqual(jobs.direct_grants(
+            {**OPERATOR, "text": "underwrite 100 sample street raleigh nc 27601"},
+            {"address": "100 Sample Street, Raleigh, NC 27601"}, "underwrite",
+        ), ["commit_map", "post"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -317,6 +317,77 @@ class Access(unittest.TestCase):
         self.assertIn("extra_last_sale_date_min", body["filters"])
         self.assertIn("27601", body["filters"]["zip_codes"])
 
+    def test_preview_write_approval_and_write_journal(self):
+        from app import state
+        quinn = self.agents["quinn"]
+        tags = next(t for t in skills.tools_for(quinn) if t.name == "account_tags")
+        with patch.multiple(config, MEMORY_BUS=True, DATABASE_URL=""), patch.dict(state._mem, {}, clear=True):
+            # Preview-only instruction denies commit=True directly and in managed=True batches.
+            heard = "Only preview creating a tag named Example Tag. Do not save anything."
+            p1 = {"operator_id": "op", "conversation_id": "c1", "task_id": "t1", "text": heard}
+            args = {"action": "create", "title": "Example Tag", "commit": True}
+            self.assertTrue(runner._permission(tags, dict(args), p1, heard, ""))
+            self.assertTrue(runner._permission(tags, dict(args), p1, heard, "", managed=True))
+            # Record a two-item preview on turn 1.
+            jobs.record_preview(p1, "account_tags", {"action": "create-folder", "title": "F1"},
+                                json.dumps({"ok": True, "result": {"commit": False, "risk": "write"}}))
+            jobs.record_preview(p1, "account_tags", {"action": "create", "title": "T1"},
+                                json.dumps({"ok": True, "result": {"commit": False, "risk": "write"}}))
+            # Same turn cannot commit; unrelated reply or changed args cannot commit.
+            self.assertTrue(jobs.check_write_approval(p1, "yes", "account_tags", {"action": "create", "title": "T1", "commit": True}))
+            p2 = {"operator_id": "op", "conversation_id": "c1", "task_id": "t2", "text": "yes, create them"}
+            self.assertTrue(jobs.check_write_approval(p2, "what time is it", "account_tags", {"action": "create", "title": "T1", "commit": True}))
+            self.assertTrue(jobs.check_write_approval(p2, "yes", "account_tags", {"action": "create", "title": "T2", "commit": True}))
+            # Later turn affirmative approves both unchanged items, then consuming blocks reuse.
+            self.assertEqual(jobs.check_write_approval(p2, "yes, create them", "account_tags", {"action": "create-folder", "title": "F1", "commit": True}), "")
+            self.assertEqual(jobs.check_write_approval(p2, "yes, create them", "account_tags", {"action": "create", "title": "T1", "commit": True}), "")
+            jobs.consume_write_approval(p2, "account_tags", {"action": "create", "title": "T1", "commit": True})
+            p3 = {"operator_id": "op", "conversation_id": "c1", "task_id": "t3", "text": "yes"}
+            self.assertTrue(jobs.check_write_approval(p3, "yes", "account_tags", {"action": "create", "title": "T1", "commit": True}))
+            # Write journal allows recovery of the same task_id to reuse confirmed result without repeating.
+            jobs.start_write_op(p2, "account_tags", {"action": "create-folder", "title": "F1", "commit": True})
+            self.assertEqual(jobs.get_write_op(p2, "account_tags", {"action": "create-folder", "title": "F1", "commit": True})["status"], "in_flight")
+            jobs.finish_write_op(p2, "account_tags", {"action": "create-folder", "title": "F1", "commit": True}, '{"ok":true}', False)
+            self.assertEqual(jobs.get_write_op(p2, "account_tags", {"action": "create-folder", "title": "F1", "commit": True})["status"], "done")
+
+    def test_exact_tag_matching_and_blocked_preset_plan(self):
+        import importlib.util
+        acct = client.Account()
+        acct._cache["tag"] = [
+            {"uuid": "11111111-1111-1111-1111-111111111111", "title": "Returned Mail Follow Up"},
+            {"uuid": "22222222-2222-2222-2222-222222222222", "title": "Do Not Market - Retired"},
+        ]
+        # Interactive fuzzy resolve still works; exact=True and filter _ids_for_titles refuse near matches.
+        self.assertEqual(acct.resolve("tag", "Returned Mail"), "11111111-1111-1111-1111-111111111111")
+        with self.assertRaises(client.CRMError):
+            acct.resolve("tag", "Returned Mail", exact=True)
+        with self.assertRaises(client.CRMError):
+            acct._ids_for_titles({"must_not": {"any_tags": ["Do Not Market"]}})
+
+        spec = importlib.util.spec_from_file_location(
+            "test_rp_mod", ROOT / "Skills" / "operations" / "records-filter-presets" / "scripts" / "records_presets.py"
+        )
+        rp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rp)
+
+        class BlockedAcct:
+            def __init__(self):
+                self.writes = []
+            def filter_folders(self): return []
+            def filter_presets(self, folder=""): return []
+            def lists(self): return []
+            def _filtered(self, must): return must, {}
+            def _search(self, ready): raise TimeoutError("count timed out")
+            def run(self, action, args, commit=False, confirm=""):
+                self.writes.append(action)
+                return {"commit": commit}
+
+        ba = BlockedAcct()
+        with self.assertRaisesRegex(ValueError, "Has Phone"):
+            rp._dispatch(ba, "apply", {"folder": "New Folder", "presets": [{"title": "Has Phone", "must": {"phone": 1}}]},
+                         commit=True, confirm="")
+        self.assertEqual(ba.writes, [])
+
 
 if __name__ == "__main__":
     unittest.main()

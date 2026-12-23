@@ -108,6 +108,63 @@ class RateQueueTests(unittest.TestCase):
         self.assertEqual(fired[0]["source"], "rate_queue")
         self.assertEqual(rate_queue.list_queue(), [])
 
+    def test_rate_queue_concurrency_cancel_and_slack_thread(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        from app import bus, rate_queue, scheduler, state
+        from app.registry import load_agents
+
+        bus._mem_tasks.clear()
+        state.put("datasift:rate_queue", [])
+        budget_ok = type("B", (), {"status": staticmethod(lambda group, now=None: {"remaining_hour": 100})})()
+
+        # Concurrent producers preserve both entries.
+        def prod(i):
+            return rate_queue.enqueue({
+                "target_agent": "atlas", "slack_channel": "C1", "slack_thread": f"100.{i}",
+                "thread_id": f"t{i}", "conversation_id": f"slack:C1:100.{i}:op",
+                "payload": {"text": f"ask {i}"},
+            }, group="api", calls_needed=1)
+
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(prod, [1, 2]))
+        self.assertEqual(len(rate_queue.list_queue()), 2)
+
+        # Scoped cancel removes only matching conversation.
+        removed = rate_queue.cancel(conversation_id="slack:C1:100.1:op", agent="atlas")
+        self.assertEqual(len(removed), 1)
+        self.assertEqual(len(rate_queue.list_queue()), 1)
+
+        # Concurrent drain dispatches remaining item once and preserves slack_thread.
+        with ThreadPoolExecutor(2) as pool:
+            res = list(pool.map(lambda _: rate_queue.drain(budget=budget_ok), range(2)))
+        fired = [t for batch in res for t in batch]
+        self.assertEqual(len(fired), 1)
+        self.assertEqual(fired[0]["slack_thread"], "100.2")
+        self.assertEqual(rate_queue.list_queue(), [])
+
+        # Scheduler: missing channel does not consume daily claim; restoring channel enqueues once.
+        bus._mem_tasks.clear()
+        state._mem.clear()
+        roma = load_agents()["roma"]
+        when = datetime(2026, 12, 23, 13, 54, 30, tzinfo=timezone.utc)
+        scheduler._last_tick = 0
+        with patch.object(scheduler, "load_agents", return_value={"roma": roma}), \
+                patch.object(scheduler, "resolve_channel", return_value=None), \
+                patch.object(rate_queue, "drain", return_value=[]), \
+                patch.object(rate_queue, "hourly_update", return_value=[]):
+            self.assertEqual(scheduler.tick(when, force=True), [])
+        scheduler._last_tick = 0
+        with patch.object(scheduler, "load_agents", return_value={"roma": roma}), \
+                patch.object(scheduler, "resolve_channel", return_value="999"), \
+                patch.object(rate_queue, "drain", return_value=[]), \
+                patch.object(rate_queue, "hourly_update", return_value=[]):
+            first = scheduler.tick(when, force=True)
+            second = scheduler.tick(when, force=True)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(second, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-from . import privacy, skills
+from . import privacy, skills, state
 from .registry import Agent
 
 MAX_BRANCHES = 8
@@ -163,6 +163,165 @@ def preview_write_tool(tool: skills.Tool | None) -> bool:
     return "commit" in props
 
 
+_WRITE_APPROVAL = re.compile(
+    r"\b(?:yes|yep|yeah|yup|ok|okay|sure|go ahead|do it|approve|approved|create|save|apply|commit|confirm|proceed|looks good|ship it|make it|make them|run it)\b",
+    re.I,
+)
+
+
+def write_fingerprint(tool_name: str, args: dict | None) -> str:
+    clean = {k: v for k, v in (args or {}).items() if k not in ("commit", "confirm")}
+    raw = json.dumps({"tool": tool_name, "args": clean}, sort_keys=True, default=str)
+    return hashlib.sha1(raw.encode()).hexdigest()[:24]
+
+
+def _preview_scope(payload: dict) -> str:
+    conv = str(payload.get("conversation_id") or "").strip()
+    if conv:
+        return f"write_preview:{conv}"
+    return f"write_preview:{payload.get('channel_id') or ''}:{payload.get('operator_id') or ''}"
+
+
+def _turn_id(payload: dict) -> str:
+    return str(payload.get("task_id") or payload.get("first_message_id") or "")
+
+
+def _extract_confirm_code(data: Any) -> str:
+    if not isinstance(data, dict):
+        return ""
+    if data.get("confirm_code"):
+        return str(data["confirm_code"]).strip()
+    for key in ("result", "write"):
+        sub = data.get(key)
+        if isinstance(sub, dict):
+            found = _extract_confirm_code(sub)
+            if found:
+                return found
+    return ""
+
+
+def _is_preview_result(data: Any) -> bool:
+    if not isinstance(data, dict) or data.get("ok") is False:
+        return False
+    res = data.get("result")
+    if isinstance(res, dict):
+        if res.get("commit") is False:
+            return True
+        if any(k in res for k in ("would_create", "writes", "risk", "confirm_code", "write")):
+            return True
+    return data.get("commit") is False or "risk" in data
+
+
+def record_preview(payload: dict, tool_name: str, args: dict, out: str) -> None:
+    if not payload.get("operator_id"):
+        return
+    try:
+        parsed = json.loads(out)
+    except ValueError:
+        return
+    if not _is_preview_result(parsed):
+        return
+    scope = _preview_scope(payload)
+    fp = write_fingerprint(tool_name, args)
+    turn = _turn_id(payload)
+    code = _extract_confirm_code(parsed)
+    entry = {
+        "tool": tool_name,
+        "fp": fp,
+        "turn_id": turn,
+        "operator_id": str(payload.get("operator_id") or ""),
+        "confirm_code": code,
+        "used": False,
+    }
+
+    def _add(old):
+        items = list(old) if isinstance(old, list) else []
+        items = [i for i in items if not (i.get("tool") == tool_name and i.get("fp") == fp and not i.get("used"))]
+        items.append(entry)
+        return items[-30:], entry
+
+    state.update(scope, _add)
+
+
+def write_op_key(payload: dict, tool_name: str, args: dict) -> str:
+    task_id = str(payload.get("task_id") or "").strip()
+    if not task_id:
+        return ""
+    return f"write_op:{task_id}:{write_fingerprint(tool_name, args)}"
+
+
+def get_write_op(payload: dict, tool_name: str, args: dict) -> dict | None:
+    key = write_op_key(payload, tool_name, args)
+    if not key:
+        return None
+    val = state.get(key)
+    return val if isinstance(val, dict) else None
+
+
+def start_write_op(payload: dict, tool_name: str, args: dict) -> None:
+    key = write_op_key(payload, tool_name, args)
+    if key:
+        state.put(key, {"status": "in_flight", "tool": tool_name})
+
+
+def finish_write_op(payload: dict, tool_name: str, args: dict, out: str, is_error: bool) -> None:
+    key = write_op_key(payload, tool_name, args)
+    if key:
+        state.put(key, {"status": "done", "tool": tool_name, "out": out, "is_error": is_error})
+
+
+def check_write_approval(payload: dict, heard: str, tool_name: str, args: dict, *, managed: bool = False) -> str:
+    if not (args.get("commit") or args.get("confirm")):
+        return ""
+    if managed or not payload.get("operator_id") or any(payload.get(k) for k in (
+        "internal", "delegated", "handed_off_by", "rerun", "correction", "practice_id", "read_only",
+    )):
+        return "That needs the operator's direct approval; no action taken."
+    if get_write_op(payload, tool_name, args):
+        return ""
+    text = " ".join(str(heard or "").replace("’", "'").casefold().split())
+    if _NO_WRITE.search(text):
+        return "The operator asked not to save or write. Preview only."
+    items = state.get(_preview_scope(payload))
+    if not isinstance(items, list):
+        return "Preview this change first, then commit after the operator approves on a later turn."
+    fp = write_fingerprint(tool_name, args)
+    turn = _turn_id(payload)
+    op_id = str(payload.get("operator_id") or "")
+    match = next(
+        (i for i in reversed(items)
+         if i.get("tool") == tool_name and i.get("fp") == fp
+         and i.get("operator_id") == op_id and not i.get("used")
+         and (not turn or i.get("turn_id") != turn)),
+        None,
+    )
+    if not match:
+        return "No matching unused preview from an earlier turn. Preview first, then commit after the operator approves."
+    code = str(match.get("confirm_code") or "").strip()
+    if code:
+        if code.casefold() not in text or str(args.get("confirm") or "").strip() != code:
+            return f"This change requires the operator to reply with confirm code {code} on a later turn."
+    elif not _WRITE_APPROVAL.search(text):
+        return "The operator has not approved committing this previewed change yet."
+    return ""
+
+
+def consume_write_approval(payload: dict, tool_name: str, args: dict) -> None:
+    scope = _preview_scope(payload)
+    fp = write_fingerprint(tool_name, args)
+    op_id = str(payload.get("operator_id") or "")
+
+    def _mark(old):
+        items = list(old) if isinstance(old, list) else []
+        for item in reversed(items):
+            if item.get("tool") == tool_name and item.get("fp") == fp and item.get("operator_id") == op_id and not item.get("used"):
+                item["used"] = True
+                break
+        return items, None
+
+    state.update(scope, _mark)
+
+
 def is_background_tool(tool: skills.Tool | None, args: dict | None = None) -> bool:
     """True when this tool should not block chat/voice."""
     if tool is None:
@@ -257,6 +416,56 @@ _NO_SPEND = re.compile(
 )
 
 
+_UNIT_RE = re.compile(r"\b(?:apt|apartment|unit|ste|suite|lot|bldg|building)\s+([a-z0-9-]+)\b|#\s*([a-z0-9-]+)\b")
+_STOP_AFTER_ADDRESS = re.compile(
+    r"\b(?:but|without|and|or|please|for|don't|dont|do not|no|never|skip|quick|full|mode|arv|buyers?)\b"
+)
+
+
+def _norm_addr(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", str(text or "").casefold()).split())
+
+
+def _address_matches_operator(operator_text: str, tool_address: str) -> bool:
+    """Require the tool's address to match the full address in the operator's words."""
+    raw_addr = str(tool_address or "").strip()
+    norm_addr = _norm_addr(raw_addr)
+    norm_text = _norm_addr(operator_text)
+    if not norm_addr or not re.match(r"^\d+\w*\s+[a-z0-9]+", norm_addr):
+        return False
+    if re.search(rf"\b{re.escape(norm_addr)}\b", norm_text):
+        return True
+    parts = [_norm_addr(p) for p in raw_addr.split(",") if _norm_addr(p)]
+    if not parts:
+        return False
+    street = parts[0]
+    hit = re.search(rf"\b{re.escape(street)}\b", norm_text)
+    if not hit:
+        return False
+    # Check unit conflicts in either direction.
+    addr_units = [m.group(1) or m.group(2) for m in _UNIT_RE.finditer(raw_addr.casefold())]
+    text_units = [m.group(1) or m.group(2) for m in _UNIT_RE.finditer(operator_text.casefold())]
+    if addr_units != text_units and (addr_units or text_units):
+        return False
+    # If the operator supplied locality tokens after the street, they must not conflict with tool_address.
+    tail = norm_text[hit.end():].strip()
+    stop = _STOP_AFTER_ADDRESS.search(tail)
+    if stop:
+        tail = tail[:stop.start()].strip()
+    if tail:
+        tail_zips = re.findall(r"\b\d{5}\b", tail)
+        addr_zips = re.findall(r"\b\d{5}\b", norm_addr)
+        if tail_zips and addr_zips and tail_zips[0] != addr_zips[0]:
+            return False
+        if tail_zips and not addr_zips:
+            return False
+        addr_words = set(norm_addr.split())
+        tail_words = [w for w in tail.split() if len(w) >= 2]
+        if tail_words and any(w not in addr_words for w in tail_words):
+            return False
+    return True
+
+
 def direct_grants(payload: dict, args: dict, tool_name: str) -> list[str]:
     """Underwrite and buyer finder: the operator asking for it in their own words is the approval.
 
@@ -273,8 +482,7 @@ def direct_grants(payload: dict, args: dict, tool_name: str) -> list[str]:
         return []
     grants = [] if _NO_SPEND.search(text) else ["commit_map"]
     if tool_name == "underwrite":
-        street = re.match(r"\s*(\d+\w*)\s+(\w+)", str(args.get("address") or "").casefold())
-        if not street or not re.search(rf"\b{re.escape(street[1])}\s+{re.escape(street[2])}", text):
+        if not _address_matches_operator(text, str(args.get("address") or "")):
             return []
         if "commit_map" not in grants:
             return []

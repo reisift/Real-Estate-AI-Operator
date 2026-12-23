@@ -52,10 +52,12 @@ def _many(value: Any) -> list[str]:
 
 def _exists(account, kind: str, title: str) -> bool:
     try:
-        account.resolve(kind, title)
+        account.resolve(kind, title, exact=True)
         return True
-    except Exception:
-        return False
+    except Exception as exc:
+        if f"No {kind} titled" in str(exc):
+            return False
+        raise
 
 
 def run(args: dict | None = None) -> dict:
