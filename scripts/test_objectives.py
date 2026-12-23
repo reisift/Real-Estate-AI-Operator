@@ -886,7 +886,7 @@ class ObjectiveTests(unittest.TestCase):
         })
         self.assertEqual(ready["any_lists"], [ident(51)])
         self.assertEqual(ready["any_system_lists"], [ident(52)])
-        self.assertEqual(ready["any_property_status"], [ident(50)])
+        self.assertEqual(ready["any_property_status"], ["New Lead"])
         self.assertEqual(ready["any_boards"], [ident(99)])
         self.assertEqual(ready["any_structure_type"], ["Single Family Residential"])
         self.assertEqual(ready["must_not"]["any_tags"], [ident(53)])

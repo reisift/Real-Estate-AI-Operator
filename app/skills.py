@@ -1140,6 +1140,149 @@ def _buyer_finder(agent: Agent) -> Tool:
     )
 
 
+def _preset_skill(agent: Agent, skill: str, script_name: str, tool_name: str, description: str) -> Tool:
+    script = agent.skills_dir / skill / "scripts" / script_name
+
+    def run(args: dict) -> dict:
+        payload = dict(args or {})
+        if payload.get("commit") or payload.get("confirm"):
+            payload["commit"] = payload.get("commit") is True
+        return _load_module(script).run(payload)
+
+    return Tool(
+        name=tool_name,
+        skill=skill,
+        schema={
+            "name": tool_name,
+            "description": description,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "description": "One action from the skill runbook"},
+                    "commit": {"type": "boolean", "description": "True only after the operator says yes"},
+                    "confirm": {"type": "string", "description": "Confirm code from a delete or auto-add preview"},
+                    "folder": {"type": "string"},
+                    "title": {"type": "string"},
+                    "preset": {"type": "string"},
+                    "must": {"type": "object"},
+                    "presets": {},
+                    "lists": {},
+                    "tags": {},
+                    "titles": {},
+                    "search": {"type": "string"},
+                    "tag": {"type": "string"},
+                    "list": {"type": "string"},
+                    "group": {"type": "string"},
+                    "notes": {"type": "string"},
+                    "order": {},
+                    "new_title": {"type": "string"},
+                    "skip_weekends": {"type": "boolean"},
+                    "all_day": {"type": "boolean"},
+                    "name": {"type": "string"},
+                    "filter_id": {},
+                    "filter_data": {"type": "object"},
+                    "filters": {"type": "object"},
+                    "addresses": {},
+                    "fields": {"type": "object"},
+                    "auto_add": {"type": "boolean"},
+                    "limit": {},
+                    "limit_type": {"type": "string"},
+                    "board": {"type": "string"},
+                    "column": {"type": "string"},
+                    "field_type": {"type": "string"},
+                    "options": {},
+                    "placeholder": {"type": "string"},
+                    "required": {"type": "boolean"},
+                    "position": {},
+                    "color": {"type": "string"},
+                    "is_active": {"type": "boolean"},
+                    "status": {"type": "string"},
+                    "trigger": {"type": "string"},
+                    "conditions": {},
+                    "actions": {},
+                    "sequence": {"type": "string"},
+                    "label": {"type": "string"},
+                    "option": {"type": "string"},
+                    "field": {"type": "string"},
+                },
+                "required": ["action"],
+            },
+        },
+        run=run,
+    )
+
+
+def _records_filter_presets(agent: Agent) -> Tool:
+    return _preset_skill(
+        agent, "records-filter-presets", "records_presets.py", "records_filter_presets",
+        "Build Records filter-preset folders and presets from a folder and the named filters. "
+        "Preview writes, and commit only after the operator says yes. Shared account access cannot save these.",
+    )
+
+
+def _siftmap_filter_presets(agent: Agent) -> Tool:
+    return _preset_skill(
+        agent, "siftmap-filter-presets", "siftmap_presets.py", "siftmap_filter_presets",
+        "Save and search SiftMap filter presets. Preview writes. Auto-add and delete need a confirm code. "
+        "Search returns rows; there is no SiftMap CSV export. There are no SiftMap filter folders.",
+    )
+
+
+def _account_tags(agent: Agent) -> Tool:
+    return _preset_skill(
+        agent, "account-tags", "account_tags.py", "account_tags",
+        "Create and list property tags and tag folders. Preview writes. Commit only after the operator says yes.",
+    )
+
+
+def _account_lists(agent: Agent) -> Tool:
+    return _preset_skill(
+        agent, "account-lists", "account_lists.py", "account_lists",
+        "Create and list custom lists and list folders. A named list is the custom list "
+        "unless they asked for the system list. Preview writes. Commit only after the operator says yes.",
+    )
+
+
+def _task_presets(agent: Agent) -> Tool:
+    return _preset_skill(
+        agent, "task-presets", "task_presets.py", "task_presets",
+        "Create and list task preset groups and task presets. Preview writes. "
+        "Commit only after the operator says yes.",
+    )
+
+
+def _siftline(agent: Agent) -> Tool:
+    return _preset_skill(
+        agent, "siftline", "siftline_boards.py", "siftline",
+        "List SiftLine boards and phases, and create or rename boards and phases. "
+        "Preview writes. Commit only after the operator says yes.",
+    )
+
+
+def _custom_fields(agent: Agent) -> Tool:
+    return _preset_skill(
+        agent, "custom-fields", "custom_fields.py", "custom_fields",
+        "Create custom field groups and fields, including field types and select options. "
+        "Preview writes. Commit only after the operator says yes.",
+    )
+
+
+def _account_statuses(agent: Agent) -> Tool:
+    return _preset_skill(
+        agent, "account-statuses", "account_statuses.py", "account_statuses",
+        "Create property statuses and turn them on or off. Preview writes. "
+        "Commit only after the operator says yes.",
+    )
+
+
+def _sequences(agent: Agent) -> Tool:
+    return _preset_skill(
+        agent, "sequences", "account_sequences.py", "sequences",
+        "List sequences and create a sequence from a trigger, conditions, and actions. "
+        "Preview writes. Commit only after the operator says yes.",
+    )
+
+
 def _underwrite(agent: Agent) -> Tool:
     script = agent.skills_dir / "underwrite" / "scripts" / "underwrite.py"
 
@@ -1210,6 +1353,15 @@ _ADAPTERS: dict[str, Callable[[Agent], Tool]] = {
     "lm-hygiene-audit": _lm_hygiene_audit,
     "acq-hygiene-audit": _acq_hygiene_audit,
     "datasift-account": _account_ops,
+    "records-filter-presets": _records_filter_presets,
+    "siftmap-filter-presets": _siftmap_filter_presets,
+    "account-tags": _account_tags,
+    "account-lists": _account_lists,
+    "task-presets": _task_presets,
+    "siftline": _siftline,
+    "custom-fields": _custom_fields,
+    "account-statuses": _account_statuses,
+    "sequences": _sequences,
     "real-estate-comping": _real_estate_comping,
     "rehab-estimator": _rehab_estimator,
     "siftmap-buyer-finder": _buyer_finder,

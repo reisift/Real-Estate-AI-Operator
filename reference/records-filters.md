@@ -6,6 +6,37 @@ The Records page search is `POST /api/internal/property/` with the GET override 
 
 Read this page with `record-filter-keys` before building a Records filter. A misspelled key is ignored and the count comes back too high.
 
+## Folders
+
+Records Filter Records → Filter Presets keeps presets in folders. Folder titles are the names. Match them case-insensitively. Use ASCII in a new title. An em dash is stripped on save.
+
+Create in the app: Filter Records → View Presets → Create New Folder. Name it, leave Who can access on Everybody, Create Folder.
+
+API, captured live 2026-12-22 from that form:
+
+| What | Call |
+|---|---|
+| List folders | `GET /api/internal/filter-preset-folder/?type=properties&limit=999&ordering=title` |
+| Create folder | `POST /api/internal/filter-preset-folder/` body `{"title":"<name>","type":"properties","permissions":[]}` |
+| Presets in a folder | `GET /api/internal/filter-preset-folder/{uuid}/filter-preset/?type=properties` |
+| Save a preset | `POST /api/internal/filter-preset/` with the folder uuid |
+
+`permissions: []` is Everybody. A filled list scopes the folder to those users or roles. Quinn's `create-folder` sends Everybody.
+
+Default Build folders on a new account:
+
+| Folder | What lives there |
+|---|---|
+| `0. My Tasks` | Overdue, due today, future tasks |
+| `1. Lead Management` | Lead Management task and missing-task presets |
+| `2. Acquisitions` | Offer and contract task presets |
+| `3. Transactions` | Contract and title follow-ups |
+| `4. QC Boards` | Board hygiene presets |
+| `5. Rehash` | Dead, ghosting, not-interested rehash |
+| `default` | Catch-all. Title is lowercase `default` |
+
+`REISift Base Presets` (Stacked, Vacant, Ouchies, Equity) shows in the Filter Presets panel. The folder list API does not return it. Read `filter-folders` for the live titles on this account. Other folders, such as Daily Sprint or Hot Lists, exist only after someone created them.
+
 ## Which source
 
 | Question | Source | Already-in-account flag |

@@ -2,7 +2,7 @@
 name: doors-to-deal
 description: "Atlas's market heartbeat. Ranks which distressor combinations, zips, and neighborhoods in a county take the fewest doors per investor deal."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-18: 90.5% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.003226667 → $0.00030493).
+# A/B result 2026-12-22: 82.6% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.001686667 → $0.000294314).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:meta/muse-ember-1.1
@@ -35,6 +35,6 @@ Shape: `Work [combination] in [place]: [doors per deal] doors per deal with [lef
 
 ## Rules
 
-- Read-only. It never saves a SiftMap filter or uses property usage. Building the filters is a separate job for Quinn, and is not built yet.
+- Read-only. It never saves a SiftMap filter or uses property usage. Saving the filters is Quinn.
 - Needs `DATASIFT_API_KEY`.
 - Script: `scripts/doors_to_deal.py`, built on `clients/datasift_account.py`.

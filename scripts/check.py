@@ -619,7 +619,17 @@ def check_account_library() -> None:
     for name, spec in lib.ACTIONS.items():
         sent.clear()
         try:
-            extra = {"title": "x"} if name == "update-filter-preset" else {}
+            extra = {"title": "x"} if name in {
+                "update-filter-preset", "update-status", "update-board", "update-column",
+            } else {}
+            if name in {"update-custom-field-group", "update-sequence", "update-custom-field"}:
+                extra = {"fields": {"title": "x"}}
+            if name == "create-sequence":
+                extra = {
+                    "trigger": "task.completed",
+                    "folder": uid,
+                    "actions": [{"action": "property-tasks-delete-all", "payload": {"label": "property.tasks.delete_all"}}],
+                }
             plan = fake.run(name, {**{k: values.get(k, uid) for k in spec["required"]}, **extra})
         except Exception as e:  # noqa: BLE001
             problem(f"clients/datasift_account.py: {name} does not run: {type(e).__name__}: {e}")
@@ -633,7 +643,7 @@ def check_account_library() -> None:
                 problem(f"clients/datasift_account.py: {name} sent {method} {path} without commit")
         if isinstance(plan, dict) and "risk" in plan:
             path = str(plan["path"]).replace("https://map.reisift.io", "").replace("(each)", uid)
-            if not lib.find_operation(plan["method"], path):
+            if not lib.find_operation(plan["method"], path) and not lib.CAPTURED_ROUTES.fullmatch(path):
                 problem(f"clients/datasift_account.py: {name} writes to {path}, which DataSift does not publish")
             if plan["method"] == "DELETE" and not plan.get("confirm_code"):
                 problem(f"clients/datasift_account.py: {name} deletes without a confirm code")

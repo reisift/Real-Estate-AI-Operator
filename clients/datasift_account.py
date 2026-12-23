@@ -1007,12 +1007,50 @@ def property_body(
     return body
 
 
+FIELD_TYPES = (
+    "text", "text_input", "url", "boolean", "number", "phone", "money", "date", "select", "multiselect",
+)
+SEQUENCE_TRIGGERS = {
+    "property.status.updated": "Property Status Change",
+    "property.assigned": "Property Assignee Change",
+    "property.tags.added": "Property Tags Added",
+    "property.tags.removed": "Property Tags Removed",
+    "property.lists.added": "Property Lists Added",
+    "property.lists.removed": "Property Lists Removed",
+    "task.created": "Task Created",
+    "task.completed": "Task Completed",
+    "card.created": "SiftLine Card Created",
+    "card.moved": "SiftLine Card Moved",
+}
+# Live-proven on the Open API key. Not in the published catalog.
+CAPTURED_ROUTES = re.compile(
+    r"^/api/internal/(?:"
+    r"custom-status(?:/[^/]+)?/|"
+    r"properties/status/|"
+    r"status/|"
+    r"sequence(?:-folder)?(?:/[^/]+)?/|"
+    r"siftline/board/[^/]+/column(?:/[^/]+)?/"
+    r")$"
+)
+
+
 def custom_field_body(
     *, label: str, field_type: str, group_id: int | str | None = None, options: list[str] | None = None,
+    placeholder: str = "", required: bool = False, position: int | None = None,
 ) -> dict:
-    body: dict = {"entity_type": "property", "label": label, "field_type": field_type, "required": False, "is_active": True}
+    kind = str(field_type or "").strip()
+    if kind not in FIELD_TYPES:
+        raise CRMError(f"Unknown field type '{field_type}'. Use one of: {', '.join(FIELD_TYPES)}")
+    body: dict = {
+        "entity_type": "property", "label": label, "field_type": kind,
+        "required": bool(required), "is_active": True,
+    }
     if group_id is not None:
         body["group_id"] = group_id
+    if placeholder:
+        body["placeholder"] = placeholder
+    if position is not None:
+        body["position"] = int(position)
     if options:
         body["options"] = [{"label": option} for option in options]
     return body
@@ -1201,7 +1239,7 @@ class Account:
         elif method == "POST" and isinstance(result, dict):
             key = result.get("uuid") or result.get("id")
             target = f"{path}{key}/" if key else None
-        if method == "DELETE" or not target or not find_operation("GET", target):
+        if method == "DELETE" or not target or not (find_operation("GET", target) or CAPTURED_ROUTES.fullmatch(target)):
             return {}
         try:
             now = self._call("GET", target, base=base)
@@ -1216,7 +1254,8 @@ class Account:
             "list": "/list/", "list folder": "/list-folder/", "tag": "/tag/", "tag folder": "/tag-folder/",
             "phone tag": "/phone/tag/", "filter preset": "/filter-preset/", "filter folder": "/filter-preset-folder/",
             "board": "/siftline/board/", "task group": "/task-group/", "task preset": "/task-preset/",
-            "status": "/global-status/", "system list": "/system-list/",
+            "status": "/global-status/", "property status": "/custom-status/", "system list": "/system-list/",
+            "sequence": "/sequence/", "sequence folder": "/sequence-folder/",
         }
         if kind not in self._cache:
             self._cache[kind] = self._all(API + paths[kind])
@@ -1258,6 +1297,8 @@ class Account:
             return None
 
         exact = [r for r in rows if r.get("title") == name] or [r for r in rows if _fold(r.get("title")) == needle]
+        if kind == "status" and not exact:
+            exact = [r for r in rows if any(_fold(label) == needle for label in (r.get("statuses") or []) if label)]
         got = _pick(exact)
         if got:
             return got
@@ -1362,18 +1403,54 @@ class Account:
 
     # ── Records page: counts and filters ─────────────────────────────────────
 
+    def _status_filter_value(self, name: Any) -> str:
+        """The status token DataSift stores on presets. Live filters match slug or display name, not uuid."""
+        text = str(name or "").strip()
+        token = _fold(text).replace(" ", "_")
+        if token in {"all", "follow_up"}:
+            return token
+        rows = list(self._index("status"))
+        if UUID.match(text):
+            rows = [r for r in rows if r.get("uuid") == text]
+            if not rows:
+                return text
+            labels = [label for label in (rows[0].get("statuses") or []) if label]
+            return labels[0] if len(labels) == 1 else (rows[0].get("title") or text)
+        hits = []
+        for row in rows:
+            labels = [row.get("title"), *(row.get("statuses") or [])]
+            if any(_fold(label) == _fold(text) or _fold(label).replace(" ", "_") == token for label in labels if label):
+                hits.append(row)
+        if len(hits) > 1:
+            raise CRMError(f"{len(hits)} statuses match '{name}'.")
+        if not hits:
+            raise CRMError(f"No status titled '{name}'.")
+        labels = [label for label in (hits[0].get("statuses") or []) if label]
+        for label in labels:
+            if _fold(label) == _fold(text) or _fold(label).replace(" ", "_") == token:
+                return label
+        if _fold(hits[0].get("title")) == _fold(text) or _fold(hits[0].get("title")).replace(" ", "_") == token:
+            return labels[0] if len(labels) == 1 else (hits[0].get("title") or text)
+        return text
+
     def _ids_for_titles(self, must: dict) -> dict:
         """Titles become ids, including inside must_not. DataSift only takes ids for these keys."""
         out = {}
         for key, value in must.items():
-            values = value if isinstance(value, list) else _many(value)
             if key in TITLE_FILTERS:
-                out[key] = [self.resolve(TITLE_FILTERS[key], v) for v in values]
+                values = value if isinstance(value, list) else _many(value)
+                if TITLE_FILTERS[key] == "status":
+                    out[key] = [self._status_filter_value(v) for v in values]
+                else:
+                    out[key] = [self.resolve(TITLE_FILTERS[key], v) for v in values]
             elif key in SYSTEM_LIST_FILTERS:
+                values = value if isinstance(value, list) else _many(value)
                 out[key] = [self.resolve_system_list(v) for v in values]
             elif key in COLUMN_FILTERS:
+                values = value if isinstance(value, list) else _many(value)
                 out[key] = [self.resolve_column(v) for v in values]
             elif key == "any_structure_type":
+                values = value if isinstance(value, list) else _many(value)
                 out[key] = [_STRUCTURE_ALIASES.get(_fold(v), v) for v in values]
             elif key == "must_not" and isinstance(value, dict):
                 out[key] = self._ids_for_titles(value)
@@ -1538,9 +1615,69 @@ class Account:
         resp = self.request(f"{API}/task/", params=params)
         return resp.get("results", [])
 
-    @action("statuses", "Records", "Property statuses in the account")
+    @action("statuses", "Records", "Global status buckets and the property statuses mapped into each")
     def statuses(self) -> list[dict]:
         return _rows(self._get(f"{API}/global-status/"))
+
+    @action("property-statuses", "Records", "Every property status, including inactive ones. is_active is the on/off switch.")
+    def property_statuses(self) -> list[dict]:
+        return [
+            {
+                "uuid": r.get("uuid"), "title": r.get("title"), "color": r.get("color"),
+                "is_active": r.get("is_active"), "order": r.get("order"),
+            }
+            for r in self._all(f"{API}/custom-status/")
+        ]
+
+    def resolve_property_status(self, name: str) -> dict:
+        name = str(name or "").strip()
+        rows = self._all(f"{API}/custom-status/")
+        if UUID.match(name):
+            hits = [r for r in rows if r.get("uuid") == name]
+        else:
+            needle = _fold(name)
+            hits = [r for r in rows if _fold(r.get("title")) == needle]
+            if not hits:
+                hits = [r for r in rows if needle and needle in _fold(r.get("title"))]
+        if len(hits) != 1:
+            raise CRMError(
+                f"{len(hits)} property statuses match '{name}'." if hits else f"No property status titled '{name}'."
+            )
+        return hits[0]
+
+    @action("create-status", "Records", "Make a property status. title, optional color and is_active")
+    def create_status(self, title: str, color: str = "#9b9ea6", is_active: bool = True, *, commit: bool = False) -> dict:
+        body = {"title": str(title).strip(), "color": str(color or "#9b9ea6"), "is_active": bool(is_active)}
+        if not body["title"]:
+            raise CRMError("Pass title.")
+        return self._write("POST", f"{API}/custom-status/", body, commit=commit)
+
+    @action("update-status", "Records", "Rename, recolor, turn on, or turn off a property status")
+    def update_status(
+        self, status: str, title: str = "", color: str = "", is_active: Any = None, *, commit: bool = False,
+    ) -> dict:
+        row = self.resolve_property_status(status)
+        body: dict[str, Any] = {}
+        if str(title or "").strip():
+            body["title"] = str(title).strip()
+        if str(color or "").strip():
+            body["color"] = str(color).strip()
+        if is_active is not None and is_active != "":
+            body["is_active"] = is_active is True or str(is_active).strip().lower() in ("1", "true", "yes", "on")
+        if not body:
+            raise CRMError("Pass title, color, or is_active.")
+        floor = "confirm" if body.get("is_active") is False else ""
+        extra = {"turning_off": row.get("title")} if floor else {}
+        return self._write(
+            "PATCH", f"{API}/custom-status/{_seg(row['uuid'])}/", body, commit=commit, floor=floor, **extra,
+        )
+
+    @action("delete-status", "Records", "Delete a property status")
+    def delete_status(self, status: str, *, commit: bool = False) -> dict:
+        row = self.resolve_property_status(status)
+        return self._write(
+            "DELETE", f"{API}/custom-status/{_seg(row['uuid'])}/", commit=commit, deleting=row.get("title"),
+        )
 
     @action("add-property", "Records", "Add one property by hand. An LLC or trust goes in company. Checks for a duplicate first. A new address may use 1 property usage. mailing replaces the owner's mailing address when it is not the property")
     def add_property(self, street: str, city: str, state: str, zip: str, first_name: str = "", last_name: str = "",
@@ -1728,7 +1865,7 @@ class Account:
 
     @action("filter-folders", "Filter presets", "Preset folders")
     def filter_folders(self) -> list[dict]:
-        return [{**t, "type": r.get("type")} for t, r in
+        return [{**t, "type": r.get("type"), "permissions": r.get("permissions") or []} for t, r in
                 ((_titles([r])[0], r) for r in self._all(f"{API}/filter-preset-folder/", {"type": "properties"}))]
 
     @action("filter-presets", "Filter presets", "Saved presets, all or in one folder")
@@ -1791,7 +1928,11 @@ class Account:
 
     @action("create-filter-folder", "Filter presets", "Make a preset folder")
     def create_filter_folder(self, title: str, *, commit: bool = False) -> dict:
-        return self._write("POST", f"{API}/filter-preset-folder/", {"title": title, "type": "properties"}, commit=commit)
+        return self._write(
+            "POST", f"{API}/filter-preset-folder/",
+            {"title": title, "type": "properties", "permissions": []},
+            commit=commit,
+        )
 
     @action("create-filter-preset", "Filter presets", "Save a preset in a folder. must is the filter")
     def create_filter_preset(self, folder: str, title: str, must: Any, *, commit: bool = False) -> dict:
@@ -2000,6 +2141,71 @@ class Account:
     def create_board(self, title: str, *, commit: bool = False) -> dict:
         return self._write("POST", f"{API}/siftline/board/", {"title": title}, commit=commit)
 
+    @action("update-board", "SiftLine", "Rename a board or change its order")
+    def update_board(self, board: str, title: str = "", order: Any = None, *, commit: bool = False) -> dict:
+        uuid = self.resolve("board", board)
+        body: dict[str, Any] = {}
+        if str(title or "").strip():
+            body["title"] = str(title).strip()
+        if order is not None and order != "":
+            body["order"] = int(order)
+        if not body:
+            raise CRMError("Pass title or order.")
+        return self._write("PATCH", f"{API}/siftline/board/{_seg(uuid)}/", body, commit=commit)
+
+    def resolve_board_column(self, board: str, column: str) -> tuple[str, dict]:
+        board_uuid = self.resolve("board", board)
+        rows = self._all(f"{API}/siftline/board/{_seg(board_uuid)}/column/")
+        name = str(column or "").strip()
+        if UUID.match(name):
+            hits = [r for r in rows if r.get("uuid") == name]
+        else:
+            needle = _fold(name)
+            hits = [r for r in rows if _fold(r.get("title")) == needle]
+            if not hits:
+                hits = [r for r in rows if needle and needle in _fold(r.get("title"))]
+        if len(hits) != 1:
+            raise CRMError(
+                f"{len(hits)} columns match '{column}' on that board." if hits else f"No column titled '{column}' on that board."
+            )
+        return board_uuid, hits[0]
+
+    @action("create-column", "SiftLine", "Make a phase on a board. board and title. order is optional")
+    def create_column(self, board: str, title: str, order: Any = None, *, commit: bool = False) -> dict:
+        board_uuid = self.resolve("board", board)
+        body: dict[str, Any] = {"title": str(title).strip()}
+        if not body["title"]:
+            raise CRMError("Pass title.")
+        if order is None or order == "":
+            body["order"] = len(self._all(f"{API}/siftline/board/{_seg(board_uuid)}/column/"))
+        else:
+            body["order"] = int(order)
+        return self._write("POST", f"{API}/siftline/board/{_seg(board_uuid)}/column/", body, commit=commit)
+
+    @action("update-column", "SiftLine", "Rename a phase or change its order")
+    def update_column(
+        self, board: str, column: str, title: str = "", order: Any = None, *, commit: bool = False,
+    ) -> dict:
+        board_uuid, row = self.resolve_board_column(board, column)
+        body: dict[str, Any] = {}
+        if str(title or "").strip():
+            body["title"] = str(title).strip()
+        if order is not None and order != "":
+            body["order"] = int(order)
+        if not body:
+            raise CRMError("Pass title or order.")
+        return self._write(
+            "PATCH", f"{API}/siftline/board/{_seg(board_uuid)}/column/{_seg(row['uuid'])}/", body, commit=commit,
+        )
+
+    @action("delete-column", "SiftLine", "Delete a phase. The phase should be empty.")
+    def delete_column(self, board: str, column: str, *, commit: bool = False) -> dict:
+        board_uuid, row = self.resolve_board_column(board, column)
+        return self._write(
+            "DELETE", f"{API}/siftline/board/{_seg(board_uuid)}/column/{_seg(row['uuid'])}/",
+            commit=commit, deleting=row.get("title"),
+        )
+
     @action("add-card", "SiftLine", "Put a record in a column")
     def add_card(self, record: str, column_uuid: str, *, commit: bool = False) -> dict:
         column_uuid = self.resolve_column(column_uuid)
@@ -2086,6 +2292,42 @@ class Account:
     def create_task_group(self, title: str, *, commit: bool = False) -> dict:
         return self._write("POST", f"{API}/task-group/", {"title": title}, commit=commit)
 
+    @action("rename-task-group", "Tasks", "Rename a task preset group")
+    def rename_task_group(self, group: str, title: str, *, commit: bool = False) -> dict:
+        return self._write("PATCH", f"{API}/task-group/{self.resolve('task group', group)}/", {"title": title}, commit=commit)
+
+    @action("delete-task-group", "Tasks", "Delete a task preset group")
+    def delete_task_group(self, group: str, *, commit: bool = False) -> dict:
+        return self._write("DELETE", f"{API}/task-group/{self.resolve('task group', group)}/", commit=commit, deleting=group)
+
+    @action("task-preset", "Tasks", "One task preset")
+    def task_preset(self, preset: str) -> dict:
+        return self._get(f"{API}/task-preset/{self.resolve('task preset', preset)}/")
+
+    @action("create-task-preset", "Tasks", "Make a task preset in a group. order is required by the API")
+    def create_task_preset(self, title: str, group: str, order: Any = None, notes: str = "",
+                           skip_weekends: Any = None, all_day: Any = None, *, commit: bool = False) -> dict:
+        group_uuid = self.resolve("task group", group)
+        if order in (None, ""):
+            existing = self._all(f"{API}/task-group/{group_uuid}/task-preset/")
+            order = len(existing)
+        body: dict[str, Any] = {"title": title, "task_group_uuid": group_uuid, "order": int(order)}
+        if notes:
+            body["notes"] = notes
+        if skip_weekends is not None:
+            body["skip_weekends"] = bool(skip_weekends) if not isinstance(skip_weekends, str) else skip_weekends.strip().lower() in ("1", "true", "yes")
+        if all_day is not None:
+            body["all_day"] = bool(all_day) if not isinstance(all_day, str) else all_day.strip().lower() in ("1", "true", "yes")
+        return self._write("POST", f"{API}/task-preset/", body, commit=commit)
+
+    @action("update-task-preset", "Tasks", "Change a task preset")
+    def update_task_preset(self, preset: str, fields: Any, *, commit: bool = False) -> dict:
+        return self._write("PATCH", f"{API}/task-preset/{self.resolve('task preset', preset)}/", _obj(fields, "fields"), commit=commit)
+
+    @action("delete-task-preset", "Tasks", "Delete a task preset")
+    def delete_task_preset(self, preset: str, *, commit: bool = False) -> dict:
+        return self._write("DELETE", f"{API}/task-preset/{self.resolve('task preset', preset)}/", commit=commit, deleting=preset)
+
     # ── Custom fields ────────────────────────────────────────────────────────
 
     @action("custom-fields", "Custom fields", "Custom fields and their options")
@@ -2094,33 +2336,260 @@ class Account:
         for row in self._all(f"{API}/custom-fields/"):
             group = row.get("group") or {}
             out.append({
-                "id": row.get("id"), "label": row.get("label"), "field_type": row.get("field_type"),
+                "id": row.get("id"), "uuid": row.get("uuid"), "label": row.get("label"),
+                "field_type": row.get("field_type"),
                 "group": group.get("label") if isinstance(group, dict) else None,
+                "group_id": group.get("id") if isinstance(group, dict) else None,
+                "required": row.get("required"), "is_active": row.get("is_active"),
+                "placeholder": row.get("placeholder"), "position": row.get("position"),
                 "options": [opt.get("label") for opt in (row.get("options") or []) if opt.get("label")],
             })
         return out
 
     @action("custom-field-groups", "Custom fields", "Custom field groups")
     def custom_field_groups(self) -> list[dict]:
-        return [{"id": r.get("id"), "label": r.get("label")} for r in self._all(f"{API}/custom-fields/group/")]
+        return [
+            {
+                "id": r.get("id"), "uuid": r.get("uuid"), "label": r.get("label"),
+                "is_active": r.get("is_active"), "position": r.get("position"),
+                "total_custom_fields": r.get("total_custom_fields"),
+            }
+            for r in self._all(f"{API}/custom-fields/group/", {"entity_type": "property"})
+        ]
+
+    def resolve_field_group(self, group: Any) -> dict:
+        name = str(group or "").strip()
+        rows = self._all(f"{API}/custom-fields/group/", {"entity_type": "property"})
+        hits = [
+            r for r in rows
+            if str(r.get("id")) == name or r.get("uuid") == name or _fold(r.get("label")) == _fold(name)
+        ]
+        if not hits:
+            hits = [r for r in rows if name and _fold(name) in _fold(r.get("label"))]
+        if len(hits) != 1:
+            raise CRMError(f"{len(hits)} field groups match '{group}'." if hits else f"No field group titled '{group}'.")
+        return hits[0]
+
+    def resolve_custom_field(self, field: Any) -> dict:
+        name = str(field or "").strip()
+        rows = self._all(f"{API}/custom-fields/")
+        hits = [
+            r for r in rows
+            if str(r.get("id")) == name or r.get("uuid") == name or _fold(r.get("label")) == _fold(name)
+        ]
+        if not hits:
+            hits = [r for r in rows if name and _fold(name) in _fold(r.get("label"))]
+        if len(hits) != 1:
+            raise CRMError(f"{len(hits)} fields match '{field}'." if hits else f"No field titled '{field}'.")
+        return hits[0]
 
     @action("create-custom-field-group", "Custom fields", "Make a field group")
     def create_custom_field_group(self, title: str, *, commit: bool = False) -> dict:
         body = {"entity_type": "property", "label": title, "is_active": True}
         return self._write("POST", f"{API}/custom-fields/group/", body, commit=commit)
 
+    @action("update-custom-field-group", "Custom fields", "Rename a field group, change order, or turn it on or off")
+    def update_custom_field_group(self, group: str, fields: Any = None, *, commit: bool = False) -> dict:
+        row = self.resolve_field_group(group)
+        body = _obj(fields, "fields")
+        if not body:
+            raise CRMError("Pass fields.")
+        return self._write("PATCH", f"{API}/custom-fields/group/{_seg(row['id'])}/", body, commit=commit)
+
     @action("create-custom-field", "Custom fields", "Make a field. Types: text, text_input, url, boolean, number, phone, money, date, select, multiselect")
-    def create_custom_field(self, label: str, field_type: str = "text", group_id: Any = None, options: Any = None, *, commit: bool = False) -> dict:
-        body = custom_field_body(label=label, field_type=field_type, group_id=group_id, options=_many(options))
+    def create_custom_field(
+        self, label: str, field_type: str = "text", group_id: Any = None, options: Any = None,
+        placeholder: str = "", required: bool = False, position: Any = None, group: str = "",
+        *, commit: bool = False,
+    ) -> dict:
+        gid = group_id
+        if group or (group_id not in (None, "") and not str(group_id).isdigit()):
+            gid = self.resolve_field_group(group or group_id)["id"]
+        body = custom_field_body(
+            label=label, field_type=field_type, group_id=gid, options=_many(options),
+            placeholder=placeholder, required=required is True or str(required).strip().lower() in ("1", "true", "yes"),
+            position=None if position in (None, "") else int(position),
+        )
         return self._write("POST", f"{API}/custom-fields/", body, commit=commit)
 
     @action("update-custom-field", "Custom fields", "Change a field")
     def update_custom_field(self, field_id: Any, fields: Any, *, commit: bool = False) -> dict:
-        return self._write("PATCH", f"{API}/custom-fields/{_seg(field_id)}/", _obj(fields, "fields"), commit=commit)
+        row = self.resolve_custom_field(field_id)
+        return self._write("PATCH", f"{API}/custom-fields/{_seg(row['id'])}/", _obj(fields, "fields"), commit=commit)
 
     @action("add-field-option", "Custom fields", "Add a choice to a select field")
     def add_field_option(self, field_id: Any, label: str, *, commit: bool = False) -> dict:
-        return self._write("POST", f"{API}/custom-fields/{_seg(field_id)}/option/", {"label": label}, commit=commit)
+        row = self.resolve_custom_field(field_id)
+        return self._write("POST", f"{API}/custom-fields/{_seg(row['id'])}/option/", {"label": label}, commit=commit)
+
+    # ── Sequences ────────────────────────────────────────────────────────────
+
+    def _json_list(self, value: Any, name: str) -> list:
+        if value in (None, ""):
+            return []
+        if isinstance(value, str):
+            value = json.loads(value) if value.strip() else []
+        if not isinstance(value, list):
+            raise CRMError(f"{name} must be a list.")
+        return value
+
+    def _sequence_uuid(self, value: Any, kind: str) -> str:
+        text = str(value or "").strip()
+        if not text:
+            raise CRMError(f"Pass a {kind}.")
+        if UUID.match(text):
+            return text
+        if kind == "column":
+            return self.resolve_column(text)
+        if kind == "board":
+            return self.resolve("board", text)
+        if kind == "task preset":
+            return self.resolve("task preset", text)
+        if kind == "tag":
+            return self.resolve("tag", text)
+        if kind == "list":
+            return self.resolve("list", text)
+        return text
+
+    def _resolve_sequence_parts(self, items: list, *, actions: bool) -> list:
+        out = []
+        for item in items:
+            if not isinstance(item, dict):
+                raise CRMError("Each sequence condition or action must be an object.")
+            row = json.loads(json.dumps(item))
+            payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+            if payload.get("updated_to") and not UUID.match(str(payload.get("updated_to"))):
+                field = str(payload.get("field") or "")
+                if field == "column" or payload.get("label") == "card.moved":
+                    payload["updated_to"] = self._sequence_uuid(payload["updated_to"], "column")
+            if payload.get("task_preset"):
+                payload["task_preset"] = self._sequence_uuid(payload["task_preset"], "task preset")
+            values = payload.get("values")
+            if isinstance(values, list) and payload.get("field") in ("tags_uuid", "lists_uuid"):
+                kind = "tag" if payload.get("field") == "tags_uuid" else "list"
+                payload["values"] = [self._sequence_uuid(v, kind) for v in values]
+            if isinstance(values, dict):
+                for key in ("board", "column"):
+                    if values.get(key):
+                        values[key] = self._sequence_uuid(values[key], key)
+                for side in ("to", "from"):
+                    block = values.get(side)
+                    if isinstance(block, dict):
+                        for key in ("board", "column"):
+                            if block.get(key):
+                                block[key] = self._sequence_uuid(block[key], key)
+            meta = payload.get("meta")
+            if isinstance(meta, dict) and isinstance(meta.get("boards"), list):
+                meta["boards"] = [self._sequence_uuid(b, "board") for b in meta["boards"]]
+            if payload:
+                row["payload"] = payload
+            if actions and not row.get("action"):
+                raise CRMError("Each sequence action needs action.")
+            if not actions and not row.get("condition"):
+                raise CRMError("Each sequence condition needs condition.")
+            out.append(row)
+        return out
+
+    def _sequence_brief(self, row: dict) -> dict:
+        folder = row.get("folder") if isinstance(row.get("folder"), dict) else {}
+        return {
+            "uuid": row.get("uuid"),
+            "title": row.get("title"),
+            "is_active": row.get("is_active"),
+            "trigger": row.get("trigger"),
+            "folder": folder.get("title") or row.get("folder"),
+            "conditions": row.get("conditions") or [],
+            "actions": row.get("actions") or [],
+            "runs": row.get("runs"),
+        }
+
+    @action("sequence-folders", "Sequences", "Sequence folders")
+    def sequence_folders(self) -> list[dict]:
+        return [{"uuid": r.get("uuid"), "title": r.get("title")} for r in self._all(f"{API}/sequence-folder/")]
+
+    @action("sequences", "Sequences", "Sequences, optionally in one folder")
+    def sequences(self, folder: str = "") -> list[dict]:
+        rows = [self._sequence_brief(r) for r in self._all(f"{API}/sequence/")]
+        if str(folder or "").strip():
+            want = _fold(folder)
+            rows = [r for r in rows if _fold(r.get("folder")) == want or r.get("folder") == folder]
+        return rows
+
+    @action("sequence", "Sequences", "One sequence, with trigger, conditions, and actions")
+    def sequence(self, sequence: str) -> dict:
+        uuid = self.resolve("sequence", sequence)
+        return self._sequence_brief(self._get(f"{API}/sequence/{_seg(uuid)}/"))
+
+    @action("sequence-catalog", "Sequences", "Triggers, conditions, and actions the account's sequences actually use")
+    def sequence_catalog(self) -> dict:
+        rows = self._all(f"{API}/sequence/")
+        triggers: dict[str, int] = {}
+        conditions: dict[str, int] = {}
+        actions: dict[str, int] = {}
+        action_shapes: dict[str, dict] = {}
+        condition_shapes: dict[str, dict] = {}
+        for row in rows:
+            trig = str(row.get("trigger") or "")
+            triggers[trig] = triggers.get(trig, 0) + 1
+            for cond in row.get("conditions") or []:
+                name = str(cond.get("condition") or "")
+                conditions[name] = conditions.get(name, 0) + 1
+                condition_shapes.setdefault(name, cond)
+            for act in row.get("actions") or []:
+                name = str(act.get("action") or "")
+                actions[name] = actions.get(name, 0) + 1
+                action_shapes.setdefault(name, act)
+        return {
+            "triggers_on_account": triggers,
+            "builder_triggers": SEQUENCE_TRIGGERS,
+            "conditions_on_account": conditions,
+            "condition_examples": condition_shapes,
+            "actions_on_account": actions,
+            "action_examples": action_shapes,
+            "create_body": ["title", "trigger", "conditions", "actions", "folder", "is_active"],
+        }
+
+    @action("create-sequence-folder", "Sequences", "Make a sequence folder")
+    def create_sequence_folder(self, title: str, *, commit: bool = False) -> dict:
+        return self._write("POST", f"{API}/sequence-folder/", {"title": str(title).strip()}, commit=commit)
+
+    @action("create-sequence", "Sequences", "Make a sequence. trigger, folder, conditions, and actions")
+    def create_sequence(
+        self, title: str, trigger: str, folder: str, conditions: Any = None, actions: Any = None,
+        is_active: bool = True, *, commit: bool = False,
+    ) -> dict:
+        body = {
+            "title": str(title).strip(),
+            "trigger": str(trigger).strip(),
+            "folder": self.resolve("sequence folder", folder),
+            "conditions": self._resolve_sequence_parts(self._json_list(conditions, "conditions"), actions=False),
+            "actions": self._resolve_sequence_parts(self._json_list(actions, "actions"), actions=True),
+            "is_active": is_active is True or str(is_active).strip().lower() in ("1", "true", "yes", "on"),
+        }
+        if not body["title"] or not body["trigger"]:
+            raise CRMError("Pass title and trigger.")
+        if not body["actions"]:
+            raise CRMError("Pass at least one action.")
+        return self._write("POST", f"{API}/sequence/", body, commit=commit)
+
+    @action("update-sequence", "Sequences", "Change a sequence, including turning it on or off")
+    def update_sequence(self, sequence: str, fields: Any = None, *, commit: bool = False) -> dict:
+        uuid = self.resolve("sequence", sequence)
+        body = _obj(fields, "fields")
+        if not body:
+            raise CRMError("Pass fields.")
+        if "folder" in body:
+            body["folder"] = self.resolve("sequence folder", body["folder"])
+        if "conditions" in body:
+            body["conditions"] = self._resolve_sequence_parts(self._json_list(body["conditions"], "conditions"), actions=False)
+        if "actions" in body:
+            body["actions"] = self._resolve_sequence_parts(self._json_list(body["actions"], "actions"), actions=True)
+        return self._write("PATCH", f"{API}/sequence/{_seg(uuid)}/", body, commit=commit)
+
+    @action("delete-sequence", "Sequences", "Delete a sequence")
+    def delete_sequence(self, sequence: str, *, commit: bool = False) -> dict:
+        uuid = self.resolve("sequence", sequence)
+        return self._write("DELETE", f"{API}/sequence/{_seg(uuid)}/", commit=commit, deleting=sequence)
 
     # ── Owners and deals ─────────────────────────────────────────────────────
 

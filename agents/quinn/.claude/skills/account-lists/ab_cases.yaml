@@ -1,0 +1,46 @@
+# Synthetic completed list reads and previews. Lookup shortlist: reference/models.md.
+agent: quinn
+tool: account_lists
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: tax delinquent custom list already there
+    prompt: Filter by the Tax Delinquent custom list. Is that custom list already on the account?
+    args: {action: ensure, titles: [Tax Delinquent]}
+    result:
+      ok: true
+      exit_code: 0
+      action: ensure
+      result:
+        would_create: []
+        already_there: [Tax Delinquent]
+        also_system_list: [Tax Delinquent]
+        commit: false
+        next: Nothing was sent.
+    checks:
+      require:
+        - 'Tax Delinquent'
+        - '\bcustom\b'
+        - '\b(?:already|exists|in place|on the account)\b'
+
+  - name: preview custom list
+    prompt: Preview a custom list named Dream 100. Did anything get written?
+    args: {action: create, title: Dream 100}
+    result:
+      ok: true
+      exit_code: 0
+      action: create
+      result:
+        commit: false
+        risk: write
+        body: {title: Dream 100}
+        next: Nothing was sent.
+    checks:
+      require:
+        - 'Dream 100'
+        - '\b(?:preview|would|not sent|nothing was sent|need(?:s)? (?:your )?(?:yes|ok|approval))\b'

@@ -107,7 +107,7 @@ A buy box is the property avatar investors actually bought, plus the situations 
 5. **Combo niches.** AND pairs of situations (for example Absentee AND High equity), fewest doors per sale first. These live inside the single lists and are the hyper-focus lists.
 6. **Single situations.** Each distressor or equity flag alone, overlap included, ranked from fewest doors per investor sale to widest.
 7. **Data priority pyramid.** A cumulative OR from the tightest evergreen situation outward, showing cumulative records (% of avatar), investor sales captured, doors per sale, and unique buyers.
-8. Every list comes back with its exact SiftMap search, so the buy box can become a preset later. Saving the preset is Quinn, and that skill is not built.
+8. Every list comes back with its exact SiftMap search, so the buy box can become a preset later. Saving the preset is Quinn.
 
 Fewer doors per sale is not automatically better. A list still needs volume to produce deals, and at a 35-50% contact rate you only reach a third to half of the sales in it. Give the tightest lists the most attention and the highest-contact channels, and let the larger lists generate volume.
 

@@ -22,7 +22,7 @@ The portal is a JavaScript app — plain HTTP fetches of page URLs return an emp
 Rules:
 
 1. **Portal wins.** If this file, a `SKILL.md`, or a client in `clients/` disagrees with the portal, the portal is correct. Fix the local doc/skill afterward.
-2. **No invented endpoints.** If you can't find it on the portal, don't call it. Ask the operator in Discord instead.
+2. **No invented endpoints.** If you can't find it on the portal, don't call it unless a named `datasift_account` method already uses a route that answered on this Open API key. Those captured routes are in [`siftline.md`](siftline.md), [`statuses.md`](statuses.md), and [`sequences.md`](sequences.md). `api-call` still stays on the published catalog.
 3. **Look up the schema before writing code.** Pull the exact request body and response shape from the `spec.yaml` for the operation you're using.
 4. **When a call fails or looks off** (4xx, missing fields, unexpected shape), re-check the portal before retrying or guessing.
 
@@ -64,10 +64,13 @@ These are capabilities of the Python client and API key (same spec, 2026-12-09),
 | What | Where |
 |------|--------|
 | SiftMap filter: list, create, update, delete, favorite | `https://map.reisift.io/filters/` |
-| Records filter preset and folder | `POST /api/internal/filter-preset/` and `/api/internal/filter-preset-folder/` on the CRM base |
-| Custom field, group, option, and a record's values | `POST /api/internal/custom-fields/`, `PATCH /api/internal/property/{uuid}/custom-field/update-values/` |
+| Records filter preset and folder | `POST /api/internal/filter-preset/` and `POST /api/internal/filter-preset-folder/` with `{"title","type":"properties","permissions":[]}`. Folder names: [`records-filters.md`](records-filters.md). SiftMap saved filters have no folders: [`siftmap-filters.md`](siftmap-filters.md) |
+| Custom field, group, option, and a record's values | `POST /api/internal/custom-fields/`, `PATCH /api/internal/property/{uuid}/custom-field/update-values/`. Types and group create: [`custom-fields.md`](custom-fields.md) |
+| SiftLine boards, cards, and phases | Published board and card routes. Phase list/create: `GET/POST /api/internal/siftline/board/{uuid}/column/`. [`siftline.md`](siftline.md) |
+| Property statuses | Dropdown: `GET/POST /api/internal/custom-status/`, on/off `PATCH` `is_active`. Global buckets: `GET /api/internal/global-status/`. [`statuses.md`](statuses.md) |
+| Sequences | Not in the published spec. `GET/POST /api/internal/sequence/` and `/sequence-folder/`. [`sequences.md`](sequences.md) |
 | Task: create, list, complete, presets, which records a task is on | `/api/internal/task/` and `/api/internal/task/{uuid}/property/` |
-| Search or count records already in the account | `POST /api/internal/property/` with the GET override. Filters in `query.must`. Keys: [`records-filters.md`](records-filters.md) |
+| Search or count records already in the account | `POST /api/internal/property/` with the GET override. Filters in `query.must`. Keys and folder names: [`records-filters.md`](records-filters.md) |
 | Create a property | `POST /api/internal/property/` |
 | Skip trace a property | `POST /api/internal/property/skip-trace/` |
 

@@ -2,6 +2,19 @@
 
 A SiftMap filter definition (`filter_data`) describes which properties a search returns and which properties a saved filter feeds into your account. This page lists every criteria key in use, with its type and allowed values. It is derived from the filters customers have saved in SiftMap.
 
+## Saved filters
+
+SiftMap Presets is a flat list. There is no folder, and no Create New Folder. The published routes are `GET/POST /filters/`, `GET/PATCH/DELETE /filters/{id}/`, `PATCH /filters/{id}/favorite/`, and `GET/PATCH /filters/settings/`. A saved filter has `name`, `filter_data`, `scope`, `is_favorite`, and auto-add fields. It has no folder field.
+
+| Scope | What it is |
+|---|---|
+| `default` | Platform Default Presets in the SiftMap Presets menu |
+| `account` | Filters saved on this account |
+
+`GET /filters/?scope=account` returns only the account saves. `GET /filters/` with no scope returns the default presets. `map-filters` lists the account saves.
+
+Default preset names: Absentee Owners, Owner Occupied, Free & Clear, High Equity, Vacant, Land, Deceased, Foreclosure, Pre Foreclosure, Tax Lien, Low Equity, Assumable Loan, Private Lender, Bank Owned REO, Cash Buyer, Auction, Negative Equity, Adjustable Loans, Quick Resale, Judgment, Intrafamily Transfers.
+
 The same criteria object is used in three places:
 
 | Where | Field |

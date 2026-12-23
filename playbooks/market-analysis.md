@@ -2,7 +2,7 @@
 
 County farm, buy box, and optional closed-deal or leads overlay. **Not an employee.** Atlas runs it with one tool, `market_analysis`, which calls the piece skills in this order in Python. The pieces stay separate tools for single asks.
 
-Top 100 / Top 1000, Visual Distress, deeper doors-to-deal, Quinn presets, and Dropbox are later. Do not claim them here.
+Top 100 / Top 1000, Visual Distress, deeper doors-to-deal, and Dropbox are later. Do not claim them here. Saving a SiftMap search as a preset is Quinn.
 
 ## When to use which path
 

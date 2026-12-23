@@ -30,7 +30,7 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 | **Diggs** | OSINT investigator / PI | `datasift-record-lookup`; shared `datasift-account` |
 | **Reed** | Prospecting conversations | shared `datasift-account` (read notes for practice); no SMS/dialer |
 | **Roma** | Lead manager’s assistant / auditor | `lead-management-kpi-qa` (8:54 AM ET → `#roma`); `lm-hygiene-audit` (Friday 3:00 PM ET → `#roma`); `acq-hygiene-audit` (Friday 3:05 PM ET → `#roma`); `real-estate-comping`; `rehab-estimator`; `siftmap-buyer-finder`; `underwrite` (runs `playbooks/underwrite.md`); shared `datasift-account` |
-| **Quinn** | Systems architect | shared `datasift-account` |
+| **Quinn** | Systems architect | `records-filter-presets`; `siftmap-filter-presets`; `account-tags`; `account-lists`; `task-presets`; `siftline`; `custom-fields`; `account-statuses`; `sequences`; shared `datasift-account` |
 
 - Chat: **Discord first**, Slack second (`CHAT_PLATFORM`; rooms in `channels.yaml`).
 - [Discord voice](guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md): all configured bots join the operator's current voice room only by invitation from Discord text. `join me in voice` invites the text room lead; name one or more employees or say `Everyone, hop in VC` for the room.

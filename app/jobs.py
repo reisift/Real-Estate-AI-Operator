@@ -41,6 +41,11 @@ _FAST_ACCOUNT_ACTIONS = frozenset({
     "phone-tags",
     "phone-tag-count",
     "statuses",
+    "property-statuses",
+    "sequence-folders",
+    "sequences",
+    "sequence",
+    "sequence-catalog",
     "filter-folders",
     "filter-presets",
     "filter-preset",
@@ -61,6 +66,7 @@ _FAST_ACCOUNT_ACTIONS = frozenset({
     "task",
     "task-records",
     "task-presets",
+    "task-preset",
     "custom-fields",
     "custom-field-groups",
     "owner",
@@ -97,6 +103,7 @@ _OUTCOME = {
     "preset-count": "how many records are in that preset",
     "preset-counts": "preset counts",
     "preset-records": "records in that preset",
+    "task-preset": "that task preset",
     "lists": "lists",
     "tags": "tags",
     "map-search": "the SiftMap search",
@@ -194,6 +201,12 @@ def scoped_args(tool: skills.Tool, args: dict, *, delegated: bool) -> dict:
         args.update(post_note=False, commit_note=False, commit_map=False)
     elif tool.name in {"siftmap_buyer_finder", "market_analysis"}:
         args["spend_usage"] = False
+    elif tool.name in {
+        "records_filter_presets", "siftmap_filter_presets",
+        "account_tags", "account_lists", "task_presets",
+    }:
+        args["commit"] = False
+        args.pop("confirm", None)
     elif tool.name not in {
         "doors_to_deal", "lead_management_kpi_qa", "lm_hygiene_audit", "acq_hygiene_audit",
         "datasift_record_lookup",

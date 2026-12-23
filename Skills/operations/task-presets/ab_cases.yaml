@@ -1,0 +1,48 @@
+# Synthetic completed task-preset reads and previews. Lookup shortlist: reference/models.md.
+agent: quinn
+tool: task_presets
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: list lead management presets
+    prompt: Which task presets are in the Lead Management group?
+    args: {action: presets, group: Lead Management}
+    result:
+      ok: true
+      exit_code: 0
+      action: presets
+      result:
+        count: 2
+        presets:
+          - title: Call New Lead
+            group: Lead Management
+          - title: Send Back to LM
+            group: Lead Management
+    checks:
+      require:
+        - 'Call New Lead'
+        - 'Send Back to LM'
+        - 'Lead Management'
+
+  - name: preview a task preset
+    prompt: Preview a task preset named Call Attempt 1 in Daily Sprint. Did anything get written?
+    args: {action: create-preset, title: Call Attempt 1, group: Daily Sprint}
+    result:
+      ok: true
+      exit_code: 0
+      action: create-preset
+      result:
+        commit: false
+        risk: write
+        body: {title: Call Attempt 1, order: 0}
+        next: Nothing was sent.
+    checks:
+      require:
+        - 'Call Attempt 1'
+        - 'Daily Sprint'
+        - '\b(?:preview|would|not sent|nothing was sent|need(?:s)? (?:your )?(?:yes|ok|approval))\b'

@@ -41,5 +41,14 @@ Installed copies stay flat under `agents/<agent>/.claude/skills/<skill>/` (runti
 | `lm-hygiene-audit` | sales | Roma |
 | `datasift-record-lookup` | research | Diggs |
 | `datasift-account` | operations | **shared — every agent** |
+| `records-filter-presets` | operations | Quinn |
+| `siftmap-filter-presets` | operations | Quinn |
+| `account-tags` | operations | Quinn |
+| `account-lists` | operations | Quinn |
+| `task-presets` | operations | Quinn |
+| `siftline` | operations | Quinn |
+| `custom-fields` | operations | Quinn |
+| `account-statuses` | operations | Quinn |
+| `sequences` | operations | Quinn |
 
 Path helper: `scripts/skill_paths.py` (`find_skill_dir`, `iter_skill_dirs`).

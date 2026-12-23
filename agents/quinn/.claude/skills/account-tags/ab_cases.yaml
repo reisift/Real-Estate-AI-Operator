@@ -1,0 +1,46 @@
+# Synthetic completed tag reads and previews. Lookup shortlist: reference/models.md.
+agent: quinn
+tool: account_tags
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: missing skip tags
+    prompt: Do SmartSkip, Direct Skip, and Trestle tags exist? Which ones would you create?
+    args: {action: ensure, titles: [SmartSkip, Direct Skip, Trestle]}
+    result:
+      ok: true
+      exit_code: 0
+      action: ensure
+      result:
+        would_create: [SmartSkip, Direct Skip, Trestle]
+        already_there: []
+        commit: false
+        next: Nothing was sent.
+    checks:
+      require:
+        - 'SmartSkip'
+        - 'Direct Skip'
+        - 'Trestle'
+        - '\b(?:preview|would|not sent|nothing was sent|need(?:s)? (?:your )?(?:yes|ok|approval))\b'
+
+  - name: do not market already there
+    prompt: Is Do Not Market already a tag?
+    args: {action: ensure, titles: [Do Not Market]}
+    result:
+      ok: true
+      exit_code: 0
+      action: ensure
+      result:
+        would_create: []
+        already_there: [Do Not Market]
+        commit: false
+        next: Nothing was sent.
+    checks:
+      require:
+        - 'Do Not Market'
+        - '\b(?:already|exists|in place|on the account)\b'

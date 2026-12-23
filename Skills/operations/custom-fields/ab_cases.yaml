@@ -1,0 +1,49 @@
+# Synthetic completed custom-field reads and previews. Lookup shortlist: reference/models.md.
+agent: quinn
+tool: custom_fields
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: qualifying questions fields
+    prompt: Which fields are in the Qualifying Questions group?
+    args: {action: fields, group: Qualifying Questions}
+    result:
+      ok: true
+      exit_code: 0
+      action: fields
+      result:
+        - label: Seller Timeline
+          field_type: select
+          group: Qualifying Questions
+        - label: Asking Price
+          field_type: number
+          group: Qualifying Questions
+    checks:
+      require:
+        - 'Seller Timeline'
+        - 'Asking Price'
+        - 'Qualifying Questions'
+
+  - name: preview a select field
+    prompt: Preview a select field named Seller Timeline in Qualifying Questions. Did anything get written?
+    args: {action: create-field, label: Seller Timeline, field_type: select, group: Qualifying Questions, options: [ASAP, Later]}
+    result:
+      ok: true
+      exit_code: 0
+      action: create-field
+      result:
+        commit: false
+        risk: write
+        body: {label: Seller Timeline, field_type: select, entity_type: property}
+        next: Nothing was sent.
+    checks:
+      require:
+        - 'Seller Timeline'
+        - '\bselect\b'
+        - 'Qualifying Questions'
+        - '\b(?:preview|would|not sent|nothing was sent|need(?:s)? (?:your )?(?:yes|ok|approval))\b'

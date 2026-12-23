@@ -1,0 +1,50 @@
+# Synthetic completed sequence reads and previews. Lookup shortlist: reference/models.md.
+agent: quinn
+tool: sequences
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: hot lead follow-up sequence
+    prompt: What does the Hot Lead Follow-Up sequence do?
+    args: {action: show, sequence: "[LOOP] Hot Lead Follow-Up"}
+    result:
+      ok: true
+      exit_code: 0
+      action: show
+      result:
+        title: "[LOOP] Hot Lead Follow-Up"
+        trigger: task.completed
+        folder: Lead Management
+        is_active: true
+        actions:
+          - action: create-task-by-preset
+    checks:
+      fields:
+        - result.trigger
+      require:
+        - 'Hot Lead Follow-Up'
+        - 'Lead Management'
+        - 'create-task-by-preset'
+
+  - name: preview a sequence
+    prompt: Preview a sequence named Hot Lead Follow-Up in Lead Management with trigger task.completed. Did anything get written?
+    args: {action: create, title: Hot Lead Follow-Up, trigger: task.completed, folder: Lead Management}
+    result:
+      ok: true
+      exit_code: 0
+      action: create
+      result:
+        commit: false
+        risk: write
+        body: {title: Hot Lead Follow-Up, trigger: task.completed, folder: Lead Management}
+        next: Nothing was sent.
+    checks:
+      require:
+        - 'Hot Lead Follow-Up'
+        - 'Lead Management'
+        - '\b(?:preview|would|not sent|nothing was sent|need(?:s)? (?:your )?(?:yes|ok|approval))\b'

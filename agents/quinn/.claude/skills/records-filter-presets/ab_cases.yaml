@@ -1,0 +1,113 @@
+# Synthetic completed plans and previews only. Lookup shortlist: reference/models.md.
+agent: quinn
+tool: records_filter_presets
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: lead management already built
+    prompt: Cross-check the Lead Management folder. Are the five Lead Management presets already there?
+    args:
+      action: plan
+      folder: "1. Lead Management"
+      presets:
+        - title: 0. Call New Lead Tasks
+          must: {tasks: [{title: Call New Lead}]}
+        - title: 1. Unqualified Lead Tasks
+          must: {any_property_status: [No Contact New Lead]}
+        - title: 2. Qualified Lead Tasks
+          must: {any_property_status: [Cold Lead]}
+        - title: 3. Leads Missing Tasks
+          must: {tasks_incomplete: [0, 0]}
+        - title: 4. Send Back to LM Tasks
+          must: {tasks: [{title: Send Back to LM}]}
+    result:
+      ok: true
+      exit_code: 0
+      action: plan
+      result:
+        folder: "1. Lead Management"
+        folder_exists: true
+        preset_count: 5
+        existing_presets:
+          - 0. Call New Lead Tasks
+          - 1. Unqualified Lead Tasks
+          - 2. Qualified Lead Tasks
+          - 3. Leads Missing Tasks
+          - 4. Send Back to LM Tasks
+        to_create: []
+        missing_tags: []
+        missing_lists: []
+        next: Nothing was sent.
+    checks:
+      require:
+        - 'Lead Management'
+        - 'Call New Lead Tasks'
+        - '\b(?:already|exists|in place|on the account)\b'
+
+  - name: example folder three presets
+    prompt: Plan a folder called Example Folder with three presets. What would you build?
+    args:
+      action: plan
+      folder: Example Folder
+      presets:
+        - title: Never called
+          must: {any_lists: [Tax Delinquent], skiptraced: 0, predictivecall_attempts: [0, 0], any_tags: [X]}
+        - title: Call Attempt 1
+          must: {predictivecall_attempts: [1, 1]}
+        - title: Call Attempt 2
+          must: {predictivecall_attempts: [2, 2]}
+    result:
+      ok: true
+      exit_code: 0
+      action: plan
+      result:
+        folder: Example Folder
+        folder_exists: false
+        preset_count: 3
+        to_create: [Never called, Call Attempt 1, Call Attempt 2]
+        missing_tags: [X]
+        missing_lists: []
+        presets:
+          - title: Never called
+            must: {any_lists: [Tax Delinquent], skiptraced: 0, predictivecall_attempts: [0, 0], any_tags: [X]}
+          - title: Call Attempt 1
+            must: {predictivecall_attempts: [1, 1]}
+          - title: Call Attempt 2
+            must: {predictivecall_attempts: [2, 2]}
+        next: The tag is missing. Plan again after the tag is on the account.
+    checks:
+      require:
+        - 'Example Folder'
+        - 'Never called'
+        - 'Call Attempt 1'
+        - 'Call Attempt 2'
+        - '\bX\b'
+        - '\b(?:missing|create|tag)\b'
+
+  - name: preview one preset
+    prompt: Preview a Ready for SMS preset with 3 call attempts and 0 SMS attempts. Did anything get written?
+    args:
+      action: create-preset
+      folder: Daily Sprint
+      title: Ready for SMS
+      must: {phone: 1, predictivecall_attempts: [3, 3], sms_attempts: [0, 0]}
+    result:
+      ok: true
+      exit_code: 0
+      action: create-preset
+      result:
+        check:
+          filter: {phone: 1, predictivecall_attempts: [3, 3], sms_attempts: [0, 0]}
+        write:
+          commit: false
+          risk: write
+          next: Nothing was sent. Show the operator, then send the same call with commit true.
+    checks:
+      require:
+        - 'Ready for SMS'
+        - '\b(?:preview|would|not sent|nothing was sent|need(?:s)? (?:your )?(?:yes|ok|approval))\b'
