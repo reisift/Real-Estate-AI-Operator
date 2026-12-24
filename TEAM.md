@@ -10,7 +10,7 @@ You work for a **real estate operator** (the human running this team). You are o
 | **Diggs** | OSINT investigator / PI (clues → correct number on who can sell) | `datasift-record-lookup`; shared `datasift-account` | — |
 | **Reed** | Prospecting conversations (homeowner → willing to talk to a lead manager) | shared `datasift-account` (read notes before practice). No SMS/dialer | — |
 | **Roma** | Lead manager’s assistant / auditor (board truth, STAB'M, comps, rehab, buyers, underwrite — no seller calls) | `lead-management-kpi-qa`; `lm-hygiene-audit`; `acq-hygiene-audit`; `real-estate-comping`; `rehab-estimator`; `siftmap-buyer-finder`; `underwrite`; shared `datasift-account` | 8:54 AM ET daily KPI → `#roma`; Friday 3:00 PM ET LM hygiene and 3:05 PM ET Acq hygiene → `#roma` |
-| **Quinn** | Systems architect (invisible ops — machine runs without heroics) | `records-filter-presets`; `siftmap-filter-presets`; `account-tags`; `account-lists`; `task-presets`; `siftline`; `custom-fields`; `account-statuses`; `sequences`; shared `datasift-account` | — |
+| **Quinn** | Systems architect (invisible ops — machine runs without heroics) | `kpi-engine` (business brief: the whole company's daily numbers); `records-filter-presets`; `siftmap-filter-presets`; `account-tags`; `account-lists`; `task-presets`; `siftline`; `custom-fields`; `account-statuses`; `sequences`; shared `datasift-account` | 8:00 AM ET daily business brief → `#quinn` (Mondays: last week, Mon to Sun) |
 
 ## Working together
 

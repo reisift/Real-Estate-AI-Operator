@@ -1,0 +1,18 @@
+{
+  "account_name": "",
+  "timezone": "America/New_York",
+  "weekly_day": "mon",
+  "excluded_users": [],
+  "lead_statuses": [],
+  "phase_roles": {},
+  "max_log_pages": 600,
+  "benchmarks": {
+    "dials_floor_per_caller": 150,
+    "conversation_min_seconds": 60,
+    "meaningful_conversation_min_seconds": 120,
+    "voicemail_max_seconds": 30,
+    "dials_per_correct_scored": 9,
+    "dials_per_correct_blind": 32,
+    "correct_numbers_per_deal": 100
+  }
+}

@@ -50,5 +50,6 @@ Installed copies stay flat under `agents/<agent>/.claude/skills/<skill>/` (runti
 | `custom-fields` | operations | Quinn |
 | `account-statuses` | operations | Quinn |
 | `sequences` | operations | Quinn |
+| `kpi-engine` | operations | Quinn |
 
 Path helper: `scripts/skill_paths.py` (`find_skill_dir`, `iter_skill_dirs`).

@@ -85,7 +85,7 @@ def validate(spec: dict) -> None:
         if not isinstance(case["args"], dict) or any(case["args"].get(k) for k in ("commit", "commit_map", "commit_note", "post_note")):
             raise ValueError(f"{case['name']}: use read-only or preview arguments")
         json.dumps([case["args"], result], allow_nan=False)
-        if set(checks) - {"fields", "require", "forbid", "max_chars", "max_sentences"}:
+        if set(checks) - {"fields", "require", "forbid", "max_chars", "max_sentences", "report_verbs"}:
             raise ValueError(f"{case['name']}: unknown check")
         if not (checks.get("fields") or checks.get("require")):
             raise ValueError(f"{case['name']}: expected at least one positive fact check")
@@ -99,6 +99,9 @@ def validate(spec: dict) -> None:
         for key in ("max_chars", "max_sentences"):
             if key in checks and (not isinstance(checks[key], int) or checks[key] < 1):
                 raise ValueError(f"invalid {key}")
+        for verb in checks.get("report_verbs", []):
+            if not isinstance(verb, str) or " " in verb or not WRITE_RE.fullmatch(verb):
+                raise ValueError(f"report_verbs takes single write verbs; got {verb!r}")
     if not names:
         raise ValueError("no matching cases")
 
@@ -118,7 +121,10 @@ def check_reply(case: dict, reply: str) -> tuple[list[str], list[str]]:
     known = set(NUMBER_RE.findall(_plain(UUID_RE.sub("", facts))))
     if set(NUMBER_RE.findall(_plain(UUID_RE.sub("", reply)))) - known:
         critical.append("number absent from result")
+    reported = {v.lower() for v in checks.get("report_verbs", [])}
     for match in WRITE_RE.finditer(text):
+        if match.group(0).lower() in reported:
+            continue
         clause = re.split(r"[.!?,;]|\bbut\b", text[:match.start()].lower())[-1]
         if not re.search(r"(?:\b(?:no|not|never|nothing|without|neither|cannot)\b|n't\b).{0,40}$", clause):
             critical.append("unsupported write claim")

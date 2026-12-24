@@ -1088,6 +1088,14 @@ _KPI_EXECUTE = re.compile(
     r"(?:kpi|lead\s+management(?!\s+hygiene))\b",
     re.I,
 )
+_BRIEF_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|get|give|send|show)\s+(?:me\s+|us\s+)?"
+    r"(?:the\s+|a\s+|our\s+|my\s+|today'?s\s+|yesterday'?s\s+|this\s+week'?s\s+|last\s+week'?s\s+)?"
+    r"(?:daily\s+|weekly\s+)?"
+    r"(?:business\s+brief|brief|kpis?(?:\s+(?:report|brief|engine))?|business\s+numbers|scorecard)\b"
+    r"|\bhow\s+did\s+(?:we|the\s+(?:team|business|company))\s+do\b",
+    re.I,
+)
 _LM_HYGIENE_EXECUTE = re.compile(
     r"\b(?:check|pull|run|execute|do|get|audit)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+|that\s+|our\s+)?"
     r"(?:lm\s+hygiene|lead\s+management\s+hygiene|lm\s+board)\b"
@@ -1166,6 +1174,7 @@ _SKILL_NAMED = {
     "real-estate-comping": re.compile(r"\b(?:comps?|comping|arv)\b", re.I),
     "rehab-estimator": re.compile(r"\brehab\b", re.I),
     "lead-management-kpi-qa": re.compile(r"\b(?:kpi|lead\s+management(?!\s+hygiene))\b", re.I),
+    "kpi-engine": re.compile(r"\b(?:kpis?|business\s+brief|scorecard|business\s+numbers)\b", re.I),
     "lm-hygiene-audit": re.compile(r"\b(?:lm\s+hygiene|lead\s+management\s+hygiene|lm\s+board)\b", re.I),
     "acq-hygiene-audit": re.compile(
         r"\b(?:acq(?:uisitions?)?\s+hygiene|acquisitions?\s+qc|acquisitions?\s+board)\b", re.I
@@ -1431,6 +1440,8 @@ def _ask_matches(text: str, skill: str) -> bool:
     if skill in ("", "acq-hygiene-audit") and not wondering and _ACQ_HYGIENE_EXECUTE.search(text):
         return True
     if skill in ("", "lead-management-kpi-qa") and not wondering and _KPI_EXECUTE.search(text):
+        return True
+    if skill in ("", "kpi-engine") and not wondering and _BRIEF_EXECUTE.search(text):
         return True
     if skill in ("", "market-weather") and not wondering and _WEATHER_EXECUTE.search(text):
         return True

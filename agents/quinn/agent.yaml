@@ -28,3 +28,10 @@ brain:
 # The next pull starts over. Past this, that pull asks first.
 # Out of monthly usage still stops the pull unless Auto-use credits is on.
 detail_opens_per_pull: 1000
+# The business brief: yesterday every morning, all of last week (Mon to Sun) on Mondays. Read-only.
+schedules:
+  - skill: kpi-engine
+    at: "08:00"
+    timezone: America/New_York
+    days: [mon, tue, wed, thu, fri, sat, sun]
+    channel: quinn

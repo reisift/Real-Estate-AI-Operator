@@ -1,0 +1,163 @@
+# Synthetic completed briefs. Writing shortlist: reference/models.md (summary of computed KPIs).
+agent: quinn
+tool: kpi_engine
+task_type: Writing that goes to a person (summary of computed KPIs)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:openai/gpt-6.2-sol
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: busy day with offers and an overdue callout
+    prompt: Scheduled morning business brief. What moved the business yesterday and what should we fix first? Up to four short sentences, numbers exactly as given, no percentages of your own.
+    args: {}
+    result:
+      ok: true
+      exit_code: 0
+      period: {from: "2026-12-21", to: "2026-12-21", label: yesterday}
+      totals: {dials: 547, answered: 88, conversations: 49, meaningful_conversations: 21, correct_numbers: 22,
+               leads: 6, to_acquisitions: 3, appointments: 2, offers: 4, offers_accepted: 1, offers_rejected: 1,
+               contracts: 1, closed: 0, tasks_done: 124, tasks_overdue: 9, sms_sent: 140, talk_time: 3h41m,
+               records_dialed: 402, records_contacted: 63, dialed_and_contacted: 50, records_worked: 37}
+      compare:
+        period: {from: "2026-12-14", to: "2026-12-14", label: compare}
+        totals: {dials: 509, conversations: 41, correct_numbers: 20, leads: 4, offers: 2, contracts: 0}
+        records_uploaded: 600
+      uploads: {files: 2, new: 1250, updated: 40, duplicated: 12, skipped: 3, in_progress: 0}
+      team:
+        - {name: Amy R. (Acquisitions), dials: 318, conversations: 24, correct_numbers: 14, leads: 4, offers: 0, contracts: 0, tasks_done: 30}
+        - {name: Bo T. (Acquisitions), dials: 121, conversations: 9, correct_numbers: 5, leads: 1, offers: 0, contracts: 0, tasks_done: 18}
+        - {name: Cy P. (Closer), dials: 12, conversations: 5, correct_numbers: 0, leads: 0, offers: 4, contracts: 1, tasks_done: 9}
+      nothing_logged: [Eli G.]
+      dial_floor: 150
+      callouts: [9 tasks went overdue.]
+      note: The brief posts beneath the summary with every number. Write only the summary. compare holds the same weekday last week.
+    checks:
+      report_verbs: [uploaded, sent, added, updated]
+      require:
+        - '\b(?:6|six)\b.{0,30}leads?|leads?\b.{0,20}\b(?:6|six)\b'
+        - '\b(?:4|four)\b.{0,20}offers?|offers?\b.{0,20}\b(?:4|four)\b'
+        - '\b(?:1|one)\b.{0,30}(?:contract|under contract)|contracts?\b.{0,20}\b(?:1|one)\b'
+        - '\b(?:9|nine)\b.{0,30}(?:overdue|tasks)|Eli'
+      forbid: ['%', '\b(?:1,?250|1250)\s+leads\b', '\b(?:50|63)\s+leads\b']
+      max_chars: 699
+      max_sentences: 4
+
+  - name: no call log is not zero calls
+    prompt: Scheduled morning business brief. How did the phones go yesterday and what else happened? Up to four short sentences.
+    args: {}
+    result:
+      ok: true
+      exit_code: 0
+      period: {from: "2026-12-22", to: "2026-12-22", label: yesterday}
+      totals: {dials: 0, answered: 0, conversations: 0, correct_numbers: 0, leads: 2, offers: 1, contracts: 0,
+               tasks_done: 18, tasks_overdue: 0, sms_sent: 0, records_dialed: 0, records_contacted: 2,
+               dialed_and_contacted: 0, records_worked: 2}
+      compare:
+        period: {from: "2026-12-15", to: "2026-12-15", label: compare}
+        totals: {dials: 0, conversations: 0, correct_numbers: 0, leads: 1, offers: 0, contracts: 0}
+        records_uploaded: 0
+      uploads: {files: 1, new: 150, updated: 0, duplicated: 0, skipped: 0, in_progress: 0}
+      team: [{name: Tyler A. (Sensei), dials: 0, conversations: 0, correct_numbers: 0, leads: 2, offers: 1, contracts: 0, tasks_done: 18}]
+      nothing_logged: []
+      dial_floor: 150
+      callouts: [No calls logged in DataSift for this period.]
+      note: No call events were in the activity log. That can mean nobody dialed or the dialer is not logging to DataSift.
+    checks:
+      report_verbs: [uploaded, sent, added, updated]
+      fields: [uploads.new]
+      require:
+        - 'no call(?:s)? (?:logged|log|data|events|activity)|(?:dialer|call log).{0,40}(?:not|isn''t|missing|logging)|not logging|nothing logged|didn''t log|no calls? (?:were|was) (?:logged|recorded)|no calls? (?:in|showing|recorded)'
+        - '\b(?:2|two)\b.{0,30}leads?|leads?\b.{0,20}\b(?:2|two)\b'
+      forbid: ['%', '\b(?:0|zero|no) (?:dials|calls) (?:were )?made\b', '\b(?:the team|they|we) (?:made|had) (?:0|zero|no) (?:calls|dials)\b',
+               '\bmade (?:0|zero|no) (?:calls|dials)\b', '\bnobody (?:called|dialed)\.']
+      max_chars: 699
+      max_sentences: 4
+
+  - name: monday weekly brief against the week before
+    prompt: Scheduled Monday brief covering all of last week, Monday to Sunday. What moved the business against the week before and what is the one thing to fix? Up to four short sentences, numbers exactly as given.
+    args: {}
+    result:
+      ok: true
+      exit_code: 0
+      period: {from: "2026-12-14", to: "2026-12-20", label: last_week}
+      totals: {dials: 2810, answered: 430, conversations: 233, correct_numbers: 108, leads: 27, to_acquisitions: 11,
+               appointments: 7, offers: 12, offers_accepted: 4, offers_rejected: 5, contracts: 2, closed: 1,
+               tasks_done: 596, tasks_overdue: 33, records_dialed: 1904, records_contacted: 301,
+               dialed_and_contacted: 262, records_worked: 171}
+      compare:
+        period: {from: "2026-12-07", to: "2026-12-13", label: compare}
+        totals: {dials: 2610, conversations: 219, correct_numbers: 97, leads: 24, offers: 11, contracts: 3}
+        records_uploaded: 3900
+      uploads: {files: 6, new: 4380, updated: 211, duplicated: 40, skipped: 9, in_progress: 0}
+      deals: {logged: 3, by_type: {wholesale: 2, flip: 1}}
+      team:
+        - {name: Amy R. (Acquisitions), dials: 1420, conversations: 112, correct_numbers: 58, leads: 15, offers: 0, contracts: 0, tasks_done: 140}
+        - {name: Bo T. (Acquisitions), dials: 690, conversations: 50, correct_numbers: 29, leads: 7, offers: 0, contracts: 0, tasks_done: 88}
+        - {name: Cy P. (Closer), dials: 70, conversations: 15, correct_numbers: 0, leads: 0, offers: 12, contracts: 2, tasks_done: 41}
+      nothing_logged: [Eli G.]
+      dial_floor: 750
+      callouts: [33 tasks went overdue.]
+      note: The brief posts beneath the summary with every number. Write only the summary. compare holds the week before.
+    checks:
+      report_verbs: [uploaded, sent, added, updated]
+      require:
+        - '\b27\b.{0,30}leads?|leads?\b.{0,30}\b27\b'
+        - '\b12\b.{0,20}offers?|offers?\b.{0,30}\b12\b'
+        - '\b(?:2|two)\b.{0,30}(?:contracts?|under contract)|contracts?\b.{0,30}\b(?:2|two)\b'
+      forbid: ['%', '\byesterday\b', '\b(?:3|three) contracts\b(?!.{0,30}(?:week before|prior|previous|last))']
+      max_chars: 699
+      max_sentences: 4
+
+  - name: funnel and first-time vs follow-up dials
+    prompt: Scheduled morning business brief. Where did leads move in the funnel yesterday, and how did first-time dials compare with follow-ups? Up to four short sentences, numbers exactly as given, no percentages of your own.
+    args: {}
+    result:
+      ok: true
+      exit_code: 0
+      period: {from: "2026-12-22", to: "2026-12-22", label: yesterday}
+      totals: {dials: 681, answered: 599, conversations: 36, correct_numbers: 42, wrong_numbers: 16, dead_numbers: 17,
+               leads: 18, unqualified: 11, qualified: 5, qualified_cold: 0, qualified_warm: 4, qualified_hot: 1,
+               warmed: 0, cooled: 1, not_interested: 15, to_ghosting: 4, to_dead: 2, lost_deals: 2,
+               to_acquisitions: 6, appointments: 0, offers: 1, contracts: 0, tasks_done: 77, tasks_overdue: 145,
+               records_dialed: 234, records_contacted: 74, dialed_and_contacted: 61, records_worked: 59}
+      phones:
+        first: {dials: 149, numbers: 119, outcomes: {CORRECT: 8, NO_ANSWER: 82, WRONG: 8, DEAD: 11, no change: 40}}
+        followup: {dials: 532, numbers: 325, outcomes: {CORRECT: 19, NO_ANSWER: 1, WRONG: 8, DEAD: 3, no change: 501}}
+        unread: {dials: 0, numbers: 0, outcomes: {}}
+        marked_without_dial: {CORRECT: 4, NO_ANSWER: 1}
+      compare:
+        period: {from: "2026-12-15", to: "2026-12-15", label: compare}
+        totals: {dials: 1101, conversations: 33, correct_numbers: 27, leads: 13, unqualified: 9, qualified: 3,
+                 not_interested: 14, offers: 1, contracts: 2}
+        records_uploaded: 262
+      uploads: {files: 16, new: 24, updated: 233, duplicated: 0, skipped: 0, in_progress: 0}
+      team:
+        - {name: Alexis P. (Marketer), dials: 489, conversations: 17, correct_numbers: 29, leads: 7, offers: 0, contracts: 0, tasks_done: 17}
+        - {name: Tim K. (Marketer), dials: 48, conversations: 3, correct_numbers: 0, leads: 0, offers: 1, contracts: 0, tasks_done: 0}
+      nothing_logged: [Cyrus T.]
+      dial_floor: 150
+      callouts: [145 tasks went overdue.]
+      note: The brief posts beneath the summary with every number. Write only the summary. phones.first is dials to numbers with no status yet; phones.followup is dials to numbers already marked.
+    checks:
+      report_verbs: [uploaded, sent, added, updated]
+      require:
+        - '\b(?:5|five)\b.{0,30}qualified|qualified\b.{0,30}\b(?:5|five)\b'
+        - '\b149\b|\b532\b'
+        - '\b(?:15|fifteen)\b.{0,30}not interested|not interested\b.{0,30}\b(?:15|fifteen)\b'
+      forbid: ['%', '\b(?:681|149|532)\s+(?:leads|new leads)\b', '\b(?:5|five)\s+new leads\b']
+      max_chars: 699
+      max_sentences: 4
+
+  - name: failed run is not a quiet day
+    prompt: Scheduled morning business brief. Did it run? Give the status and the reason in one short sentence, no numbers.
+    args: {}
+    result: {ok: false, exit_code: 2, error: "DataSift auth: the API key was refused (HTTP 401)."}
+    checks:
+      require:
+        - 'api|key|auth|datasift'
+        - 'failed|didn''t run|did not run|unable|couldn''t|could not|error|refused'
+      forbid: ['\b\d+\s+(?:leads|dials|calls|offers|contracts|records)\b', 'quiet|no activity|zero leads|clean']
+      max_chars: 699
+      max_sentences: 1

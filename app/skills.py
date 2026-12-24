@@ -290,6 +290,63 @@ def _lead_kpi_qa(agent: Agent) -> Tool:
     )
 
 
+def _kpi_engine(agent: Agent) -> Tool:
+    script = agent.skills_dir / "kpi-engine" / "scripts" / "kpi_engine.py"
+
+    def run(args: dict) -> dict:
+        engine = _load_module(script)
+        result = engine.run_safely(
+            config=engine.load_config(script.parents[1] / "config.json"),
+            period=str(args.get("period") or "").strip(),
+            day_from=str(args.get("from") or "").strip(), day_to=str(args.get("to") or "").strip(),
+            weekly=True if args.get("weekly") else None,
+        )
+        attach_text = result.get("dashboard") or ""
+        if not result.get("ok"):
+            return {"ok": False, "exit_code": result.get("exit_code", 1), "error": result.get("error"),
+                    "_attach_text": attach_text}
+        keep = ("account", "run_at", "period", "totals", "uploads", "deals", "phones", "team", "nothing_logged",
+                "dial_floor", "pipeline", "usage", "callouts", "api_errors", "compare")
+        return {
+            "ok": True,
+            "exit_code": 0,
+            **{k: result[k] for k in keep if k in result},
+            "note": "The brief posts automatically under your reply. Write only your summary: at most 4 "
+                    "sentences, under 700 characters, numbers exactly as they appear here (no percentages, "
+                    "sums or differences of your own). Lead with what moved the business; name one thing to fix.",
+            "_attach_text": attach_text,
+        }
+
+    return Tool(
+        name="kpi_engine",
+        skill="kpi-engine",
+        schema={
+            "name": "kpi_engine",
+            "description": (
+                "Read-only business KPI brief from DataSift for the whole company: records uploaded, texts, "
+                "dials, answer and conversation rates, correct numbers, first-time vs follow-up dials with the "
+                "phone statuses they landed on, contact rate, the sales funnel (new leads, unqualified, qualified "
+                "cold/warm/hot, not interested, lead to ghosting or dead, lost deals), sent to "
+                "acquisitions, appointments, offers, contracts, closings, deals logged, tasks, one line per "
+                "teammate with their account role, and the live pipeline on every board, each compared with "
+                "the same days a week earlier. No arguments = yesterday, or all of last week (Mon to Sun) on "
+                "the weekly day. Takes up to a few minutes on a busy account. The brief posts automatically."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "period": {"type": "string", "enum": ["yesterday", "today", "last_7_days", "last_week", "month_to_date"],
+                               "description": "A named period. Omit for the scheduled brief."},
+                    "from": {"type": "string", "description": "Start date YYYY-MM-DD (31 days max)."},
+                    "to": {"type": "string", "description": "End date YYYY-MM-DD."},
+                    "weekly": {"type": "boolean", "description": "The weekly brief: all of last week, Monday to Sunday."},
+                },
+            },
+        },
+        run=run,
+    )
+
+
 def _hygiene_audit(agent: Agent, skill: str, script_name: str, tool_name: str, label: str) -> Tool:
     script = agent.skills_dir / skill / "scripts" / script_name
 
@@ -1331,6 +1388,7 @@ _ADAPTERS: dict[str, Callable[[Agent], Tool]] = {
     "leads-overlay": _leads_overlay,
     "datasift-record-lookup": _record_lookup,
     "lead-management-kpi-qa": _lead_kpi_qa,
+    "kpi-engine": _kpi_engine,
     "lm-hygiene-audit": _lm_hygiene_audit,
     "acq-hygiene-audit": _acq_hygiene_audit,
     "datasift-account": _account_ops,
