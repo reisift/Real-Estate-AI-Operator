@@ -9,7 +9,7 @@ You are helping a **real estate operator** build an AI employee team. This file 
 Operators are beginners, and many will skip the starter prompt. Don't wait for it.
 
 - **No `.env` file in this folder** means they haven't set up yet. Check that the file exists; never read or print it.
-- If they haven't set up and they say hi, "start", "help", "what is this", or anything else that isn't a specific task, point them to [`START_HERE.md`](START_HERE.md) in one line. Then read [`STARTER_PROMPT.md`](STARTER_PROMPT.md) and follow the prompt in its box as if they had pasted it. Ask its setup questions first.
+- If they haven't set up and they say hi, "start", "help", "what is this", or anything else that isn't a specific task, point them to [`START_HERE.md`](START_HERE.md) in one line. Then read [`STARTER_PROMPT.md`](STARTER_PROMPT.md) and follow the prompt in its box as if they had pasted it. Run its check first, then start at the first step that isn't done.
 - At each step, open the matching guide from [`guides/README.md`](guides/README.md) and walk them through it. One step at a time; wait for them to confirm.
 - If they stopped partway and ask to continue, check what is already done and resume at the next step.
 - If they ask for something specific, do that. Don't push setup on them.

@@ -81,7 +81,7 @@ On your computer, the whole team runs from one terminal window. It stops when yo
 **What:** a hosting company that runs your code on its servers.
 **Here:** it runs three small machines: `web` (a health-check page), `worker` (the employees and the daily schedule) and `chat` (Discord or Slack gateway, from `CHAT_PLATFORM`).
 **Setup:** [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md). Install the `fly` command (see [`START_HERE.md`](../START_HERE.md)), run `fly auth login`, then deploy. Your keys go into **Fly secrets**, never into the code. One Fly app for the whole team — add machines later for SMS/scrapers; do not create a second Fly project.
-**Cost:** about $10–15 a month for the three machines. Needs a credit card.
+**Cost:** about $15–20 a month for the three machines. Needs a credit card.
 
 ---
 
