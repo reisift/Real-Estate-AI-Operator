@@ -35,7 +35,6 @@ Never hardcode keys. Read from environment (Fly secrets / local `.env`):
 | Env var | Purpose |
 |---------|---------|
 | `DATASIFT_API_KEY` | Open API key shared by every agent and skill |
-| `REISIFT_API_KEY` | Legacy alias — only read if `DATASIFT_API_KEY` is unset |
 
 Header (confirm current format on the portal):
 

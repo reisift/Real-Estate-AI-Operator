@@ -1,6 +1,6 @@
 """Upload the Knox first-to-market CSV into DataSift entirely over the API.
 
-Auth: DATASIFT_API_KEY (REISIFT_API_KEY is the old name), sent as
+Auth: DATASIFT_API_KEY, sent as
 Authorization: Api-Key. No email, no password, no JWT. The published spec
 (https://developers.datasift.ai/_bundle/apis/datasift.json) puts create
 property, custom fields, tasks, records filter presets, and SiftMap filters
@@ -179,7 +179,7 @@ class Api:
         e = env()
         # An explicit key targets that key's own account. Email and password are never read.
         self.api_key = (
-            api_key or e.get("DATASIFT_API_KEY") or e.get("REISIFT_API_KEY") or ""
+            api_key or e.get("DATASIFT_API_KEY") or ""
         ).strip()
         if not self.api_key:
             raise RuntimeError(

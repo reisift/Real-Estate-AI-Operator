@@ -55,11 +55,8 @@ def is_background() -> bool:
 
 def account_id() -> str:
     """A short, one-way id for the DataSift key in use. Never the key itself."""
-    for name in ("DATASIFT_API_KEY", "REISIFT_API_KEY"):
-        value = (os.environ.get(name) or "").strip()
-        if value:
-            return hashlib.sha256(value.encode()).hexdigest()[:12]
-    return ""
+    value = (os.environ.get("DATASIFT_API_KEY") or "").strip()
+    return hashlib.sha256(value.encode()).hexdigest()[:12] if value else ""
 
 
 class RateLimitError(RuntimeError):

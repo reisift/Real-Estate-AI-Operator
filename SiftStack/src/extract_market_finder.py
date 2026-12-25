@@ -26,7 +26,7 @@ be read) and the browser stays the default until one live API pull has passed th
 
 Output: JSON file(s) in --output-dir with extracted market data.
 
-Requires: api: REISIFT_API_KEY. browser: playwright, python-dotenv, and DATASIFT_EMAIL and
+Requires: api: DATASIFT_API_KEY. browser: playwright, python-dotenv, and DATASIFT_EMAIL and
           DATASIFT_PASSWORD in .env or environment.
 """
 
@@ -1183,7 +1183,7 @@ def main():
         "--source",
         choices=["browser", "api"],
         default=default_source(),
-        help="browser (the default) or api (the published routes, on REISIFT_API_KEY)",
+        help="browser (the default) or api (the published routes, on DATASIFT_API_KEY)",
     )
 
     args = parser.parse_args()

@@ -17,7 +17,7 @@ Then load the work-now houses onto the board (the loader writes to DataSift; dry
     python skills/research/estates-heirs-chain/scripts/curative_setup.py board
     python skills/research/estates-heirs-chain/scripts/curative_setup.py load --results output/curative_title/knox-tn/stories
 
-Everything reads your own account over the DataSift Open API key (REISIFT_API_KEY in .env) and free public county
+Everything reads your own account over the DataSift Open API key (DATASIFT_API_KEY in .env) and free public county
 sources; paid vendors (SmartSkip, Enformion, Trestle) are used only with your own keys and only with --commit.
 Full guide: docs/curative-title.md
 """
@@ -184,7 +184,7 @@ def cmd_widen(args) -> int:
     county = resolve(args.county[0])
     sm = account.siftmap_client()
     if sm is None:
-        raise SystemExit("REISIFT_API_KEY is not set in .env")
+        raise SystemExit("DATASIFT_API_KEY is not set in .env")
     crm = account.crm_client() if args.commit else None
     account.widen(ws, sm, crm, county, approve=args.approve, commit=args.commit, max_ids=args.max)
     return 0

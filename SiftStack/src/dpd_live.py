@@ -9,7 +9,7 @@ anyone will be able to actually deploy it and use it and get real-time, like, 'T
     python src/dpd_live.py --fips 47093 --fips 47009 --phase all   # + this month's member snapshot, + measured deals
     python src/dpd_live.py --fips 47093 --phase snapshot --force   # take the month's snapshot again
 
-Needs REISIFT_API_KEY (the account's Open API key) and nothing else. Every request is a SiftMap search
+Needs DATASIFT_API_KEY (the account's Open API key) and nothing else. Every request is a SiftMap search
 (the one path this module posts to cannot add a record), paced under DataSift's per-account limit.
 Output in DPD_LIVE_DIR (default output/dpd_live/<fips>/): ladder.json, ladder.csv, snapshots/, sold/.
 
@@ -121,7 +121,7 @@ class Search:
                 raise SearchError("the search answered something that is not a result")
             return r
         if not self.key:
-            raise SearchError("no Open API key (set REISIFT_API_KEY)")
+            raise SearchError("no Open API key (set DATASIFT_API_KEY)")
         req = urllib.request.Request(MAP + SEARCH_PATH, json.dumps(b).encode("utf-8"),
                                      headers=dict(STD, authorization="Api-Key " + self.key), method="POST")
         for attempt in range(4):
@@ -683,13 +683,13 @@ def table(res: dict) -> str:
 
 # ------------------------------------------------------------------------------------- CLI
 def api_key() -> str:
-    k = os.environ.get("REISIFT_API_KEY", "").strip()
+    k = os.environ.get("DATASIFT_API_KEY", "").strip()
     if k:
         return k
     env = ROOT / ".env"
     if env.exists():
         for line in env.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.strip().startswith("REISIFT_API_KEY="):
+            if line.strip().startswith("DATASIFT_API_KEY="):
                 return line.split("=", 1)[1].strip().strip('"').strip("'")
     return ""
 

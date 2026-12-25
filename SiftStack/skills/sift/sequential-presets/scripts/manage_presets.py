@@ -9,7 +9,7 @@
     python manage_presets.py --undo output/preset_changes_<stamp>.jsonl --commit
     python manage_presets.py --selftest                          # the rules on invented data, no network
 
-Your key: REISIFT_API_KEY, your DataSift Open API key (see datasift_core.py).
+Your key: DATASIFT_API_KEY, your DataSift Open API key (see datasift_core.py).
 
 Every write is dry until --commit. With --commit each write is read back and must equal what was
 sent, or the run stops there. Every write is logged with what it replaced under --output-dir, and

@@ -160,8 +160,8 @@ def fill_missing_city_zip(notices: list, client=None) -> int:
     if not todo:
         return 0
     if client is None:
-        if not os.getenv("REISIFT_API_KEY"):
-            logger.info("  ZIP fallback skipped: REISIFT_API_KEY not set (%d records without a ZIP)",
+        if not os.getenv("DATASIFT_API_KEY"):
+            logger.info("  ZIP fallback skipped: DATASIFT_API_KEY not set (%d records without a ZIP)",
                         len(todo))
             return 0
         try:

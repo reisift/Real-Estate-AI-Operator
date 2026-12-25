@@ -131,12 +131,12 @@ def ramp(x, lo, hi):
 
 def _api_key() -> str:
     """The Open API key: the environment first (a Fly secret), then the repo's .env (a workstation)."""
-    key = (os.environ.get("REISIFT_API_KEY") or "").strip()
+    key = (os.environ.get("DATASIFT_API_KEY") or "").strip()
     if key:
         return key
     try:
         for line in (ROOT / ".env").read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.strip().startswith("REISIFT_API_KEY=") and not line.lstrip().startswith("#"):
+            if line.strip().startswith("DATASIFT_API_KEY=") and not line.lstrip().startswith("#"):
                 return line.split("=", 1)[1].strip().strip('"').strip("'")
     except OSError:
         pass
@@ -158,12 +158,12 @@ class Reader:
         self._key = ""
         if call is None:
             if account not in ("", DEFAULT_ACCOUNT):
-                raise SystemExit("This reader runs on the Open API key only (REISIFT_API_KEY). Account %r "
+                raise SystemExit("This reader runs on the Open API key only (DATASIFT_API_KEY). Account %r "
                                  "named a token in the old desktop store, which is no longer read: put that "
-                                 "account's Open API key in REISIFT_API_KEY instead." % account)
+                                 "account's Open API key in DATASIFT_API_KEY instead." % account)
             self._key = (key or _api_key()).strip()
             if not self._key:
-                raise SystemExit("REISIFT_API_KEY is not set: the reader needs the account's Open API key")
+                raise SystemExit("DATASIFT_API_KEY is not set: the reader needs the account's Open API key")
 
     def _call(self, path, *, method="GET", body=None, override=None, tries=6):
         if self._transport is not None:
