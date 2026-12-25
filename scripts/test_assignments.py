@@ -15,7 +15,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -204,6 +204,14 @@ class Fingerprint(unittest.TestCase):
         self.assertNotEqual(first, fingerprint.revision(agent, "rehab-estimator"))
         self.assertEqual(fingerprint.parts(agent, "rehab-estimator")["installed"],
                          fingerprint.tree(tmp / "rehab-estimator"))
+
+    def test_files_are_hashed_in_the_same_order_on_windows_and_linux(self):
+        names = ["SKILL.md", "ab_cases.yaml", "references/B.md", "references/a.md", "scripts/run.py", "skill.yaml"]
+        expected = ["ab_cases.yaml", "references/a.md", "references/B.md", "scripts/run.py", "SKILL.md", "skill.yaml"]
+        for system in (PurePosixPath, PureWindowsPath):
+            paths = [system("skill", n) for n in names]
+            got = sorted(paths, key=fingerprint.file_order(system("skill")))
+            self.assertEqual([p.relative_to("skill").as_posix() for p in got], expected, system.__name__)
 
     def test_playbook_steps_are_part_of_the_parent(self):
         folder = next((ROOT / "Skills").glob("*/underwrite"))

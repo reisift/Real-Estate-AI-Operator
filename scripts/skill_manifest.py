@@ -42,9 +42,11 @@ def _sha(data: bytes) -> str:
 
 
 def resources(folder: Path) -> dict[str, str]:
+    from app import fingerprint
+
     return {
         p.relative_to(folder).as_posix(): _sha(p.read_bytes().replace(b"\r\n", b"\n"))
-        for p in sorted(folder.rglob("*"))
+        for p in sorted(folder.rglob("*"), key=fingerprint.file_order(folder))
         if p.is_file() and "__pycache__" not in p.parts and p.name != NAME
     }
 

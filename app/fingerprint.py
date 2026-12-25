@@ -13,7 +13,8 @@ import hashlib
 import inspect
 import json
 import types
-from pathlib import Path
+from collections.abc import Callable
+from pathlib import Path, PurePath
 
 from .config import REPO_ROOT
 from .registry import Agent
@@ -27,8 +28,17 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:16]
 
 
+def file_order(folder: PurePath) -> Callable[[PurePath], tuple[list[str], str]]:
+    """Sort key for a folder's files. Plain path sorting ignores case on Windows but not on Linux."""
+    def key(path: PurePath) -> tuple[list[str], str]:
+        name = path.relative_to(folder).as_posix()
+        return name.lower().split("/"), name
+    return key
+
+
 def _files(folder: Path) -> list[Path]:
-    return sorted(p for p in folder.rglob("*") if p.is_file() and not _SKIP & set(p.parts))
+    found = (p for p in folder.rglob("*") if p.is_file() and not _SKIP & set(p.parts))
+    return sorted(found, key=file_order(folder))
 
 
 def tree(folder: Path) -> str:
