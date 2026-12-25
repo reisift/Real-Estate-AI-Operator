@@ -7,6 +7,7 @@ written by `scripts/ab_test_skill.py --apply`. A skill without `model.primary` s
 """
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import re
@@ -21,12 +22,14 @@ from typing import Callable
 
 import yaml
 
-from . import config, privacy, state, timings
+from . import config, privacy, state, timings, usage
 from .registry import Agent, load_agents
 
 _CLIENTS = Path(__file__).resolve().parents[1] / "clients"
 if str(_CLIENTS) not in sys.path:
     sys.path.insert(0, str(_CLIENTS))
+
+import skill_gate  # noqa: E402
 
 MAX_RESULT_CHARS = 40_000
 
@@ -62,6 +65,11 @@ def is_routed(agent: Agent, skill: str) -> bool:
         return False
 
 
+def steps_allowed(agent: Agent) -> set[str]:
+    """Skills a playbook skill may run as steps for this agent: installed, routed and adapted."""
+    return {s for s in active_skills(agent) if s in _ADAPTERS}
+
+
 _warned: set[tuple[str, str]] = set()
 
 
@@ -69,6 +77,8 @@ def active_skills(agent: Agent, *, require_routing: bool = True) -> list[str]:
     """Installed skills the agent may use. Unrouted skills stay off until they pass an A/B test."""
     skills = []
     for s in agent.installed_skills():
+        if not agent.assigned(s):
+            continue
         if require_routing and not is_routed(agent, s):
             if (agent.name, s) not in _warned:
                 _warned.add((agent.name, s))
@@ -305,15 +315,17 @@ def _kpi_engine(agent: Agent) -> Tool:
         if not result.get("ok"):
             return {"ok": False, "exit_code": result.get("exit_code", 1), "error": result.get("error"),
                     "_attach_text": attach_text}
-        keep = ("account", "run_at", "period", "totals", "uploads", "deals", "phones", "team", "nothing_logged",
-                "dial_floor", "pipeline", "usage", "callouts", "api_errors", "compare")
+        keep = ("account", "run_at", "period", "complete", "unavailable", "totals", "uploads", "deals", "phones",
+                "team", "nothing_logged", "dial_floor", "pipeline", "usage", "callouts", "api_errors", "compare")
         return {
             "ok": True,
             "exit_code": 0,
             **{k: result[k] for k in keep if k in result},
             "note": "The brief posts automatically under your reply. Write only your summary: at most 4 "
                     "sentences, under 700 characters, numbers exactly as they appear here (no percentages, "
-                    "sums or differences of your own). Lead with what moved the business; name one thing to fix.",
+                    "sums or differences of your own). Lead with what moved the business; name one thing to fix. "
+                    "Anything marked available false or listed in unavailable couldn't be read: say so, never "
+                    "call it zero. complete false means the activity log was cut off: totals are low.",
             "_attach_text": attach_text,
         }
 
@@ -338,7 +350,7 @@ def _kpi_engine(agent: Agent) -> Tool:
                     "period": {"type": "string", "enum": ["yesterday", "today", "last_7_days", "last_week", "month_to_date"],
                                "description": "A named period. Omit for the scheduled brief."},
                     "from": {"type": "string", "description": "Start date YYYY-MM-DD (31 days max)."},
-                    "to": {"type": "string", "description": "End date YYYY-MM-DD."},
+                    "to": {"type": "string", "description": "End date YYYY-MM-DD. Only with from."},
                     "weekly": {"type": "boolean", "description": "The weekly brief: all of last week, Monday to Sunday."},
                 },
             },
@@ -826,15 +838,15 @@ def _unique_buyers(agent: Agent) -> Tool:
     script = agent.skills_dir / "unique-buyers" / "scripts" / "unique_buyers.py"
 
     def run(args: dict) -> dict:
-        spend = args.get("spend_usage")
+        spend = usage.may_spend(args, default=True)
         from datasift_account import Account
-        with Account.detail_budget(getattr(agent, "detail_opens_per_pull", 1000) if spend is not False else 0):
+        with Account.detail_budget(getattr(agent, "detail_opens_per_pull", 1000) if spend else 0):
             result = _load_module(script).run_safely(
                 county=str(args.get("county") or "").strip(),
                 state=str(args.get("state") or "").strip(),
                 property_type=str(args.get("property_type") or "").strip(),
                 zip_code=str(args.get("zip") or "").strip(),
-                spend_usage=spend is not False,
+                spend_usage=spend,
                 detail_cap=getattr(agent, "detail_opens_per_pull", 1000),
             )
         return _digest_result(result, _DIGEST_NOTE)
@@ -899,14 +911,14 @@ def _demand_score(agent: Agent) -> Tool:
     script = agent.skills_dir / "demand-score" / "scripts" / "demand_score.py"
 
     def run(args: dict) -> dict:
-        spend = args.get("spend_usage")
+        spend = usage.may_spend(args, default=True)
         from datasift_account import Account
-        with Account.detail_budget(getattr(agent, "detail_opens_per_pull", 1000) if spend is not False else 0):
+        with Account.detail_budget(getattr(agent, "detail_opens_per_pull", 1000) if spend else 0):
             result = _load_module(script).run_safely(
                 county=str(args.get("county") or "").strip(),
                 state=str(args.get("state") or "").strip(),
                 property_type=str(args.get("property_type") or "").strip(),
-                spend_usage=spend is not False,
+                spend_usage=spend,
                 detail_cap=getattr(agent, "detail_opens_per_pull", 1000),
             )
         return _digest_result(result, _DIGEST_NOTE)
@@ -939,14 +951,14 @@ def _farm_rank(agent: Agent) -> Tool:
     script = agent.skills_dir / "farm-rank" / "scripts" / "farm_rank.py"
 
     def run(args: dict) -> dict:
-        spend = args.get("spend_usage")
+        spend = usage.may_spend(args, default=True)
         from datasift_account import Account
-        with Account.detail_budget(getattr(agent, "detail_opens_per_pull", 1000) if spend is not False else 0):
+        with Account.detail_budget(getattr(agent, "detail_opens_per_pull", 1000) if spend else 0):
             result = _load_module(script).run_safely(
                 county=str(args.get("county") or "").strip(),
                 state=str(args.get("state") or "").strip(),
                 property_type=str(args.get("property_type") or "").strip(),
-                spend_usage=spend is not False,
+                spend_usage=spend,
                 detail_cap=getattr(agent, "detail_opens_per_pull", 1000),
             )
         return _digest_result(result, _DIGEST_NOTE)
@@ -1017,7 +1029,7 @@ def _market_analysis(agent: Agent) -> Tool:
     script = agent.skills_dir / "market-analysis" / "scripts" / "market_analysis.py"
 
     def run(args: dict) -> dict:
-        spend = args.get("spend_usage") is True
+        spend = usage.may_spend(args, default=False)
         cap = getattr(agent, "detail_opens_per_pull", 1000)
         from datasift_account import Account
         with Account.detail_budget(cap if spend else 0):
@@ -1063,7 +1075,7 @@ def _closed_deal_overlay(agent: Agent) -> Tool:
     script = agent.skills_dir / "closed-deal-overlay" / "scripts" / "closed_deal_overlay.py"
 
     def run(args: dict) -> dict:
-        spend = args.get("spend_usage") is True
+        spend = usage.may_spend(args, default=False)
         from datasift_account import Account
         with Account.detail_budget(getattr(agent, "detail_opens_per_pull", 1000) if spend else 0):
             result = _load_module(script).run_safely(
@@ -1146,13 +1158,15 @@ _BUYER_NOTE = (
 
 
 def _buyer_finder(agent: Agent) -> Tool:
+    from buyer_list import PAID_CAP
+
     script = agent.skills_dir / "siftmap-buyer-finder" / "scripts" / "buyer_finder.py"
+    limit = min(PAID_CAP, agent.detail_opens_per_pull)
 
     def run(args: dict) -> dict:
-        from buyer_list import PAID_CAP
         from datasift_account import Account
 
-        cap = PAID_CAP if args.get("spend_usage") is not False else 0
+        cap = limit if usage.may_spend(args, default=True) else 0
         try:
             months = int(args.get("months") or 6)
         except (TypeError, ValueError):
@@ -1178,7 +1192,7 @@ def _buyer_finder(agent: Agent) -> Tool:
             "description": (
                 "Ranked cash-buyer list around one address or ZIP from SiftMap sale history: flippers, wholesalers, "
                 "wholetailers, buy-and-hold, portfolio size, cash share, $/sqft, tiers. Opens already-opened records "
-                "first; paid opens stop at 250. Not comps."
+                f"first; paid opens stop at {limit}. Not comps."
             ),
             "input_schema": {
                 "type": "object",
@@ -1314,7 +1328,8 @@ def _account_statuses(agent: Agent) -> Tool:
 def _sequences(agent: Agent) -> Tool:
     return _preset_skill(
         agent, "sequences", "account_sequences.py", "sequences",
-        "List sequences and create a sequence from a trigger, conditions, and actions. "
+        "List sequences and create a sequence from a trigger, conditions, and actions. A new sequence is always "
+        "saved switched off; turn-on is its own preview and its own yes, after the sequence exists. "
         "Preview writes. Commit only after the operator says yes.",
         ("sequence-folders", "sequences", "sequence", "sequence-catalog", "create-sequence-folder",
          "create-sequence", "update-sequence", "delete-sequence"),
@@ -1334,7 +1349,7 @@ def _underwrite(agent: Agent) -> Tool:
             arv = float(args["arv"]) if args.get("arv") not in (None, "") else None
         except (TypeError, ValueError):
             arv = None
-        spend = args.get("spend_usage") is True
+        spend = usage.may_spend(args, default=False)
         with Account.detail_budget(agent.detail_opens_per_pull if spend else 0):
             return _load_module(script).run_safely(
                 address,
@@ -1408,8 +1423,61 @@ _ADAPTERS: dict[str, Callable[[Agent], Tool]] = {
 }
 
 
+_WRITE_FLAGS = ("commit", "confirm", "post_note", "commit_note", "post")
+
+
+def paid_limits(agent: Agent) -> dict[str, int]:
+    """Paid opens per call for every skill this agent has installed. One that's off opens nothing."""
+    return {s: agent.opens_for(s) if agent.assigned(s) else 0 for s in agent.installed_skills()}
+
+
+def _assigned_tool(agent: Agent, skill: str) -> Tool:
+    """The adapter as this agent's assignment allows: its own paid ceiling, and no writes when set so.
+
+    Every tool runs inside its own limit and its agent's skill gate, so an adapter, a playbook step
+    or a shared pull can't open more than the smallest limit that applies to it."""
+    tool = _ADAPTERS[skill](dataclasses.replace(agent, detail_opens_per_pull=agent.opens_for(skill)))
+    bare = tool.run
+
+    def held(args: dict) -> dict:
+        with skill_gate.allowed(steps_allowed(agent) | {skill}, {**paid_limits(agent), skill: agent.opens_for(skill)}), \
+                skill_gate.step(skill):
+            return bare(args)
+
+    tool = dataclasses.replace(tool, run=held)
+    if agent.may_write(skill):
+        return tool
+    inner = tool.run
+
+    def run(args: dict) -> dict:
+        from . import jobs
+
+        flags = [f for f in _WRITE_FLAGS if args.get(f) not in (None, False, "", "false")]
+        if not flags:
+            return inner(args)
+        if not jobs.turn_grants(tool.name):
+            return {"ok": False, "error": f"{agent.label} can read and preview with {skill} but can't make changes "
+                                          "with it. Nothing was sent."}
+        # The operator's request granted the post; this agent's assignment holds it back.
+        out = inner({**args, **dict.fromkeys(flags, False)})
+        if isinstance(out, dict):
+            out["not_posted"] = (f"{agent.label} is set to read only with {skill}, so nothing was posted to the "
+                                 "record. Say so.")
+        return out
+
+    return dataclasses.replace(tool, run=run)
+
+
 def tools_for(agent: Agent, *, require_routing: bool = True) -> list[Tool]:
-    return [_ADAPTERS[s](agent) for s in active_skills(agent, require_routing=require_routing) if s in _ADAPTERS]
+    return [_assigned_tool(agent, s) for s in active_skills(agent, require_routing=require_routing) if s in _ADAPTERS]
+
+
+def revision(agent: Agent, skill: str) -> str:
+    """What an approval or queued job was made against: the installed copy, its adapter, the
+    clients it imports, this agent's settings and its steps (app/fingerprint.py)."""
+    from . import fingerprint
+
+    return fingerprint.revision(agent, skill)
 
 
 def handoff_tool(agent: Agent, sink: dict) -> Tool:

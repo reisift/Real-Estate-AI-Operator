@@ -13,6 +13,7 @@ SiftMap saved filters are a different skill. This playbook does not create other
 3. If every named piece is already there, say Default Build is intact. Stop.
 4. If a piece is missing, show the operator. After they say yes, create only the missing pieces. Preview first. Commit only after the operator says yes.
 5. Build in this order when creating: boards and phases, statuses, tags, task presets, sequences, filter folders and presets, custom fields.
+6. A rebuilt sequence is saved switched off, so it can't move cards or clear tasks before the boards and presets it names exist. When everything else is in, list the sequences still off and turn them on with `sequences` `turn-on` as one more previewed write, after the operator says yes. A sequence that was already live stays as it is.
 
 ## SiftLine boards
 

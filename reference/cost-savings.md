@@ -20,26 +20,26 @@ What each skill saves by running on its A/B winner instead of the Claude baselin
 | `closed-deal-overlay` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 83% | $0.004035833 → $0.000311087 | 92.3% | — | — | $3.72 (skill only) | 3 cases × 2 trials |
 | `custom-fields` | quinn | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 50% | $0.0032438 → $0.000254684 | 92.1% | — | — | $2.99 (skill only) | 2 cases × 2 trials |
 | `datasift-account` | quinn | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 58% | $0.001978067 → $0.000184803 | 90.7% | — | — | $1.79 (skill only) | 6 cases × 2 trials |
-| `datasift-record-lookup` | diggs | 2026-12-18 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 50% | $0.007403 → $0.000363149 | 95.1% | — | — | $7.04 (skill only) | 3 cases × 2 trials |
+| `datasift-record-lookup` | diggs | 2026-12-24 | `anthropic:claude-sonnet-5-5` | `openrouter:openai/gpt-6.1-terra` | 100% vs 67% | $0.004215667 → $0.00089265 | 78.8% | — | — | $3.32 (skill only) | 3 cases × 2 trials |
 | `demand-score` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 83% | $0.002771 → $0.000206971 | 92.5% | — | — | $2.56 (skill only) | 3 cases × 2 trials |
 | `doors-to-deal` | atlas | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 67% | $0.001686667 → $0.000294314 | 82.6% | — | — | $1.39 (skill only) | 3 cases × 2 trials |
 | `farm-rank` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 67% | $0.003138667 → $0.000559428 | 82.2% | — | — | $2.58 (skill only) | 3 cases × 2 trials |
-| `kpi-engine` | quinn | 2026-12-23 | `anthropic:claude-sonnet-5-5` | `openrouter:openai/gpt-6.2-sol` | 90% vs 20% | $0.00445628 → $0.0023253 | 47.8% | — | — | $2.13 (skill only) | 5 cases × 2 trials |
+| `kpi-engine` | quinn | 2026-12-23 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 90% vs 20% | $0.00448928 → $0.000595161 | 86.7% | — | — | $3.89 (skill only) | 5 cases × 2 trials |
 | `lead-management-kpi-qa` | roma | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 83% | $0.007314833 → $0.000367169 | 95.0% | — | — | $6.95 (skill only) | 3 cases × 2 trials |
 | `leads-overlay` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 67% | $0.003278833 → $0.000435999 | 86.7% | — | — | $2.84 (skill only) | 3 cases × 2 trials |
 | `lm-hygiene-audit` | roma | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 83% | $0.001745667 → $0.000312854 | 82.1% | — | — | $1.43 (skill only) | 3 cases × 2 trials |
-| `market-analysis` | atlas | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 67% vs 33% | $0.002936167 → $0.000381981 | 87.0% | — | — | $2.55 (skill only) | 3 cases × 2 trials |
+| `market-analysis` | atlas | 2026-12-24 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 33% | $0.002992833 → $0.000324677 | 89.2% | — | — | $2.67 (skill only) | 3 cases × 2 trials |
 | `market-weather` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 100% | $0.0024615 → $0.000301588 | 87.7% | — | — | $2.16 (skill only) | 3 cases × 2 trials |
 | `property-counts` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 100% | $0.002898 → $0.000269189 | 90.7% | — | — | $2.63 (skill only) | 3 cases × 2 trials |
-| `real-estate-comping` | roma | 2026-12-18 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 33% | $0.021833 → $0.000187813 | 99.1% | — | — | $21.65 (skill only) | 3 cases × 2 trials |
-| `records-filter-presets` | quinn | 2026-12-23 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 67% | $0.005208667 → $0.000352493 | 93.2% | — | — | $4.86 (skill only) | 3 cases × 2 trials |
-| `rehab-estimator` | roma | 2026-12-18 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 33% | $0.042463667 → $0.000194024 | 99.5% | — | — | $42.27 (skill only) | 3 cases × 2 trials |
-| `sequences` | quinn | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 100% | $0.0031708 → $0.000303597 | 90.4% | — | — | $2.87 (skill only) | 2 cases × 2 trials |
+| `real-estate-comping` | roma | 2026-12-24 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 33% | $0.006623333 → $0.000297102 | 95.5% | — | — | $6.33 (skill only) | 3 cases × 2 trials |
+| `records-filter-presets` | quinn | 2026-12-24 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 67% | $0.004735167 → $0.00036503 | 92.3% | — | — | $4.37 (skill only) | 3 cases × 2 trials |
+| `rehab-estimator` | roma | 2026-12-24 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 33% | $0.011623833 → $0.000338555 | 97.1% | — | — | $11.29 (skill only) | 3 cases × 2 trials |
+| `sequences` | quinn | 2026-12-24 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 75% | $0.0043197 → $0.000153221 | 96.5% | — | — | $4.17 (skill only) | 2 cases × 2 trials |
 | `siftline` | quinn | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 100% | $0.0018055 → $0.000217448 | 88.0% | — | — | $1.59 (skill only) | 2 cases × 2 trials |
 | `siftmap-buyer-finder` | roma | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 33% | $0.002744133 → $0.000382525 | 86.1% | — | — | $2.36 (skill only) | 3 cases × 2 trials |
 | `siftmap-filter-presets` | quinn | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 67% | $0.002672667 → $0.000230848 | 91.4% | — | — | $2.44 (skill only) | 3 cases × 2 trials |
 | `task-presets` | quinn | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 75% | $0.0018112 → $0.000160544 | 91.1% | — | — | $1.65 (skill only) | 2 cases × 2 trials |
-| `underwrite` | roma | 2026-12-23 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 100% | $0.002473333 → $0.000351483 | 85.8% | — | — | $2.12 (skill only) | 3 cases × 2 trials |
+| `underwrite` | roma | 2026-12-24 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 83% | $0.002534 → $0.000381717 | 84.9% | — | — | $2.15 (skill only) | 3 cases × 2 trials |
 | `unique-buyers` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 83% | $0.002998333 → $0.000474529 | 84.2% | — | — | $2.52 (skill only) | 3 cases × 2 trials |
 | `value-band` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 50% | $0.002562 → $0.000331057 | 87.1% | — | — | $2.23 (skill only) | 3 cases × 2 trials |
 <!-- savings:current:end -->
@@ -93,8 +93,16 @@ Every `--apply`, oldest first. A rerun on the same day replaces that day's row.
 | 2026-12-22 | `custom-fields` | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 92.1% | — | $2.99 (skill only) |
 | 2026-12-22 | `account-statuses` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 85.7% | — | $1.44 (skill only) |
 | 2026-12-22 | `sequences` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 90.4% | — | $2.87 (skill only) |
-| 2026-12-23 | `underwrite` | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 85.8% | — | $2.12 (skill only) |
 | 2026-12-23 | `account-tags` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 86.0% | — | $1.59 (skill only) |
-| 2026-12-23 | `records-filter-presets` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 93.2% | — | $4.86 (skill only) |
-| 2026-12-23 | `kpi-engine` | `anthropic:claude-sonnet-5-5` | `openrouter:openai/gpt-6.2-sol` | 47.8% | — | $2.13 (skill only) |
+| 2026-12-23 | `kpi-engine` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 86.7% | — | $3.89 (skill only) |
+| 2026-12-23 | `records-filter-presets` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 92.1% | — | $4.51 (skill only) |
+| 2026-12-23 | `underwrite` | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 86.4% | — | $2.14 (skill only) |
+| 2026-12-23 | `rehab-estimator` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 98.0% | — | $11.36 (skill only) |
+| 2026-12-24 | `records-filter-presets` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 92.3% | — | $4.37 (skill only) |
+| 2026-12-24 | `datasift-record-lookup` | `anthropic:claude-sonnet-5-5` | `openrouter:openai/gpt-6.1-terra` | 78.8% | — | $3.32 (skill only) |
+| 2026-12-24 | `market-analysis` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 89.2% | — | $2.67 (skill only) |
+| 2026-12-24 | `real-estate-comping` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 95.5% | — | $6.33 (skill only) |
+| 2026-12-24 | `rehab-estimator` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 97.1% | — | $11.29 (skill only) |
+| 2026-12-24 | `underwrite` | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 84.9% | — | $2.15 (skill only) |
+| 2026-12-24 | `sequences` | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 96.5% | — | $4.17 (skill only) |
 <!-- savings:history:end -->

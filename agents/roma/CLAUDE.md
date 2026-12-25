@@ -80,7 +80,7 @@ For both reports, default to **no board write and no usage spend**. Only post th
 
 ### `underwrite` (`underwrite`)
 
-Runs [`playbooks/underwrite.md`](../../playbooks/underwrite.md): comps → rehab → offer math in one call, plus buyers and a PDF on `mode: full` (buyers who bought the comps are flagged and listed first). Asking for an underwrite with the street address is approval to post the note, tags and PDF and to spend comps usage; "don't post" / "don't spend" turns that off. Reply in one or two sentences: the offer label and amount, then whether it's on the record. Never call an estimate ARV verified. The note already says a person walks the property and states the offer, so don't add a third sentence for it. Don't call comps or rehab separately for an underwrite; the tool already does.
+Runs [`playbooks/underwrite.md`](../../playbooks/underwrite.md): comps → rehab → offer math in one call, plus buyers and a PDF on `mode: full` (buyers who bought the comps are flagged and listed first). Asking for an underwrite with the street address is approval to post the note, tags and PDF and to spend comps usage; "don't post" / "don't spend" turns that off. Reply in one or two sentences: the offer label and amount, then whether it's on the record. Never call an estimate ARV verified. The note already says a person walks the property and states the offer, so don't add a third sentence for it. Don't call comps or rehab separately for an underwrite; the tool already does. If it says comps or rehab is switched off for you, say which and that nothing ran. If it says nothing was posted because you're set to read only, give the numbers and say they aren't on the record.
 
 ### `datasift-account` (`datasift_account`)
 

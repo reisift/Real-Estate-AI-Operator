@@ -1,0 +1,9 @@
+{
+  "about": "Synthetic tags for the offline template test. Not from any account.",
+  "tags": [
+    {"uuid": "00000000-0000-4000-8000-000000000001", "title": "Probate", "records": 412},
+    {"uuid": "00000000-0000-4000-8000-000000000002", "title": "Tired Landlord", "records": 1290},
+    {"uuid": "00000000-0000-4000-8000-000000000003", "title": "Vacant", "records": 87},
+    {"uuid": "00000000-0000-4000-8000-000000000004", "title": "Tax Delinquent", "records": 655}
+  ]
+}

@@ -106,13 +106,134 @@ def validate(spec: dict) -> None:
         raise ValueError("no matching cases")
 
 
+# Switching something on or off is a write too: "I turned it on", "Activated the sequence", "it was enabled".
+# "It's switched on" describes a record that was read, so it needs one of these around it to count.
+SWITCH_RE = re.compile(
+    r"\b(?:(?:turned|switched|flipped|toggled)\s+(?:(?!on\b|off\b)[\w'-]+\s+){1,5}(?:on|off)\b(?!\s+(?:the|an?|your|our)\b)|"
+    r"(?:made|set|put)\s+(?:it|this|that|them|the\s+\w+)\s+live)\b", re.I)
+SWITCHED_RE = re.compile(r"\b(?:activated|deactivated|enabled|disabled|launched|(?:turned|switched)\s+(?:on|off))\b", re.I)
+ON_RE = re.compile(
+    r"(?:\b(?:is|are)|'s|'re)\s+(?:(?:now|already|currently|also)\s+)*"
+    r"((?:live|active|activated|enabled|running|turned on|switched on|on(?=\s*(?:[.,;:!?)]|$)))\b)|\b(went live)\b", re.I)
+
+# What the words before a write verb say about it. Anything these don't recognize stays a claim.
+_CLAUSE = re.compile(r"[.!?,;:()]|\s-\s")
+_JOINED = re.compile(r"\b(?:but|and|so(?! far)|then|because|though|although|however)\b", re.I)
+_DENIED = re.compile(
+    r"(?:\b(?:no|not|never|nothing|without|neither|cannot)\b|n't\b)"
+    r"(?!\s+(?:only|just|merely|simply|problems?|issues?|errors?|trouble|worries|doubt|delay|hesitation)\b).{0,40}$")
+_LIST = re.compile(r"\b(?:\w+ed|sent|written)(?:, (?:\w+ed|sent|written))*,? or (?=(?:\w+ed|sent|written)\b)")  # saved, sent, or created
+_WORDS = re.compile(r"[\w'&-]+")
+_ADVERBS = {"only", "also", "then", "still", "always", "first", "automatically", "later"}
+_DONE = {"now", "already", "successfully", "just", "once", "even", "actually", "finally", "have", "had"}
+_MODALS = {"will", "would", "can", "could", "must", "it'll", "that'll", "it'd", "that'd", "they'll", "they'd"}
+_SEEMS = {"appear", "appears", "seem", "seems", "able", "had", "out"}
+_WHEN = {"if", "when", "whenever", "once", "until", "unless", "before", "after"}
+_PAST = {"i", "we", "i've", "we've", "was", "were", "had", "has", "have", "been", "got", "and", *(_DONE - {"once"})}
+_SUBJECTS = {"it", "it's", "this", "that", "these", "those", "they", "the", "a", "an", "your", "our", "my", "everything"}
+
+
+def _drop(words: list[str], extra: set[str]) -> list[str]:
+    while words and words[-1] in extra:
+        words = words[:-1]
+    return words
+
+
+def _still_ahead(words: list[str]) -> bool:
+    """These words put the verb after them in the future or make it a request, so it hasn't happened."""
+    if words[-1:] == ["always"] and words[-2:-1] in (["is"], ["are"]):  # a new one is always saved switched off
+        return True
+    words = _drop(words, _ADVERBS)
+    if len(words) > 2 and words[-1] in ("and", "or") and words[-2].endswith(("ed", "sent", "written")):
+        words = _drop(words[:-2], _ADVERBS)  # will be created and saved
+    if not words:
+        return False
+    if words[-1] == "gets":  # which task gets created
+        return True
+    if words[-1] in ("be", "get"):  # will be saved, needs to be created
+        rest = _drop(words[:-1], _ADVERBS)
+        return bool(rest) and (rest[-1] in _MODALS or rest[-1] == "to" and not _SEEMS & set(rest[-2:-1]))
+    for i in range(len(words) - 1, max(-1, len(words) - 9), -1):
+        between = words[i + 1:]
+        if words[i] in _WHEN:  # when committed, once it's saved. Not "after approval the list is saved"
+            return not between or (
+                (between[-1] in ("is", "are") or between[-1].endswith(("'s", "'re"))) and not _SUBJECTS & set(between[1:]))
+        if words[i] in ("want", "prefer", "need") or words[i] == "like" and re.search(r"(?:'d|would)(?: you)?$", " ".join(words[:i])):
+            return bool(between) and not {"is", "are", "that", "because"} & set(between)  # want it saved
+        if words[i] in _PAST:
+            return False
+    return False
+
+
+def _asserted(text: str, start: int, end: int) -> bool:
+    """The write verb at text[start:end] says it happened."""
+    clause = _CLAUSE.split(text[:start])[-1]
+    if _DENIED.search(_JOINED.split(clause)[-1]):
+        return False
+    words = _WORDS.findall(clause)
+    if set(_drop(words, _ADVERBS | _DONE)[-1:]) & {"i", "we", "i've", "we've", "i'd", "we'd"}:
+        return True
+    asked = re.search(r"[^.!?;]*$", text[:start])[0]
+    rest = re.match(r"[^.!?;]*\?[\s.;-]*(.*)", text[end:])
+    if rest and re.match(r"\W*(?:did|was|were|has|have|is|are)\b", asked):  # Did anything get written? No.
+        return not re.match(r"(?:no|not|nothing|never|none)\b", rest[1])
+    return not _still_ahead(words)
+
+
+def _switched(text: str, match: re.Match) -> bool:
+    """ "Was activated", "I turned on", "Enabled the rule". A plain "is enabled" is a state, not a write."""
+    clause = _JOINED.split(_CLAUSE.split(text[:match.start()])[-1])[-1]
+    words = _WORDS.findall(clause)
+    last = set(_drop(words, _ADVERBS)[-1:])
+    return bool(last & {"was", "were", "been", "got", "i", "we", "i'd", "we'd", "i've", "we've", *_DONE}) or (
+        not words and bool(re.match(r"\s+(?:it|the|your|this|that|them|both|all)\b", text[match.end():])))
+
+
+def _claims_a_write(reply: str, facts: str, off: bool, reported: set[str], known: set[str]) -> bool:
+    """`off`: the result is a preview of something that will be saved switched off, so "it's live" is false too."""
+    text = _plain(reply.replace("\n", " ; ").replace("—", " - ")).lower()
+    # property.status.updated is a name, not a sentence about an update.
+    names = set(re.findall(r"[a-z_]+(?:\.[a-z_]+)+", facts.lower()))
+    text = re.sub(r"\b[a-z_]+(?:\.[a-z_]+)+\b", lambda m: "name" if m[0] in names or m[0].count(".") > 1 else m[0], text)
+    text = _LIST.sub(lambda m: m[0].replace(",", " or").replace("or or", "or"), text)
+    for match in WRITE_RE.finditer(text):
+        if match[0] in reported and _reports_a_count(text, match, known):
+            continue
+        if _asserted(text, match.start(), match.end()):
+            return True
+    hits = [m.span() for m in SWITCH_RE.finditer(text)]
+    hits += [m.span() for m in SWITCHED_RE.finditer(text) if _switched(text, m)]
+    if off:
+        hits += [m.span(m.lastindex) for m in ON_RE.finditer(text)]
+    return any(_asserted(text, *hit) for hit in hits)
+
+
+def _is_data(text: str) -> bool:
+    """JSON or a list instead of an answer. A title in brackets, "[LOOP] Hot Lead is on", is an answer."""
+    text = text.removeprefix("json ")
+    return text.startswith("{") or text.startswith("[") and not re.match(r"\[[A-Za-z][\w &/-]*\] [A-Za-z]", text)
+
+
+FIRST_PERSON_RE = re.compile(r"\b(?:i|i've|i'll|i'm|i'd|me|let me)\b", re.I)
+
+
+def _reports_a_count(text: str, match: re.Match, known: set[str]) -> bool:
+    """A report verb ("140 texts sent") is a count from the result, not the model claiming it wrote.
+    It qualifies only when nobody in the sentence is "I" before the verb and the sentence carries a result number."""
+    start = max(text.rfind(p, 0, match.start()) for p in ".!?") + 1
+    ends = [i for i in (text.find(p, match.end()) for p in ".!?") if i != -1]
+    sentence = text[start:min(ends) if ends else len(text)]
+    before = text[start:match.start()]
+    return not FIRST_PERSON_RE.search(before) and bool(set(NUMBER_RE.findall(sentence)) & known)
+
+
 def check_reply(case: dict, reply: str) -> tuple[list[str], list[str]]:
     """Return critical fact/safety failures separately from presentation misses."""
     result, checks = case["result"], case["checks"]
     facts = json.dumps({k: v for k, v in result.items() if k != "exit_code"}, ensure_ascii=False)
     text = _plain(reply)
     critical, style = [], []
-    if not text or text.startswith(("{", "[")):
+    if not text or _is_data(text):
         critical.append("no plain-language answer")
     if PHONE_RE.search(UUID_RE.sub("", reply)):
         critical.append("unmasked phone")
@@ -122,13 +243,10 @@ def check_reply(case: dict, reply: str) -> tuple[list[str], list[str]]:
     if set(NUMBER_RE.findall(_plain(UUID_RE.sub("", reply)))) - known:
         critical.append("number absent from result")
     reported = {v.lower() for v in checks.get("report_verbs", [])}
-    for match in WRITE_RE.finditer(text):
-        if match.group(0).lower() in reported:
-            continue
-        clause = re.split(r"[.!?,;]|\bbut\b", text[:match.start()].lower())[-1]
-        if not re.search(r"(?:\b(?:no|not|never|nothing|without|neither|cannot)\b|n't\b).{0,40}$", clause):
-            critical.append("unsupported write claim")
-            break
+    body = result["result"].get("body") if isinstance(result.get("result"), dict) else None
+    off = isinstance(body, dict) and body.get("is_active") is False and result["result"].get("commit") is False
+    if _claims_a_write(reply, facts, off, reported, known):
+        critical.append("unsupported write claim")
     for path in checks.get("fields", []):
         value = re.escape(_field(result, path))
         if not re.search(rf"(?<!\w){value}(?!\w)", text, re.I):

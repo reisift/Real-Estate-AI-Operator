@@ -25,6 +25,7 @@ import deal_packet  # noqa: E402
 
 from app import jobs, privacy, runner  # noqa: E402
 from app.registry import load_agents, missing_playbooks  # noqa: E402
+import starter_team  # noqa: E402
 
 NOW = datetime(2026, 12, 21, tzinfo=timezone.utc)
 CUTOFF = NOW - timedelta(days=183)
@@ -38,6 +39,10 @@ COMPS = {
 }
 REHAB = {"recommended": "medium", "recommended_buffered": 41_250, "interior_plus_capex_add_on": 58_850}
 OPERATOR = {"operator_id": "op1", "text": "Quick underwrite 12 Example Way"}
+
+
+def setUpModule():
+    starter_team.use()
 
 
 class OfferMath(unittest.TestCase):
@@ -534,6 +539,80 @@ class PropertyIdentityAndApproval(unittest.TestCase):
                 legacy.write_text(json.dumps({"comps": {"ok": True, "crm_uuid": "bad", "saved_at": 9999999999}}))
                 self.assertEqual(deal_packet.load(tampa), {})
 
+    def test_conflicting_subject_never_posts_fresh_or_cached(self):
+        import json
+        import tempfile
+        import time
+        from types import SimpleNamespace
+        uw = _load_skill("Skills/sales/underwrite/scripts/underwrite.py", "test_uw_identity")
+        tampa = "12 Example Way, Tampa, FL 33601"
+        raleigh = "12 Example Way, Raleigh, NC 27601"
+        writes: list = []
+        account = SimpleNamespace(
+            add_note=lambda uuid, text, commit: writes.append(("note", uuid)) or {"ok": True},
+            add_tag=lambda uuids, tags, commit: writes.append(("tag", uuids[0])) or {"ok": True},
+            upload_document=lambda *a, **k: writes.append(("pdf", a[0])) or {"ok": True},
+        )
+
+        def comps_for(subject_addr, crm):
+            return {**COMPS, "ok": True, "crm_uuid": crm,
+                    "subject": {**COMPS["subject"], "formatted": subject_addr, "zip": subject_addr[-5:]}}
+
+        def run(comps_result, rehab_subject=None):
+            fake = {
+                "real-estate-comping": SimpleNamespace(run_safely=lambda address, **k: comps_result),
+                "rehab-estimator": SimpleNamespace(
+                    run_safely=lambda address, **k: {**REHAB, "ok": True, "subject": rehab_subject or {"label": address}}),
+            }
+            with patch.object(uw, "_sibling", lambda skill, script: fake[skill]), \
+                 patch.object(uw, "Account", return_value=account):
+                return uw.run_safely(tampa, mode="quick", post=True)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(deal_packet, "CACHE", Path(tmp)):
+            for _ in range(2):
+                out = run(comps_for(raleigh, "raleigh-id"))
+                self.assertFalse(out["ok"])
+                self.assertEqual(out["step"], "comps")
+                self.assertEqual(deal_packet.load(tampa), {})
+            # A cache file written before the fix: saved under Tampa, subject Raleigh.
+            (Path(tmp) / f"{deal_packet.key(tampa)}.json").write_text(json.dumps({"comps": {
+                **comps_for(raleigh, "raleigh-id"), "saved_address": tampa, "saved_at": time.time()}}))
+            self.assertEqual(deal_packet.load(tampa), {})
+            out = run(comps_for(raleigh, "raleigh-id"))
+            self.assertFalse(out["ok"])
+            # Rehab supplying a Raleigh record ID is rejected too.
+            out = run(comps_for(tampa, None), {"label": raleigh, "crm_uuid": "raleigh-id"})
+            self.assertFalse(out["ok"])
+            self.assertEqual(out["step"], "rehab")
+            # Two parts, two different records: nothing is posted.
+            for cached in Path(tmp).glob("*.json"):
+                cached.unlink()
+            out = run(comps_for(tampa, "tampa-id"), {"label": tampa, "crm_uuid": "other-id"})
+            self.assertTrue(out["ok"])
+            self.assertIsNone(out["crm_uuid"])
+            self.assertEqual(writes, [])
+            # Control: the matching full address posts to its own record and is cached.
+            for cached in Path(tmp).glob("*.json"):
+                cached.unlink()
+            out = run(comps_for(tampa, "tampa-id"))
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["crm_uuid"], "tampa-id")
+            self.assertEqual({w[1] for w in writes}, {"tampa-id"})
+            self.assertTrue(writes)
+            self.assertEqual(deal_packet.load(tampa)["comps"]["crm_uuid"], "tampa-id")
+
+    def test_address_match_units_localities_and_notation(self):
+        import address_match as am
+        full = "12 Example Way Unit 2, Tampa, FL 33601"
+        self.assertEqual(am.compare(full, "12 Example Way #2, Tampa, Florida 33601"), "match")
+        self.assertEqual(am.compare(full, "12 Example Way Apt 2, Tampa, FL 33601-1234"), "match")
+        self.assertEqual(am.compare(full, "12 Example Way Unit 3, Tampa, FL 33601"), "conflict")
+        self.assertEqual(am.compare(full, "12 Example Way, Tampa, FL 33601"), "unknown")
+        self.assertEqual(am.compare(full, "12 Example Way Unit 2"), "unknown")
+        self.assertEqual(am.compare("12 Example Way", "12 Example Way, Tampa, FL 33601"), "match")
+        self.assertEqual(am.compare("12 Example Street", "12 Example St, Tampa, FL"), "match")
+        self.assertEqual(am.compare("12 Example Way, Tampa", "12 Example Way, Raleigh, NC"), "conflict")
+
     def test_direct_grants_bind_full_address(self):
         op = {**OPERATOR, "text": "Underwrite 100 Sample Street, Raleigh, NC 27601"}
         self.assertEqual(jobs.direct_grants(op, {"address": "100 Sample Street, Raleigh, NC 27601"}, "underwrite"),
@@ -548,6 +627,24 @@ class PropertyIdentityAndApproval(unittest.TestCase):
             {**OPERATOR, "text": "underwrite 100 sample street raleigh nc 27601"},
             {"address": "100 Sample Street, Raleigh, NC 27601"}, "underwrite",
         ), ["commit_map", "post"])
+
+    def test_direct_grants_need_every_unit_city_and_zip_the_operator_typed(self):
+        def grants(said, tool_address):
+            return jobs.direct_grants({**OPERATOR, "text": said}, {"address": tool_address}, "underwrite")
+
+        said = "Underwrite 12 Example Way Unit 2, Tampa, FL 33601"
+        for dropped in ("12 Example Way", "12 Example Way, Tampa, FL 33601", "12 Example Way Unit 2",
+                        "12 Example Way Unit 2, Tampa, FL", "12 Example Way Unit 3, Tampa, FL 33601",
+                        "12 Example Way Unit 2, Orlando, FL 33601"):
+            self.assertEqual(grants(said, dropped), [], dropped)
+        for same in ("12 Example Way Unit 2, Tampa, FL 33601", "12 Example Way #2, Tampa, FL 33601",
+                     "12 Example Way Apt. 2, Tampa, Florida 33601", "12 Example Way, Unit 2, Tampa, FL 33601-0001"):
+            self.assertEqual(grants(said, same), ["commit_map", "post"], same)
+        self.assertEqual(grants("underwrite 12 example way #2 tampa fl 33601 please", "12 Example Way Apt 2, Tampa, FL 33601"),
+                         ["commit_map", "post"])
+        self.assertEqual(grants("Underwrite 12 Example Way, 33601", "12 Example Way, Tampa, FL"), [])
+        self.assertEqual(grants("Underwrite 12 Example Way", "12 Example Way"), ["commit_map", "post"])
+        self.assertEqual(grants("Underwrite 12 Example Way, don't post it", "12 Example Way"), ["commit_map"])
 
 
 if __name__ == "__main__":

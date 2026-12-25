@@ -9,7 +9,7 @@ description: >
   Does NOT estimate rehab. Owner: Roma. Standalone posts to the Sift record; underwrite
   playbook suppresses that.
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-18: 99.1% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.021833 → $0.000187813).
+# A/B result 2026-12-24: 95.5% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.006623333 → $0.000297102).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:meta/muse-ember-1.1

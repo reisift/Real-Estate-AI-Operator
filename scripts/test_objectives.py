@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 with patch("dotenv.load_dotenv", return_value=False):
     from app import calculations, config, datasets, jobs, objectives, runner, skills, speech
     from app.registry import load_agents
+import starter_team  # noqa: E402
 
 
 DUVAL = (
@@ -45,6 +46,10 @@ def property_row(n, code="32201", county="Duval County", state="FL"):
 
 def library(agent):
     return skills._load_module(agent.skills_dir / "datasift-account" / "scripts" / "account_ops.py")._library()
+
+
+def setUpModule():
+    starter_team.use()
 
 
 class AccountFixture:
@@ -149,6 +154,31 @@ class AccountFixture:
             value = self.counts[code] if code else sum(self.counts.values()) + self.discrepancy
             return {"selectedTotals": {"investorTransactions": value, "totalTransactions": value + 1000}}
         raise AssertionError(f"Not a fixture read: {method} {path}")
+
+
+def check_private_reads(test, agent):
+    """A private investigation reads the account and nothing else, for whichever employee does it."""
+    assignment = objectives.Assignment({"text": PRIVATE["request"], "kind": "read_objective"})
+    test.assertEqual({t.name for t in assignment.tools(agent, [])},
+                     {"read_dataset", "datasift_reference", "analyze_data", "plan_reads"})
+    payload = {"kind": "read_objective", "read_only": True, "text": PRIVATE["request"]}
+    account = next((t for t in skills.tools_for(agent) if t.name == "datasift_account"), None)
+    if account is None:
+        # No shared reader (a new or specialist-only employee): every account read is refused.
+        worker = dict(payload, owner="other", tool="datasift_account", skill="datasift-account",
+                      args={"action": "lists"})
+        test.assertFalse(jobs.run_skill_job(agent, worker)["ok"])
+        job = datasets.branch(agent, BOARD, "Read the account.")
+        test.assertFalse(datasets.read(agent, job["payload"])[0]["ok"])
+        return
+    for name in ("update_brain", "delegate", "hand_off", "web_search", "real_estate_comping"):
+        test.assertTrue(runner._permission(skills.Tool(name, "", {}, Mock()), {}, payload, "Read it.", ""))
+    for action in ("add-note", "map-detail", "api-call", "create-board", "skip-trace"):
+        test.assertTrue(runner._permission(account, {"action": action}, payload, DUVAL, ""))
+        test.assertTrue(runner._permission(account, {"action": action}, {"objective": objectives.contract(DUVAL)},
+                                           DUVAL, ""))
+        worker = dict(payload, owner="other", tool=account.name, skill=account.skill, args={"action": action})
+        test.assertFalse(jobs.run_skill_job(agent, worker)["ok"])
 
 
 class ObjectiveTests(unittest.TestCase):
@@ -467,19 +497,7 @@ class ObjectiveTests(unittest.TestCase):
 
     def test_private_scopes_rechecked_for_all_employees(self):
         for agent in load_agents().values():
-            assignment = objectives.Assignment({"text": PRIVATE["request"], "kind": "read_objective"})
-            self.assertEqual({t.name for t in assignment.tools(agent, [])},
-                             {"read_dataset", "datasift_reference", "analyze_data", "plan_reads"})
-            account = next(t for t in skills.tools_for(agent) if t.name == "datasift_account")
-            payload = {"kind": "read_objective", "read_only": True, "text": PRIVATE["request"]}
-            for name in ("update_brain", "delegate", "hand_off", "web_search", "real_estate_comping"):
-                self.assertTrue(runner._permission(skills.Tool(name, "", {}, Mock()), {}, payload, "Read it.", ""))
-            for action in ("add-note", "map-detail", "api-call", "create-board", "skip-trace"):
-                self.assertTrue(runner._permission(account, {"action": action}, payload, DUVAL, ""))
-                self.assertTrue(runner._permission(account, {"action": action}, {"objective": objectives.contract(DUVAL)},
-                                                   DUVAL, ""))
-                worker = dict(payload, owner="other", tool=account.name, skill=account.skill, args={"action": action})
-                self.assertFalse(jobs.run_skill_job(agent, worker)["ok"])
+            check_private_reads(self, agent)
         self.assertFalse(self.fixture.calls)
         for bad in (
             {"source": "tasks", "args": {"commit": True}}, {"source": "api-call", "args": {"method": "GET"}},

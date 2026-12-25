@@ -1,0 +1,25 @@
+# A new employee starts with nothing it can spend or run on its own.
+# Copy to agents/<name>/agent.yaml and follow guides/HOW_TO_ADD_AN_AGENT.md.
+name: example
+display_name: Example
+channel: "#example"
+role: One line for TEAM.md
+job_for_operator: >
+  What this employee does for the operator, in one or two plain sentences. Name only
+  what its installed skills can do today.
+introduction: >
+  Example. One or two sentences in its own voice, naming only what it can do today.
+model: claude-sonnet-5-5
+# Lane pages always in this employee's prompt, on top of the core. Leave empty until it needs one.
+brain: []
+# Paid SiftMap property opens one pull may make with no confirm code. 0 = always ask first.
+# Raise it only when the operator decides this employee may spend.
+detail_opens_per_pull: 0
+# No skills yet: this employee can chat, and every account read is refused. To let it answer from the
+# DataSift account: python scripts/install_skill.py datasift-account <name>
+# Per-skill settings. A skill not listed here uses the defaults: on, may write after the
+# operator approves, paid opens up to detail_opens_per_pull. Example:
+#   datasift-account: {writes: false, note: "reads only until the operator says otherwise"}
+assignments: {}
+# Scheduled runs start empty. Add one with guides/HOW_TO_SCHEDULE_A_SKILL.md.
+schedules: []

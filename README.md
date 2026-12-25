@@ -53,6 +53,8 @@ Fill `.env`: `ANTHROPIC_API_KEY`, `CHAT_PLATFORM=discord` plus the five `DISCORD
 | Optional: talk out loud in Discord | [`guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md`](guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md) |
 | Operator company facts | [`brain/`](brain/interview.md) |
 
+New skills and employees start from [`templates/`](templates/) and follow the one checklist at the end of [`guides/HOW_TO_CREATE_A_SKILL.md`](guides/HOW_TO_CREATE_A_SKILL.md). Each employee's access to a skill (on or off, read only, paid limit) is set per employee in its `agent.yaml`; `python scripts/assignments.py` shows which employees a code change touched, and `accept` tests them.
+
 Build skills against the DataSift API first (market, comps, lists, reports). Optional enrichments (Zillow, etc.) belong in the skill as opt-in, not as required keys. Do not duplicate Roma’s 8:54 report. SMS, dialer, and county scrapers are apps (separate machines), not skills — not wired yet. A person still approves every text send.
 
 ---

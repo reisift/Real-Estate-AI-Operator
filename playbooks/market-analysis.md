@@ -39,6 +39,8 @@ A full market analysis uses this playbook. A single piece uses that skill alone.
 
 Every piece reuses the county packet for six hours. A piece that already landed is not pulled again.
 
+Each piece is a step, so Atlas has to hold that skill. Market weather is required: if it isn't installed on Atlas or is switched off under `assignments:` in his `agent.yaml`, the analysis stops before it pulls anything. Any other piece that's off is skipped, never run anyway, and the result marks the coverage partial and lists it under Missing. A ZIP whose unique buyers didn't come back has unknown demand, not zero demand; the county score covers only the measured ZIPs and says how many.
+
 ## Reply
 
 The tool posts the full analysis under the reply: county card first, then the farm ZIPs, band, demand, counts, buy box, overlays, and a Missing list. Atlas replies in two or three sentences: farm ZIPs by rank, the band, the biggest missing piece. Copy numbers exactly. Name the window and the type.

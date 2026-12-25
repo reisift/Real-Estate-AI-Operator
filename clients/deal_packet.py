@@ -11,6 +11,11 @@ import time
 from datetime import date
 from pathlib import Path
 
+try:
+    import address_match
+except ImportError:
+    from clients import address_match
+
 REPO = Path(__file__).resolve().parents[1]
 CACHE = REPO / ".cache" / "deal-packets"
 TTL_SEC = 6 * 60 * 60
@@ -53,44 +58,36 @@ def _path(address: str, *, property_id: str | None = None) -> Path:
 
 
 def _subject_address(entry: dict) -> str:
-    saved = str(entry.get("saved_address") or "").strip()
-    if saved:
-        return saved
+    """The property the run resolved to. The address that was asked for is never evidence."""
     subject = entry.get("subject")
     if isinstance(subject, dict):
-        formatted = str(subject.get("formatted") or subject.get("address") or "").strip()
-        if formatted:
-            return formatted
+        for field in ("formatted", "label", "address"):
+            value = str(subject.get(field) or "").strip()
+            if value:
+                return value
     return ""
 
 
-def subject_matches(address: str, entry: dict, *, property_id: str | None = None) -> bool:
+def entry_crm_id(entry: dict) -> str:
     if not isinstance(entry, dict):
-        return False
-    if property_id:
-        cached_id = entry.get("crm_uuid") or (entry.get("subject") or {}).get("crm_uuid")
-        if cached_id and str(cached_id) != str(property_id):
-            return False
-    req_norm = normalize_address(address)
-    if not req_norm:
-        return False
-    cached_addr = _subject_address(entry)
-    if not cached_addr:
-        return False
-    if normalize_address(cached_addr) == req_norm:
-        return True
+        return ""
     subject = entry.get("subject") if isinstance(entry.get("subject"), dict) else {}
-    req_parts = [normalize_address(p) for p in str(address or "").split(",") if normalize_address(p)]
-    cached_parts = [normalize_address(p) for p in cached_addr.split(",") if normalize_address(p)]
-    if not req_parts or not cached_parts or req_parts[0] != cached_parts[0]:
-        return False
-    if len(req_parts) > 1 and len(cached_parts) > 1 and req_parts != cached_parts:
-        return False
-    for field in ("zip", "state", "city", "unit"):
-        val = normalize_address(str(subject.get(field) or ""))
-        if val and len(req_parts) > 1 and not re.search(rf"\b{re.escape(val)}\b", req_norm):
-            return False
-    return len(req_parts) == 1 and len(cached_parts) == 1
+    return str(entry.get("crm_uuid") or subject.get("crm_uuid") or "").strip()
+
+
+def subject_check(address: str, entry: dict, *, property_id: str | None = None) -> str:
+    """'match', 'conflict' or 'unknown' for a comps or rehab result against the requested address."""
+    if not isinstance(entry, dict) or not normalize_address(address):
+        return "unknown"
+    cached_id = entry_crm_id(entry)
+    if property_id and cached_id and cached_id != str(property_id):
+        return "conflict"
+    subject = entry.get("subject") if isinstance(entry.get("subject"), dict) else {}
+    return address_match.compare(address, _subject_address(entry), subject)
+
+
+def subject_matches(address: str, entry: dict, *, property_id: str | None = None) -> bool:
+    return subject_check(address, entry, property_id=property_id) == "match"
 
 
 def load(address: str, *, property_id: str | None = None) -> dict:
@@ -107,8 +104,11 @@ def load(address: str, *, property_id: str | None = None) -> dict:
 
 
 def save(address: str, part: str, result: dict, *, property_id: str | None = None) -> None:
-    """Keep a successful comps or rehab result for this address. A failed run is never cached."""
+    """Keep a successful comps or rehab result for this address. A failed run, or one that resolved
+    to a different or unconfirmed property, is never cached."""
     if not isinstance(result, dict) or result.get("ok") is False or not address:
+        return
+    if not subject_matches(address, result, property_id=property_id):
         return
     data = load(address, property_id=property_id)
     clean = {k: v for k, v in result.items() if not k.startswith("_") and k not in ("note_write",)}

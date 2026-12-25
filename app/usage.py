@@ -1,0 +1,99 @@
+"""Paid usage policy for one task: free reads, an explicitly authorized amount, or a refusal.
+
+The policy comes from the operator's own words in the turn, or from the parent task that
+delegated the work. It is enforced in the DataSift client as a ceiling around the whole task,
+so a skill whose arguments are missing or contradictory still cannot open paid detail.
+"""
+from __future__ import annotations
+
+import contextlib
+import re
+import sys
+from contextvars import ContextVar
+from pathlib import Path
+
+_CLIENTS = str(Path(__file__).resolve().parents[1] / "clients")
+if _CLIENTS not in sys.path:
+    sys.path.insert(0, _CLIENTS)
+
+from datasift_account import Account  # noqa: E402
+
+REFUSE = re.compile(
+    r"\b(?:don't|dont|do not|no|without|never|avoid|zero)\b[^.!?;]{0,40}"
+    r"\b(?:spend\w*|usage|credits?|paid|charg\w*|cost(?:s|ing)? (?:me|us|anything))\b"
+    r"|\b(?:without|don't|dont|do not|never|avoid) open(?:ing)? (?:any |a |the )?(?:paid |property |siftmap )*details?\b"
+    r"|\bspend(?:ing)? (?:nothing|zero|none|\$?0\b)"
+    r"|\bfree (?:records?|opens?|reads?|data) only\b|\bonly (?:use )?free (?:data|reads?|records?)\b",
+    re.I,
+)
+_CURRENT: ContextVar[dict | None] = ContextVar("usage_policy", default=None)
+
+
+def _words(text: str) -> str:
+    return " ".join(str(text or "").replace("’", "'").split())
+
+
+def refuses(text: str) -> bool:
+    return bool(REFUSE.search(_words(text)))
+
+
+def policy(payload: dict) -> dict:
+    """{"refused": bool, "cap": int | None, "reason": str}. A refusal anywhere up the chain wins."""
+    inherited = dict(payload.get("usage") or {}) if isinstance(payload.get("usage"), dict) else {}
+    refused = bool(inherited.get("refused"))
+    reason = str(inherited.get("reason") or "")
+    if not refused and payload.get("operator_id") and refuses(payload.get("text") or ""):
+        refused, reason = True, "the operator said not to spend property usage or credits"
+    cap = inherited.get("cap")
+    cap = 0 if refused else (int(cap) if isinstance(cap, int) and cap >= 0 else None)
+    return {"refused": refused, "cap": cap, "reason": reason}
+
+
+def current() -> dict:
+    """The running task's policy, for stamping onto delegated work and background jobs."""
+    found = _CURRENT.get()
+    out = dict(found) if found else {"refused": False, "cap": None, "reason": ""}
+    allowance = Account.detail_allowance()
+    if allowance is not None and not out["refused"]:
+        left = allowance.left()
+        out["cap"] = left if out["cap"] is None else min(out["cap"], left)
+    return out
+
+
+def stamp(payload: dict) -> dict:
+    """Carry the parent's refusal or remaining cap into a child task's payload."""
+    here = current()
+    if here["refused"] or here["cap"] is not None:
+        payload["usage"] = {k: here[k] for k in ("refused", "cap", "reason")}
+    return payload
+
+
+@contextlib.contextmanager
+def scope(payload: dict):
+    """Enforce the task's policy for everything it runs, including nested skills and threads."""
+    rule = policy(payload or {})
+    token = _CURRENT.set(rule)
+    try:
+        if rule["refused"] or rule["cap"] is not None:
+            with Account.detail_budget(rule["cap"] or 0, rule["reason"] if rule["refused"] else "") as allowance:
+                yield allowance
+        else:
+            yield None
+    finally:
+        _CURRENT.reset(token)
+
+
+def receipt(allowance) -> dict:
+    """Estimated and actual metered opens for the task's evidence."""
+    if allowance is None:
+        return {}
+    return {"usage_requested": allowance.estimated, "usage_reserved": allowance.used,
+            "usage_limit": allowance.limit, **({"usage_refused": True} if allowance.reason else {})}
+
+
+def may_spend(args: dict, *, default: bool) -> bool:
+    """A skill's own spend flag, overridden by the task's refusal. Omitted means `default`."""
+    if current()["refused"]:
+        return False
+    flag = args.get("spend_usage")
+    return default if flag is None else flag is True

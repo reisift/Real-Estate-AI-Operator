@@ -97,7 +97,53 @@ METERED_ROUTES = re.compile(r"^/properties/detail/|/property-usage/view/$|^/prop
 DEFAULT_DETAIL_OPENS_PER_PULL = 1000
 # A comp run can open many neighbors by calling map_detail directly. Its allowance
 # belongs to that one execution, never to another assignment on a worker thread.
-_DETAIL_REMAINING: ContextVar[int | None] = ContextVar("detail_remaining", default=None)
+class DetailAllowance:
+    """Metered opens one execution may spend. Nested allowances are ceilings: a child step
+    gets the smaller of its own limit and what every parent has left, and its spend counts
+    against all of them, across worker threads."""
+
+    def __init__(self, limit: int, parent: DetailAllowance | None = None, reason: str = "") -> None:
+        self.limit, self.parent, self.reason = max(0, int(limit)), parent, reason
+        self.used = 0
+        self.estimated = 0
+        self.step = ""  # the skill this allowance belongs to, when it's one step of a playbook
+        self._lock = threading.Lock()
+
+    def chain(self) -> list[DetailAllowance]:
+        node, out = self, []
+        while node is not None:
+            out.append(node)
+            node = node.parent
+        return out
+
+    def left(self) -> int:
+        return min(node.limit - node.used for node in self.chain())
+
+    def refusal(self) -> str:
+        return next((node.reason for node in self.chain() if node.reason and node.limit - node.used <= 0), "")
+
+    def take(self, n: int) -> bool:
+        nodes = self.chain()
+        for node in nodes:
+            node._lock.acquire()
+        try:
+            for node in nodes:
+                node.estimated += n
+            if n > min(node.limit - node.used for node in nodes):
+                return False
+            for node in nodes:
+                node.used += n
+            return True
+        finally:
+            for node in reversed(nodes):
+                node._lock.release()
+
+
+_DETAIL_REMAINING: ContextVar[DetailAllowance | None] = ContextVar("detail_remaining", default=None)
+# Set while work runs that nobody approved a change for (a schedule). Holds the reason.
+_READ_ONLY: ContextVar[str] = ContextVar("read_only", default="")
+# Counting an open is not an account change; the paid allowance above decides whether it may happen.
+_USAGE_VIEW = re.compile(r"/property-usage/view/$")
 OUT_OF_USAGE = (
     "This account is out of property usage for the month. It resets on the 1st. To keep going now, an account owner, super "
     "admin, or admin goes to Settings, then Credits, in DataSift and turns on Auto-use (pay with credits) and, if credits "
@@ -662,8 +708,13 @@ def _record(row: dict) -> dict:
         # Use the property's structured location, never the owner's mailing address.
         location = {key: address.get(key) for key in ("street", "city", "county", "state")}
         location["zip"] = address.get("zip5") or address.get("postal_code")
-        parts = (location["street"], location["city"], location["state"], address.get("postal_code") or location["zip"])
-        address = " ".join(str(v) for v in parts if v) if location["street"] else ""
+        unit = address.get("unit") or address.get("address_2")
+        if unit:
+            location["unit"] = unit
+        # Comma-separated so text matching can still tell the street from the city.
+        tail = " ".join(str(v) for v in (location["state"], address.get("postal_code") or location["zip"]) if v)
+        parts = (location["street"], f"Unit {unit}" if unit else "", location["city"], tail)
+        address = ", ".join(str(v) for v in parts if v) if location["street"] else ""
     name = " ".join(str(owner.get(k)) for k in ("first_name", "last_name") if owner.get(k)) if isinstance(owner, dict) else ""
     out = {
         "uuid": row.get("uuid") or row.get("id"), "address": address or row.get("full_address"),
@@ -1080,17 +1131,114 @@ class CRMError(RuntimeError):
     pass
 
 
+class WriteUncertain(CRMError):
+    """A write timed out or failed ambiguously. DataSift may have applied it: check before retrying."""
+
+    uncertain = True
+
+
+class StaleApproval(CRMError):
+    """The write no longer resolves to the change the operator approved. Nothing was sent."""
+
+
+class ReadOnly(CRMError):
+    """This run may only read. The change was refused before it left the process."""
+
+
+def _hold_read_only(method: str, path: str, body: Any = None, *, as_get: bool = False) -> None:
+    why = _READ_ONLY.get()
+    if why and not as_get and not _USAGE_VIEW.search(path) and risk(method, path, body) != "read":
+        raise ReadOnly(f"Nothing was changed: {why}.")
+
+
+_SEQUENCE_ROUTE = re.compile(r"/sequence(?:/[^/?]*)?/?(?:\?.*)?$")
+
+
+def _on(value: Any) -> bool:
+    return value is True or value == 1 or str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _hold_sequence_off(method: str, path: str, body: Any) -> None:
+    """A sequence acts on records by itself, so switching one on is always its own approved change."""
+    if not _SEQUENCE_ROUTE.search(path) or not isinstance(body, dict) or not _on(body.get("is_active")):
+        return
+    if method == "POST":
+        raise CRMError("A new sequence is saved switched off. Create it, then preview turning it on as its own change.")
+    if set(body) != {"is_active"}:
+        raise CRMError("Turning a sequence on is its own change. Save the other edits first, then preview "
+                       "is_active true by itself so the operator sees what will run.")
+
+
+# Digests of the write plans the operator approved. While set, a commit whose resolved
+# method, path, body or price is not in this set is refused before it leaves the process.
+_APPROVED_PLANS: ContextVar[frozenset | None] = ContextVar("approved_plans", default=None)
+
+
+def plan_digest(plan: dict) -> str:
+    """What an approval covers: the exact request, its price, and what it acts on when that was shown."""
+    material = [plan.get("method"), plan.get("path"), plan.get("body"), plan.get("price")]
+    if plan.get("acts_on") is not None:
+        material.append(plan["acts_on"])
+    raw = json.dumps(material, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode()).hexdigest()[:20]
+
+
+def write_plans(data: Any) -> list[dict]:
+    """Every write plan (method + path + risk) inside a preview result, in order."""
+    found: list[dict] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if node.get("method") and node.get("path") and "risk" in node:
+                found.append({k: node.get(k) for k in ("method", "path", "body", "price", "risk")}
+                             | ({"acts_on": node["acts_on"]} if node.get("acts_on") is not None else {}))
+                return
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(data)
+    return found
+
+
 class Account:
     """One DataSift account. Other scripts construct this and call its methods."""
 
     @staticmethod
     @contextmanager
-    def detail_budget(limit: int):
-        token = _DETAIL_REMAINING.set(max(0, int(limit)))
+    def detail_budget(limit: int, reason: str = ""):
+        """Yields the allowance, so callers can report estimated and actual opens."""
+        allowance = DetailAllowance(limit, _DETAIL_REMAINING.get(), reason)
+        token = _DETAIL_REMAINING.set(allowance)
+        try:
+            yield allowance
+        finally:
+            _DETAIL_REMAINING.reset(token)
+
+    @staticmethod
+    def detail_allowance() -> DetailAllowance | None:
+        return _DETAIL_REMAINING.get()
+
+    @staticmethod
+    @contextmanager
+    def read_only(reason: str):
+        """Refuse every account change inside this block, whichever method sends it."""
+        token = _READ_ONLY.set(reason)
         try:
             yield
         finally:
-            _DETAIL_REMAINING.reset(token)
+            _READ_ONLY.reset(token)
+
+    @staticmethod
+    @contextmanager
+    def approved_plans(digests):
+        token = _APPROVED_PLANS.set(frozenset(digests))
+        try:
+            yield
+        finally:
+            _APPROVED_PLANS.reset(token)
 
     def __init__(self, throttle: Throttle | None = None) -> None:
         self._base = BASE_URLS["api"]
@@ -1113,6 +1261,7 @@ class Account:
         pace: bool = True,
     ) -> Any:
         """One HTTP call on the CRM base. Named methods and _call sit on this."""
+        _hold_read_only(method, path, body, as_get=method_override == "GET")
         if pace:
             self._throttle.wait()
             try:
@@ -1165,18 +1314,21 @@ class Account:
                 elif read and re.search(r"HTTP 50[234]", text) and attempt < 2:
                     time.sleep(2 ** attempt)
                 elif not read and ("Network error" in text or "HTTP 5" in text):
-                    raise CRMError(f"{text} It may have gone through. Check DataSift before trying again.") from e
+                    raise WriteUncertain(f"{text} It may have gone through. Check DataSift before trying again.") from e
                 else:
                     raise
             except OSError as e:
-                tail = "" if read else " It may have gone through. Check DataSift before trying again."
-                raise CRMError(f"Network error on {method} {path}: {e}.{tail}") from e
+                if read:
+                    raise CRMError(f"Network error on {method} {path}: {e}.") from e
+                raise WriteUncertain(f"Network error on {method} {path}: {e}. It may have gone through. "
+                                     "Check DataSift before trying again.") from e
         raise CRMError(f"Gave up on {method} {path}")
 
     def _get(self, path: str, params: dict | None = None, *, pace: bool = True) -> Any:
         return self._call("GET", path, params=params, pace=pace)
 
     def _map(self, path: str, *, method: str = "GET", body: dict | None = None, params: dict | list[tuple] | None = None) -> Any:
+        _hold_read_only(method, path, body)
         self._map_throttle.wait()
         try:
             DEFAULT_RATE_BUDGET.record("map")
@@ -1224,11 +1376,17 @@ class Account:
     def _write(self, method: str, path: str, body: Any = None, *, commit: bool, base: str = "api",
                floor: str = "", **context: Any) -> dict:
         """The one way a write leaves this file. A preview until commit, then read back."""
+        _hold_sequence_off(method, path, body)
         level = floor or risk(method, path, body)
         shown = (BASE_URLS["map"] if base == "map" else "") + path
         plan = {"commit": False, "risk": level, "method": method, "path": shown, "body": body, **context}
         if not commit:
             return plan
+        _hold_read_only(method, path, body)
+        approved = _APPROVED_PLANS.get()
+        if approved is not None and plan_digest(plan) not in approved:
+            raise StaleApproval(f"{method} {shown} is not the change that was approved (the name may now point "
+                                "to a different item, or its details changed). Nothing was sent. Preview it again.")
         result = self._call(method, path, body=body, base=base)
         self._cache.clear()
         _clear_column_catalog()
@@ -1759,6 +1917,7 @@ class Account:
             return {"commit": False, "method": "POST", "path": f"{base}/",
                     "filename": name, "extension": extension, "size": size,
                     "note": "Attaches the file to the record Documents tab."}
+        _hold_read_only("POST", f"{base}/")
         # The record GET carries no numeric id; the uuid in the path names the record.
         detail = self.record(uuid)
         prop_id = detail.get("id") or detail.get("pk") or detail.get("prop")
@@ -2580,10 +2739,12 @@ class Account:
     def create_sequence_folder(self, title: str, *, commit: bool = False) -> dict:
         return self._write("POST", f"{API}/sequence-folder/", {"title": str(title).strip()}, commit=commit)
 
-    @action("create-sequence", "Sequences", "Make a sequence. trigger, folder, conditions, and actions")
+    @action("create-sequence", "Sequences",
+            "Make a sequence, always saved switched off. trigger, folder, conditions, and actions. Turn it on "
+            "afterwards with update-sequence")
     def create_sequence(
         self, title: str, trigger: str, folder: str, conditions: Any = None, actions: Any = None,
-        is_active: bool = True, *, commit: bool = False,
+        is_active: bool = False, *, commit: bool = False,
     ) -> dict:
         body = {
             "title": str(title).strip(),
@@ -2591,15 +2752,18 @@ class Account:
             "folder": self.resolve("sequence folder", folder),
             "conditions": self._resolve_sequence_parts(self._json_list(conditions, "conditions"), actions=False),
             "actions": self._resolve_sequence_parts(self._json_list(actions, "actions"), actions=True),
-            "is_active": is_active is True or str(is_active).strip().lower() in ("1", "true", "yes", "on"),
+            "is_active": False,
         }
         if not body["title"] or not body["trigger"]:
             raise CRMError("Pass title and trigger.")
         if not body["actions"]:
             raise CRMError("Pass at least one action.")
-        return self._write("POST", f"{API}/sequence/", body, commit=commit)
+        extra = {"note": ("Saved switched off, so it won't run yet. Turning it on is a separate change: preview "
+                          "update-sequence with is_active true once this one exists.")} if _on(is_active) else {}
+        return self._write("POST", f"{API}/sequence/", body, commit=commit, **extra)
 
-    @action("update-sequence", "Sequences", "Change a sequence, including turning it on or off")
+    @action("update-sequence", "Sequences",
+            "Change a sequence. Turning it on is its own change: send is_active true alone")
     def update_sequence(self, sequence: str, fields: Any = None, *, commit: bool = False) -> dict:
         uuid = self.resolve("sequence", sequence)
         body = _obj(fields, "fields")
@@ -2611,7 +2775,17 @@ class Account:
             body["conditions"] = self._resolve_sequence_parts(self._json_list(body["conditions"], "conditions"), actions=False)
         if "actions" in body:
             body["actions"] = self._resolve_sequence_parts(self._json_list(body["actions"], "actions"), actions=True)
-        return self._write("PATCH", f"{API}/sequence/{_seg(uuid)}/", body, commit=commit)
+        path = f"{API}/sequence/{_seg(uuid)}/"
+        if "is_active" not in body:
+            return self._write("PATCH", path, body, commit=commit)
+        body["is_active"] = _on(body["is_active"])
+        _hold_sequence_off("PATCH", path, body)
+        if not body["is_active"]:
+            return self._write("PATCH", path, body, commit=commit)
+        # The approval covers what the sequence does right now. If someone edits it first, ask again.
+        now = self._sequence_brief(self._get(path))
+        acts_on = {k: now.get(k) for k in ("title", "trigger", "conditions", "actions")}
+        return self._write("PATCH", path, body, commit=commit, acts_on=acts_on)
 
     @action("delete-sequence", "Sequences", "Delete a sequence")
     def delete_sequence(self, sequence: str, *, commit: bool = False) -> dict:
@@ -2910,15 +3084,16 @@ class Account:
                     "count": len(numbers),
                     "cost": "One property usage each, or credits if the allowance is gone. Free if already in the account "
                             "or opened this month. A record added before January 2026 may be charged again."}
-        remaining = _DETAIL_REMAINING.get()
-        if remaining is not None:
+        allowance = _DETAIL_REMAINING.get()
+        if allowance is not None:
             # Only a current server response can establish that a detail was already opened.
             # A CRM UUID or a model-supplied "saved" flag is not a spending grant.
             required = len(set(numbers) - self._already_fetched)
-            if required > remaining:
+            if required and not allowance.take(required):
+                if allowance.refusal():
+                    raise CRMError(f"No property usage: {allowance.refusal()}. Nothing was opened.")
                 raise CRMError("SiftMap detail needs property usage beyond this assignment's approval. "
                                "Ask the specialist directly and approve property usage for this pull.")
-            _DETAIL_REMAINING.set(remaining - required)
         opened: list[dict] = []
         last_meter: dict = {}
         for number in numbers:

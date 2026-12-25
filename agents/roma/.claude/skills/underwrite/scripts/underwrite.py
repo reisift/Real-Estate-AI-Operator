@@ -20,15 +20,22 @@ for _parent in SKILL.parents:
         break
 
 import deal_packet  # noqa: E402
+import skill_gate  # noqa: E402
 from buyer_list import PAID_CAP, comp_buyers, merge_comp_buyers  # noqa: E402
 from buyer_list import build as build_buyers  # noqa: E402
 from datasift_account import Account, CRMError, DataSiftAuthError  # noqa: E402
 
+# Comps and rehab are required steps, each its own assigned skill. Offer math is a library.
+REQUIRED = ("real-estate-comping", "rehab-estimator")
+
+
+class StepBlocked(CRMError):
+    """A required step is switched off or not assigned. Nothing after it runs."""
+
 
 def _sibling(skill: str, script: str):
+    _require(skill)
     path = SKILL.parent / skill / "scripts" / script
-    if not path.is_file():
-        raise CRMError(f"The {skill} skill is not installed next to underwrite.")
     spec = importlib.util.spec_from_file_location(f"uw_{script[:-3]}", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -36,7 +43,15 @@ def _sibling(skill: str, script: str):
     return module
 
 
+def _require(skill: str) -> None:
+    """A cached result from a step this agent may no longer run is not used either."""
+    reason = skill_gate.blocked(skill, SKILL.parent)
+    if reason:
+        raise StepBlocked(f"Underwrite needs {skill}, but {reason}. Nothing was run.")
+
+
 def _comps(address: str, spend: bool, packet: dict) -> dict:
+    _require("real-estate-comping")
     if packet.get("comps"):
         return {**packet["comps"], "from_cache": True}
     if not spend:
@@ -49,6 +64,7 @@ def _comps(address: str, spend: bool, packet: dict) -> dict:
 
 
 def _rehab(address: str, spend: bool, packet: dict, arv: float | None) -> dict:
+    _require("rehab-estimator")
     if packet.get("rehab"):
         return {**packet["rehab"], "from_cache": True}
     result = _sibling("rehab-estimator", "rehab.py").run_safely(
@@ -77,16 +93,25 @@ def run_safely(address: str, *, mode: str = "quick", arv: float | None = None, p
     if not address:
         return {"ok": False, "exit_code": 1, "error": "Pass an address."}
     try:
+        # Every required step is checked before any of them runs or spends.
+        for skill in REQUIRED:
+            _require(skill)
         packet = {} if refresh else deal_packet.load(address)
         comps = _comps(address, spend_usage, packet)
         if comps.get("ok") is False:
             return {"ok": False, "exit_code": comps.get("exit_code") or 1, "step": "comps",
                     "error": comps.get("detail") or comps.get("error") or "Comps did not run.", "fix": comps.get("fix")}
+        wrong = _wrong_property(address, "comps", comps)
+        if wrong:
+            return wrong
         comp_arv = deal_packet._anchor(comps.get("arv"))
         rehab = _rehab(address, spend_usage, packet, arv or comp_arv)
         if rehab.get("ok") is False:
             return {"ok": False, "exit_code": rehab.get("exit_code") or 1, "step": "rehab",
                     "error": rehab.get("detail") or rehab.get("error") or "Rehab did not run.", "fix": rehab.get("fix")}
+        wrong = _wrong_property(address, "rehab", rehab)
+        if wrong:
+            return wrong
         numbers = deal_packet.offer(comps, rehab, arv=arv)
         subject = comps.get("subject") or {}
         buyer_list = None
@@ -104,9 +129,9 @@ def run_safely(address: str, *, mode: str = "quick", arv: float | None = None, p
             else:
                 notes.append("Buyer list skipped: comps did not return the ZIP, county and state.")
             buyer_list = _with_comp_buyers(buyer_list, comps, str(state or ""))
-        crm_uuid = comps.get("crm_uuid") or (rehab.get("subject") or {}).get("crm_uuid")
-        if crm_uuid and not deal_packet.subject_matches(address, comps):
-            crm_uuid = None
+        crm_uuid, id_note = _record_id(address, comps, rehab)
+        if id_note:
+            notes.append(id_note)
         label = subject.get("formatted") or address
         pdf_name = None
         pdf_bytes = None
@@ -134,7 +159,7 @@ def run_safely(address: str, *, mode: str = "quick", arv: float | None = None, p
             "board_note": board_note,
             "notes": notes,
         }
-        out["write_lines"] = _write_lines(crm_uuid, post, writes)
+        out["write_lines"] = [id_note] if id_note else _write_lines(crm_uuid, post, writes)
         out["_attach_text"] = digest(out)
         if pdf_bytes:
             out["_attach_files"] = [{"name": pdf_name, "content_b64": base64.b64encode(pdf_bytes).decode("ascii")}]
@@ -145,10 +170,36 @@ def run_safely(address: str, *, mode: str = "quick", arv: float | None = None, p
             "Do not describe the math or retype the block; the note already says a person walks the property."
         )
         return out
+    except StepBlocked as exc:
+        return {"ok": False, "exit_code": 1, "blocked": True, "error": str(exc)}
     except DataSiftAuthError as exc:
         return {"ok": False, "exit_code": 2, "error": str(exc), "fix": "Set DATASIFT_API_KEY in .env or Fly secrets."}
     except (CRMError, KeyError, TypeError, ValueError) as exc:
         return {"ok": False, "exit_code": 1, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _wrong_property(address: str, step: str, result: dict) -> dict | None:
+    if deal_packet.subject_check(address, result) != "conflict":
+        return None
+    found = deal_packet._subject_address(result) or "another property"
+    return {"ok": False, "exit_code": 1, "step": step,
+            "error": f"{step.capitalize()} came back for {found}, not {address}. Nothing was calculated or posted.",
+            "fix": "Send the full address with unit, city, state and ZIP."}
+
+
+def _record_id(address: str, comps: dict, rehab: dict) -> tuple[str | None, str]:
+    """The CRM ID only when every part that supplied one resolved to this exact property and they agree."""
+    ids = set()
+    for part in (comps, rehab):
+        part_id = deal_packet.entry_crm_id(part)
+        if not part_id:
+            continue
+        if not deal_packet.subject_matches(address, part):
+            return None, "Not posted: the record found did not confirm this exact address."
+        ids.add(part_id)
+    if len(ids) > 1:
+        return None, "Not posted: comps and rehab matched two different records."
+    return (ids.pop() if ids else None), ""
 
 
 def _with_comp_buyers(buyer_list: dict | None, comps: dict, state: str) -> dict | None:

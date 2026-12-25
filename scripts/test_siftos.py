@@ -12,6 +12,11 @@ with patch("dotenv.load_dotenv", return_value=False), patch.dict(os.environ, {"M
     from fastapi.testclient import TestClient
 
     from app import bus, main, siftos
+import starter_team  # noqa: E402
+
+
+def setUpModule():
+    starter_team.use()
 
 
 class SiftOSTests(unittest.TestCase):

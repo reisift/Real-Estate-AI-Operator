@@ -4,10 +4,15 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from typing import Any
 
-from . import privacy, skills, state
+from clients import address_match
+
+from . import privacy, skills, state, usage
 from .registry import Agent
+
+from datasift_account import plan_digest, write_plans  # noqa: E402 — skills puts clients/ on sys.path
 
 MAX_BRANCHES = 8
 
@@ -167,6 +172,15 @@ _WRITE_APPROVAL = re.compile(
     r"\b(?:yes|yep|yeah|yup|ok|okay|sure|go ahead|do it|approve|approved|create|save|apply|commit|confirm|proceed|looks good|ship it|make it|make them|run it)\b",
     re.I,
 )
+_NOT_YES = re.compile(
+    r"\?|\b(?:no|nope|nah|not|don't|dont|do not|never|cancel|stop|hold off|hold on|wait|later|tomorrow|tonight"
+    r"|next (?:week|month|time)|someday|eventually|if|unless|maybe|perhaps|might|once|whether|in case"
+    r"|can we|could we|should we|shall we|would it|is it)\b",
+    re.I,
+)
+_LIVE = ("previewed", "in_flight", "done")
+_MAX_PREVIEWS = 30
+APPROVAL_TTL_SECONDS = 6 * 3600
 
 
 def write_fingerprint(tool_name: str, args: dict | None) -> str:
@@ -212,7 +226,10 @@ def _is_preview_result(data: Any) -> bool:
     return data.get("commit") is False or "risk" in data
 
 
-def record_preview(payload: dict, tool_name: str, args: dict, out: str) -> None:
+def record_preview(payload: dict, tool_name: str, args: dict, out: str, *, supersede: bool = True,
+                   revision: str = "") -> None:
+    """supersede False = a corrected preview of one item; the rest of its plan stays approvable.
+    `revision` is the installed skill and assignment the preview ran on (skills.revision)."""
     if not payload.get("operator_id"):
         return
     try:
@@ -224,50 +241,133 @@ def record_preview(payload: dict, tool_name: str, args: dict, out: str) -> None:
     scope = _preview_scope(payload)
     fp = write_fingerprint(tool_name, args)
     turn = _turn_id(payload)
-    code = _extract_confirm_code(parsed)
+    op_id = str(payload.get("operator_id") or "")
+    material = preview_material(parsed)
     entry = {
         "tool": tool_name,
         "fp": fp,
         "turn_id": turn,
-        "operator_id": str(payload.get("operator_id") or ""),
-        "confirm_code": code,
-        "used": False,
+        "operator_id": op_id,
+        "conversation_id": str(payload.get("conversation_id") or ""),
+        "confirm_code": _extract_confirm_code(parsed),
+        "labels": _labels(args),
+        "status": "previewed",
+        "op": hashlib.sha1(f"{scope}|{tool_name}|{fp}|{turn}".encode()).hexdigest()[:20],
+        # What the operator saw: resolved targets, before/after bodies and price, frozen at preview.
+        "plans": material["plans"],
+        "digest": material["digest"],
+        "revision": revision,
+        "expires_at": time.time() + APPROVAL_TTL_SECONDS,
     }
 
     def _add(old):
-        items = list(old) if isinstance(old, list) else []
-        items = [i for i in items if not (i.get("tool") == tool_name and i.get("fp") == fp and not i.get("used"))]
+        items = [i for i in (old if isinstance(old, list) else []) if isinstance(i, dict)]
+        for item in items:
+            # A newer plan replaces every unapproved item the operator saw before it.
+            if (supersede and item.get("operator_id") == op_id and _status(item) == "previewed"
+                    and item.get("turn_id") != turn):
+                item["status"] = "superseded"
+        items = [i for i in items if not (i.get("tool") == tool_name and i.get("fp") == fp and _status(i) == "previewed")]
         items.append(entry)
-        return items[-30:], entry
+        while len(items) > _MAX_PREVIEWS:
+            drop = next((i for i in items if _status(i) != "in_flight"), items[0])
+            items.remove(drop)
+        return items, entry
 
     state.update(scope, _add)
 
 
-def write_op_key(payload: dict, tool_name: str, args: dict) -> str:
-    task_id = str(payload.get("task_id") or "").strip()
-    if not task_id:
-        return ""
-    return f"write_op:{task_id}:{write_fingerprint(tool_name, args)}"
+def preview_material(parsed: Any) -> dict:
+    """The parts of a preview an approval covers. Write plans when the skill shows them,
+    otherwise the whole result (counts, before and after values) minus its instructions."""
+    plans = write_plans(parsed)
+    if plans:
+        digests = [plan_digest(p) for p in plans]
+        return {"plans": digests, "digest": hashlib.sha256("|".join(sorted(digests)).encode()).hexdigest()[:24]}
+    body = parsed.get("result", parsed) if isinstance(parsed, dict) else parsed
+
+    def strip(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {k: strip(v) for k, v in node.items() if k not in ("next", "note", "hint")}
+        if isinstance(node, list):
+            return [strip(v) for v in node]
+        return node
+
+    raw = json.dumps(strip(body), sort_keys=True, default=str)
+    return {"plans": [], "digest": hashlib.sha256(raw.encode()).hexdigest()[:24]}
 
 
-def get_write_op(payload: dict, tool_name: str, args: dict) -> dict | None:
-    key = write_op_key(payload, tool_name, args)
-    if not key:
-        return None
-    val = state.get(key)
-    return val if isinstance(val, dict) else None
+def approved_entry(payload: dict, tool_name: str, args: dict) -> dict | None:
+    items = state.get(_preview_scope(payload))
+    items = items if isinstance(items, list) else []
+    return _entry(items, tool_name, write_fingerprint(tool_name, args), str(payload.get("operator_id") or ""))
 
 
-def start_write_op(payload: dict, tool_name: str, args: dict) -> None:
-    key = write_op_key(payload, tool_name, args)
-    if key:
-        state.put(key, {"status": "in_flight", "tool": tool_name})
+def retire_write(payload: dict, tool_name: str, args: dict, status: str, reason: str) -> None:
+    """Take an approved-but-unsent item out of play (stale, revoked). It needs a new preview."""
+    fp = write_fingerprint(tool_name, args)
+    op_id = str(payload.get("operator_id") or "")
+
+    def _retire(old):
+        items = list(old) if isinstance(old, list) else []
+        entry = _entry(items, tool_name, fp, op_id)
+        if entry is not None and _status(entry) == "previewed":
+            entry.update(status=status, reason=reason)
+        return items, None
+
+    state.update(_preview_scope(payload), _retire)
 
 
-def finish_write_op(payload: dict, tool_name: str, args: dict, out: str, is_error: bool) -> None:
-    key = write_op_key(payload, tool_name, args)
-    if key:
-        state.put(key, {"status": "done", "tool": tool_name, "out": out, "is_error": is_error})
+def withdraw_previews(payload: dict, reason: str = "canceled", *, tx=None) -> int:
+    """Cancel or stop: every unsent approval this operator has in the conversation is withdrawn.
+    Pass the caller's bus transaction to do it inside the same locked step."""
+    op_id = str(payload.get("operator_id") or "")
+
+    def _withdraw(old):
+        items = list(old) if isinstance(old, list) else []
+        n = 0
+        for item in items:
+            if isinstance(item, dict) and item.get("operator_id") == op_id and _status(item) == "previewed":
+                item.update(status="canceled", reason=reason)
+                n += 1
+        return items, n
+
+    key = _preview_scope(payload)
+    if tx is None:
+        return state.update(key, _withdraw) or 0
+    items, n = _withdraw(tx.get(key, lock=True))
+    if n:
+        tx.put(key, items)
+    return n
+
+
+def _status(item: dict) -> str:
+    if item.get("used"):
+        return "done"
+    return str(item.get("status") or "previewed")
+
+
+def _labels(args: dict) -> list[str]:
+    """Names the operator can use to pick one item out of a plan ('only the Hot tag')."""
+    out = []
+    for key, value in (args or {}).items():
+        if key in ("commit", "confirm", "action") or not isinstance(value, str):
+            continue
+        words = " ".join(re.sub(r"[^a-z0-9]+", " ", value.casefold()).split())
+        if len(words) >= 2:
+            out.append(words)
+    return out
+
+
+def _named(item: dict, text: str) -> bool:
+    plain = " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+    return any(re.search(rf"\b{re.escape(label)}\b", plain) for label in item.get("labels") or [])
+
+
+def _entry(items: list, tool_name: str, fp: str, op_id: str) -> dict | None:
+    return next((i for i in reversed(items)
+                 if isinstance(i, dict) and i.get("tool") == tool_name and i.get("fp") == fp
+                 and i.get("operator_id") == op_id and _status(i) in _LIVE), None)
 
 
 def check_write_approval(payload: dict, heard: str, tool_name: str, args: dict, *, managed: bool = False) -> str:
@@ -277,49 +377,76 @@ def check_write_approval(payload: dict, heard: str, tool_name: str, args: dict, 
         "internal", "delegated", "handed_off_by", "rerun", "correction", "practice_id", "read_only",
     )):
         return "That needs the operator's direct approval; no action taken."
-    if get_write_op(payload, tool_name, args):
-        return ""
+    items = state.get(_preview_scope(payload))
+    items = items if isinstance(items, list) else []
+    op_id = str(payload.get("operator_id") or "")
+    match = _entry(items, tool_name, write_fingerprint(tool_name, args), op_id)
+    if match and _status(match) in ("in_flight", "done"):
+        return ""  # reserve_write reports the earlier attempt; nothing runs twice.
     text = " ".join(str(heard or "").replace("’", "'").casefold().split())
     if _NO_WRITE.search(text):
         return "The operator asked not to save or write. Preview only."
-    items = state.get(_preview_scope(payload))
-    if not isinstance(items, list):
-        return "Preview this change first, then commit after the operator approves on a later turn."
-    fp = write_fingerprint(tool_name, args)
     turn = _turn_id(payload)
-    op_id = str(payload.get("operator_id") or "")
-    match = next(
-        (i for i in reversed(items)
-         if i.get("tool") == tool_name and i.get("fp") == fp
-         and i.get("operator_id") == op_id and not i.get("used")
-         and (not turn or i.get("turn_id") != turn)),
-        None,
-    )
-    if not match:
-        return "No matching unused preview from an earlier turn. Preview first, then commit after the operator approves."
+    if not match or (turn and match.get("turn_id") == turn):
+        return "No matching preview from an earlier turn. Preview first, then commit after the operator approves."
+    if match.get("expires_at") is not None and float(match["expires_at"]) < time.time():
+        return "That preview expired. Preview it again and ask the operator to approve the new one."
+    if _NOT_YES.search(text):
+        return "The operator's reply is not a clear yes to this change. Nothing was written."
     code = str(match.get("confirm_code") or "").strip()
     if code:
         if code.casefold() not in text or str(args.get("confirm") or "").strip() != code:
             return f"This change requires the operator to reply with confirm code {code} on a later turn."
     elif not _WRITE_APPROVAL.search(text):
         return "The operator has not approved committing this previewed change yet."
+    plan = [i for i in items if i.get("turn_id") == match.get("turn_id") and i.get("operator_id") == op_id
+            and _status(i) == "previewed"]
+    named = [i for i in plan if _named(i, text)]
+    if len(plan) > 1 and named and match not in named:
+        return "The operator approved only part of that plan, and not this item. Nothing was written."
     return ""
 
 
-def consume_write_approval(payload: dict, tool_name: str, args: dict) -> None:
-    scope = _preview_scope(payload)
+def reserve_write(payload: dict, tool_name: str, args: dict) -> dict:
+    """Mark the approved preview in flight before the CRM call, in one locked step.
+
+    Keyed by the preview, not the task, so a new task, a retry or a second worker sees the
+    first attempt. An attempt that never finished stays blocked until someone checks DataSift
+    and previews it again."""
+    fp = write_fingerprint(tool_name, args)
+    op_id = str(payload.get("operator_id") or "")
+    task_id = str(payload.get("task_id") or "")
+
+    def _claim(old):
+        items = list(old) if isinstance(old, list) else []
+        entry = _entry(items, tool_name, fp, op_id)
+        if entry is None:
+            return items, {"status": "missing"}
+        status = _status(entry)
+        if status == "done":
+            return items, {"status": "done", "out": entry.get("out") or json.dumps({"ok": True}),
+                           "is_error": bool(entry.get("is_error")), "op": entry.get("op")}
+        if status == "in_flight":
+            return items, {"status": "in_flight", "op": entry.get("op")}
+        entry.update(status="in_flight", task_id=task_id)
+        return items, {"status": "reserved", "op": entry.get("op")}
+
+    return state.update(_preview_scope(payload), _claim)
+
+
+def finish_write(payload: dict, tool_name: str, args: dict, out: str, is_error: bool, *, status: str = "done") -> None:
+    """status "stale" = the client refused the send because the target moved: nothing went out."""
     fp = write_fingerprint(tool_name, args)
     op_id = str(payload.get("operator_id") or "")
 
-    def _mark(old):
+    def _done(old):
         items = list(old) if isinstance(old, list) else []
-        for item in reversed(items):
-            if item.get("tool") == tool_name and item.get("fp") == fp and item.get("operator_id") == op_id and not item.get("used"):
-                item["used"] = True
-                break
+        entry = _entry(items, tool_name, fp, op_id)
+        if entry is not None and _status(entry) == "in_flight":
+            entry.update(status=status, out=out, is_error=bool(is_error))
         return items, None
 
-    state.update(scope, _mark)
+    state.update(_preview_scope(payload), _done)
 
 
 def is_background_tool(tool: skills.Tool | None, args: dict | None = None) -> bool:
@@ -416,54 +543,28 @@ _NO_SPEND = re.compile(
 )
 
 
-_UNIT_RE = re.compile(r"\b(?:apt|apartment|unit|ste|suite|lot|bldg|building)\s+([a-z0-9-]+)\b|#\s*([a-z0-9-]+)\b")
 _STOP_AFTER_ADDRESS = re.compile(
-    r"\b(?:but|without|and|or|please|for|don't|dont|do not|no|never|skip|quick|full|mode|arv|buyers?)\b"
+    r"\b(?:but|without|and|or|please|pls|for|with|using|then|also|today|now|asap|thanks?|"
+    r"don t|dont|do not|no|never|skip|quick|full|mode|arv|buyers?)\b"
 )
 
 
-def _norm_addr(text: str) -> str:
-    return " ".join(re.sub(r"[^a-z0-9]+", " ", str(text or "").casefold()).split())
-
-
 def _address_matches_operator(operator_text: str, tool_address: str) -> bool:
-    """Require the tool's address to match the full address in the operator's words."""
+    """The tool's address must carry every unit, city, state and ZIP the operator typed, and nothing else."""
     raw_addr = str(tool_address or "").strip()
-    norm_addr = _norm_addr(raw_addr)
-    norm_text = _norm_addr(operator_text)
-    if not norm_addr or not re.match(r"^\d+\w*\s+[a-z0-9]+", norm_addr):
+    street = address_match.parse(raw_addr)["street"]
+    if not re.match(r"^\d+\w*\s+[a-z0-9]+", street):
         return False
-    if re.search(rf"\b{re.escape(norm_addr)}\b", norm_text):
-        return True
-    parts = [_norm_addr(p) for p in raw_addr.split(",") if _norm_addr(p)]
-    if not parts:
-        return False
-    street = parts[0]
-    hit = re.search(rf"\b{re.escape(street)}\b", norm_text)
+    text = address_match.canonical(operator_text)
+    hit = re.search(rf"\b{re.escape(street)}\b", text)
     if not hit:
         return False
-    # Check unit conflicts in either direction.
-    addr_units = [m.group(1) or m.group(2) for m in _UNIT_RE.finditer(raw_addr.casefold())]
-    text_units = [m.group(1) or m.group(2) for m in _UNIT_RE.finditer(operator_text.casefold())]
-    if addr_units != text_units and (addr_units or text_units):
-        return False
-    # If the operator supplied locality tokens after the street, they must not conflict with tool_address.
-    tail = norm_text[hit.end():].strip()
+    tail = text[hit.end():].strip()
     stop = _STOP_AFTER_ADDRESS.search(tail)
     if stop:
         tail = tail[:stop.start()].strip()
-    if tail:
-        tail_zips = re.findall(r"\b\d{5}\b", tail)
-        addr_zips = re.findall(r"\b\d{5}\b", norm_addr)
-        if tail_zips and addr_zips and tail_zips[0] != addr_zips[0]:
-            return False
-        if tail_zips and not addr_zips:
-            return False
-        addr_words = set(norm_addr.split())
-        tail_words = [w for w in tail.split() if len(w) >= 2]
-        if tail_words and any(w not in addr_words for w in tail_words):
-            return False
-    return True
+    said = f"{street}, {tail}" if tail else street
+    return address_match.compare(said, raw_addr) == "match"
 
 
 def direct_grants(payload: dict, args: dict, tool_name: str) -> list[str]:
@@ -489,6 +590,15 @@ def direct_grants(payload: dict, args: dict, tool_name: str) -> list[str]:
         if not _NO_WRITE.search(text):
             grants.append("post")
     return grants
+
+
+def turn_grants(tool_name: str) -> list[str]:
+    """What an operator's own request can grant this tool beyond its input flags (skill manifests)."""
+    if tool_name in _DIRECT:
+        return ["commit_map", "post"] if tool_name == "underwrite" else ["commit_map"]
+    if tool_name in _ESTIMATES:
+        return ["post_note", "commit_map"]
+    return []
 
 
 def apply_direct(tool_name: str, args: dict, grants) -> dict:
@@ -538,10 +648,13 @@ def branch(agent: Agent, tool: skills.Tool, args: dict, ask: str, *, delegated=F
         tool.name == "datasift_account" and inputs.get("action") in _READS
         and not inputs.get("commit") and not inputs.get("confirm")
     )
+    if usage.refuses((operator or {}).get("text") or "") and (operator or {}).get("operator_id"):
+        grants = [g for g in grants if g != "commit_map"]
     return dict(
         target_agent=agent.name, task_type="skill_job", retry_key=_args_key(agent.name, tool.name, inputs),
-        payload=dict(tool=tool.name, skill=tool.skill, args=inputs, text=ask, expected=expected,
-                     safe_retry=safe, delegated=delegated, approvals=grants),
+        payload=usage.stamp(dict(tool=tool.name, skill=tool.skill, args=inputs, text=ask, expected=expected,
+                                 safe_retry=safe, delegated=delegated, approvals=grants,
+                                 skill_revision=skills.revision(agent, tool.skill) if tool.skill else "")),
     )
 
 
@@ -549,7 +662,7 @@ def analysis(agent: str, request: str, inputs: dict, expected: str) -> dict:
     return dict(
         target_agent=agent, task_type="specialist",
         retry_key=_args_key(agent, "analysis", {"request": request, "inputs": inputs}),
-        payload=dict(text=request, inputs=inputs, expected=expected, safe_retry=True, delegated=True),
+        payload=usage.stamp(dict(text=request, inputs=inputs, expected=expected, safe_retry=True, delegated=True)),
     )
 
 
@@ -563,8 +676,8 @@ def investigation(agent: str, request: str, inputs: dict, expected: str) -> dict
     return dict(
         target_agent=agent, task_type="read_objective",
         retry_key=_args_key(agent, "read_objective", {"request": request, "inputs": inputs, "expected": expected}),
-        payload=dict(text=request, inputs=inputs, expected=expected, objective=objective,
-                     safe_retry=True, delegated=True, read_only=True),
+        payload=usage.stamp(dict(text=request, inputs=inputs, expected=expected, objective=objective,
+                                 safe_retry=True, delegated=True, read_only=True)),
     )
 
 
@@ -670,6 +783,12 @@ def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
     tool = tools.get(tool_name)
     if tool is None or skill != tool.skill:
         return {"ok": False, "error": f"{agent.label} no longer has that skill installed and routed."}
+    queued = payload.get("skill_revision")
+    if queued and skill and queued != skills.revision(agent, skill):
+        # Never run a replacement version the operator didn't ask for. Jobs queued before this check carry none.
+        return {"ok": False, "paused": True, "error": (
+            f"{agent.label}'s {skill} skill or its settings changed after this was queued. Nothing ran. Ask again "
+            "to run it on the current version.")}
     if payload.get("read_only") and tool.name != "datasift_account":
         return {"ok": False, "error": "Private investigations can only use unmetered account reads."}
     delegated = bool(payload.get("delegated") or payload.get("read_only"))

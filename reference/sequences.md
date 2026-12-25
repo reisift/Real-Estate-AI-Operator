@@ -18,12 +18,14 @@ Create folder: `{"title"}`.
 Create sequence:
 
 ```json
-{"title":"[NEW] Hot Lead","trigger":"card.moved","conditions":[...],"actions":[...],"folder":"<folder uuid>","is_active":true}
+{"title":"[NEW] Hot Lead","trigger":"card.moved","conditions":[...],"actions":[...],"folder":"<folder uuid>","is_active":false}
 ```
 
 List/detail keys: `created`, `uuid`, `title`, `is_active`, `trigger`, `conditions`, `actions`, `runs`, `created_by`, `account_uuid`, `folder` (`uuid`, `title`).
 
 `PATCH` can send `is_active`, `title`, `actions`, `conditions`, `folder`.
+
+Our client always creates a sequence with `is_active: false`. Turning one on is a `PATCH` with `is_active: true` and nothing else, previewed with what the sequence does right now and approved on its own. If someone edits the sequence between the preview and the yes, nothing is sent and the new preview is shown.
 
 ## Triggers on this account
 

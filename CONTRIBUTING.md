@@ -20,8 +20,9 @@ A student copy picks up a merged change when they run `git pull upstream main` a
 
 Follow `guides/HOW_TO_CREATE_A_SKILL.md`, then `guides/HOW_TO_ADD_A_SKILL.md`. Moving one is `guides/HOW_TO_MOVE_A_SKILL.md`. Taking one off an employee is `guides/HOW_TO_REMOVE_A_SKILL.md`. A pull request that adds or changes a skill carries:
 
-- the skill folder in `Skills/<skill>/`, its adapter in `app/skills.py`, and the installed copy made by `scripts/install_skill.py` (never copied by hand: `check.py` compares the two byte for byte);
+- the skill folder in `Skills/<category>/<skill>/`, its adapter in `app/skills.py`, and the installed copy made by `scripts/install_skill.py` (never copied by hand: `check.py` compares the two byte for byte);
 - `ab_cases.yaml` and the result of `scripts/ab_test_skill.py` in the description, so the model choice in the frontmatter has evidence;
+- an offline test named in `reference/skill-tests.yaml`, and the `reference/assignments.lock` that `scripts/assignments.py accept` writes;
 - the guides and `TEAM.md` updated when what an agent can do changes.
 
 In skill scripts: no work at import time (no `.env` loading, no folders created), errors returned as data instead of `sys.exit` (it escapes the runner and stops the dispatcher), keys read from the environment only, and account-specific names (boards, columns, people) in the skill's `config.json`. Anything that runs for minutes goes on the bus as a task, not inside a chat turn. DataSift calls go through `clients/` so they share one throttle.

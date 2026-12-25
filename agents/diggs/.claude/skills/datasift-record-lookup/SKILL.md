@@ -8,10 +8,10 @@ description: >
   "check sift for", "who owns [address]", "any notes on", or gives an address
   and wants CRM context.
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-18: 95.1% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.007403 → $0.000363149).
+# A/B result 2026-12-24: 78.8% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.004215667 → $0.00089265).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember
+  primary: openrouter:openai/gpt-6.1-terra
   fallback: anthropic:claude-sonnet-5-5
 ---
 

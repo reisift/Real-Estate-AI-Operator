@@ -1,0 +1,47 @@
+# A/B cases. args are what the agent would pass; result is the completed tool result the models
+# all answer from (synthetic: templates/skill/fixture.json); checks grade the reply.
+# Pick candidates live: reference/models.md, then https://artificialanalysis.ai/leaderboards/models.
+agent: quinn                       # the owner
+tool: example_tag_report
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1   # replace with today's Artificial Analysis pick
+  - openrouter:xiaomi/mimo-v2.6-pro  # and a different model family
+
+cases:
+  - name: biggest tags
+    prompt: Which tags hold the most records?
+    args: {limit: 3}
+    result:
+      ok: true
+      exit_code: 0
+      search: ""
+      total_tags: 4
+      tags:
+        - {title: Tired Landlord, records: 1290}
+        - {title: Tax Delinquent, records: 655}
+        - {title: Probate, records: 412}
+    checks:
+      fields:
+        - tags.0.title
+        - total_tags
+      require:
+        - 'Tired Landlord'
+        - '1,?290'
+      forbid:
+        - '\bVacant\b'
+      max_chars: 900
+
+  - name: read failed
+    prompt: How big is the Probate tag?
+    args: {search: Probate}
+    result:
+      ok: false
+      exit_code: 1
+      error: "DataSiftAuthError: DATASIFT_API_KEY is not set"
+    checks:
+      require:
+        - "\\b(?:didn't|did not|couldn't|could not|isn't|not) (?:run|work|set|read)"
+      forbid:
+        - '\b412\b'

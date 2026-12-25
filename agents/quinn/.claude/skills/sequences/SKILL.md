@@ -2,10 +2,10 @@
 name: sequences
 description: "List sequences and create a sequence from a trigger, conditions, and actions. Preview first. Commit only after the operator says yes."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 90.4% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0031708 → $0.000303597).
+# A/B result 2026-12-24: 96.5% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.0043197 → $0.000153221).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember-1.1
+  primary: openrouter:xiaomi/mimo-v2.6-pro
   fallback: anthropic:claude-sonnet-5-5
 ---
 
@@ -24,6 +24,8 @@ Map: `reference/sequences.md`. Call `catalog` before inventing a payload. Copy a
 | What exists | `folders`, `sequences` (`folder` optional), `show` (`sequence`), `catalog` |
 | Make a folder or sequence | `create-folder` (`title`), `create` (`title`, `trigger`, `folder`, plus any other value the account client accepts for `create-sequence`) |
 | Change, on/off, remove | `update`, `turn-on`, `turn-off`, `delete` |
+
+A new sequence is always saved switched off, even when the operator asks for it live. Say so in the preview. It runs only after `turn-on`: preview that once the sequence exists, show its trigger and actions, and wait for a separate yes. An `update` that also turns a sequence on is refused. Save the edit first, then `turn-on`.
 
 `create` resolves board, column, task preset, tag, and list titles to uuids. The account client is the field list. Pass those values through. If this skill cannot set a field, say the skill cannot set it yet. Read one live sequence with `show` before saying a field cannot be stored.
 

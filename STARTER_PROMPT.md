@@ -70,7 +70,9 @@ A. Walk me through guides/HOW_THE_PIECES_FIT.md in a few sentences
 B. Test Diggs lookup and Roma's report (already installed — do not reinstall).
 C. Help me build ONE new skill against the DataSift API for an agent I name,
    following guides/HOW_TO_CREATE_A_SKILL.md, then guides/HOW_TO_ADD_A_SKILL.md
-   (A/B, then install_skill.py).
+   (start from templates/skill/, A/B, install_skill.py, then
+   scripts/assignments.py accept). The checklist at the end of
+   HOW_TO_CREATE_A_SKILL.md is the one to check off.
    DataSift is the primary data source; optional vendor APIs are opt-in only.
 D. More skills only when I ask — still DataSift-first. Never duplicate Roma's
    8:54 report. The catalog is `SiftStack/`. Read `SiftStack/MANIFEST.md` before

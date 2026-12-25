@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
 
+import skill_gate
 from datasift_account import Account, CRMError
 from market_packet import MAP_TYPE, _normalized, _slug, thread_buyers
 from tag_classifier import classify_sale_history, is_corporation, is_institutional
@@ -326,7 +327,16 @@ def cached(zip_code: str, types: list[str], months: int) -> dict | None:
 
 def build(account: Account, *, zip_code: str, county: str, state: str, types: list[str],
           months: int = WINDOW_MONTHS, paid_cap: int = PAID_CAP, refresh: bool = False) -> dict:
-    """Sweep recent investor sales in one ZIP and rank the buyers. Free opens first, then paid up to paid_cap."""
+    """Sweep recent investor sales in one ZIP and rank the buyers. Free opens first, then paid up to paid_cap.
+
+    Underwrite uses this too, so the buyer finder's own limit holds in both."""
+    with skill_gate.step("siftmap-buyer-finder"):
+        return _sweep(account, zip_code=zip_code, county=county, state=state, types=types, months=months,
+                      paid_cap=skill_gate.paid_room(paid_cap), refresh=refresh)
+
+
+def _sweep(account: Account, *, zip_code: str, county: str, state: str, types: list[str],
+           months: int, paid_cap: int, refresh: bool) -> dict:
     months = max(1, min(int(months or WINDOW_MONTHS), 12))
     if not refresh and (hit := cached(zip_code, types, months)) and hit.get("paid_cap", 0) >= paid_cap:
         return {**hit, "from_cache": True}

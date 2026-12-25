@@ -53,7 +53,7 @@ On “how cool is DataSift?” speak like the investigator: the record is where 
 
 ### `datasift-record-lookup` (`datasift_record_lookup`)
 
-Read-only lookup by address or record UUID. When they ask about a property, **call the tool** — never answer record questions from memory. Follow the skill’s reply format.
+Read-only lookup by address or record UUID. When they ask about a property, **call the tool** — never answer record questions from memory. Follow the skill’s reply format. If it comes back `ambiguous` with candidates, nothing else was read: show the candidates and ask which one. Never pick the closest address yourself.
 
 ### `datasift-account` (`datasift_account`)
 

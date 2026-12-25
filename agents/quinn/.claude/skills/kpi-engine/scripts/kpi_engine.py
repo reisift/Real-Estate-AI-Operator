@@ -204,6 +204,8 @@ def resolve_windows(cfg: dict, *, period: str = "", day_from: str = "", day_to: 
     Seven days or fewer compare with the same days one week earlier; longer periods with the same
     number of days just before them. Today so far has no comparison.
     """
+    if day_to and not day_from:
+        raise ValueError("An end date needs a start date. Pass both from and to, or name a period.")
     tz = ZoneInfo(cfg["timezone"])
     today = (now or datetime.now(UTC)).astimezone(tz).date()
     yesterday = today - timedelta(days=1)
@@ -441,7 +443,8 @@ def phone_breakdown(dials: list[tuple[datetime, str, str]], moves: dict[str, lis
             marked[evs[-1][2]] += 1
     result = {k: {"dials": v["dials"], "numbers": len(v["numbers"]), "outcomes": dict(v["outcomes"])}
               for k, v in out.items()}
-    return {**result, "double_taps": double_taps, "triple_taps": triple_taps,
+    from_dials = sum(v["outcomes"][s] for v in out.values() for s in CORRECT_STATES)
+    return {**result, "correct_from_dials": from_dials, "double_taps": double_taps, "triple_taps": triple_taps,
             "marked_without_dial": dict(marked), "unread_owners": sorted(unread_owners)}
 
 
@@ -525,7 +528,8 @@ def count(raw_events: list[dict], window: dict, tz: ZoneInfo, cfg: dict, *,
     conv_s, mean_s, vm_s = (bench["conversation_min_seconds"], bench["meaningful_conversation_min_seconds"],
                             bench["voicemail_max_seconds"])
 
-    seen, events = set(), []
+    w_start, w_end = (b.astimezone(tz) for b in utc_bounds(window, tz))
+    seen, events, call_rows = set(), [], []
     for e in raw_events:
         eid = e.get("id")
         if eid is not None:
@@ -536,9 +540,15 @@ def count(raw_events: list[dict], window: dict, tz: ZoneInfo, cfg: dict, *,
         if dt is None:
             continue
         local = dt.astimezone(tz)
-        if window["from"] <= local.date().isoformat() <= window["to"]:
+        inside = w_start <= local < w_end
+        if inside:
             events.append((local, e))
+        # A call's rows can straddle the window edge (dial 23:59:58, answer 00:00:08): pair them
+        # across the edge, then count the call once, on the day it started.
+        if e.get("event_type") in CALL_EVENTS and (inside or w_start - ANSWER_JOIN <= local < w_end + ANSWER_JOIN):
+            call_rows.append((local, e))
     events.sort(key=lambda x: (x[0], str(x[1].get("id") or "")))
+    call_rows.sort(key=lambda x: (x[0], str(x[1].get("id") or "")))
 
     acct, per, daily = blank(), defaultdict(blank), defaultdict(blank)
     names = {UNATTRIBUTED: "Unattributed", AUTOMATION: "Automations"}
@@ -553,10 +563,8 @@ def count(raw_events: list[dict], window: dict, tz: ZoneInfo, cfg: dict, *,
     # 1. Calls: one call however many rows describe it (the dial, then its answer or no answer).
     calls, by_id = [], {}
     open_dials: dict[tuple, list] = defaultdict(list)
-    for dt, ev in events:
+    for dt, ev in call_rows:
         et = ev.get("event_type")
-        if et not in CALL_EVENTS:
-            continue
         c = (ev.get("payload") or {}).get("call") or {}
         cid = c.get("uuid") or c.get("external_id")
         direction = str(c.get("direction") or "").lower()
@@ -588,6 +596,7 @@ def count(raw_events: list[dict], window: dict, tz: ZoneInfo, cfg: dict, *,
                 rec["duration"] = max(rec["duration"], dur)
         elif et in (NOANSWER, MISSED):
             rec["noanswer"], rec["closed"] = True, True
+    calls = [rec for rec in calls if w_start <= rec["at"] < w_end]
 
     # A dial that names no caller goes to the one caller on that line that day, else the one caller
     # who worked that day, else it stays unattributed (still in the account totals).
@@ -669,7 +678,9 @@ def count(raw_events: list[dict], window: dict, tz: ZoneInfo, cfg: dict, *,
         if et in (PROPERTY_STATUS, CARD_MOVED, CARD_CREATED) and str(ev.get("source") or "") in BULK_SOURCES:
             continue
         if et == SMS_SENT:
-            who = person_of((payload.get("sms") or {}).get("external_user"))
+            # A sequence text names the person who built the sequence; the send is still the automation's.
+            who = ("", "") if str(ev.get("source") or "") == "sequence" else person_of(
+                (payload.get("sms") or {}).get("external_user"))
             if who[0]:
                 names.setdefault(who[0], who[1])
             bump(who[0] or actor(ev), day, "sms_sent")
@@ -748,7 +759,8 @@ def count(raw_events: list[dict], window: dict, tz: ZoneInfo, cfg: dict, *,
             steps = []
             if b == "unqualified":
                 steps.append("unqualified")
-            if b in QUALIFIED and a not in QUALIFIED:
+            if b in QUALIFIED and a not in QUALIFIED and "qualified" not in stepped:
+                # The temperature belongs to the first qualifying entry only, so cold + warm + hot = qualified.
                 steps += ["qualified", f"qualified_{b}"]
             if a in QUALIFIED and b in QUALIFIED:
                 steps.append("warmed" if QUALIFIED.index(b) > QUALIFIED.index(a) else "cooled")
@@ -791,7 +803,7 @@ def count(raw_events: list[dict], window: dict, tz: ZoneInfo, cfg: dict, *,
         dept_counts = Counter(owner_dept.get(owner, "Prospecting") for _, _, owner in dial_list)
         ph["by_dept"] = {d: dept_counts[d] for d in DEPT_ORDER if dept_counts.get(d)}
     else:
-        ph["by_dept"] = {}
+        ph["by_dept"] = None  # board ownership not read: unknown, not "all Prospecting"
     ph["correct_effort"] = correct_effort(dial_list, phone_moves)
     ph["attempts"] = attempt_breakdown(dial_list, phone_moves, owner_attempts)
     dialed_owners = {owner for _, _, owner in dial_list if owner}
@@ -849,6 +861,9 @@ class Puller:
         self.account = account or Account()
         self.calls = 0
         self.errors: list[str] = []
+        self.failed: set[str] = set()      # reads that errored: reported as unavailable, never as zero
+        self.incomplete: set[str] = set()  # list reads that hit max_list_pages before the end
+        self.max_list_pages = 100
 
     def get(self, path: str, params: dict | None = None) -> Any:
         self.calls += 1
@@ -882,24 +897,30 @@ class Puller:
 
     def uploads(self, start: datetime) -> list[dict]:
         out = []
-        for page in range(20):
+        for page in range(self.max_list_pages):
             got = self.get("activity/", {"type": "upload", "limit": 100, "offset": page * 100, "ordering": "-created"})
             rows = self.rows(got)
             out.extend(rows)
             oldest = parse_ts(rows[-1].get("created")) if rows else None
             if not rows or (oldest and oldest < start) or len(out) >= int((got or {}).get("count") or 0):
-                break
+                return out
+        self._capped("uploads")
         return out
 
     def deals(self) -> list[dict]:
         out = []
-        for page in range(20):
+        for page in range(self.max_list_pages):
             got = self.get("deal/", {"limit": 200, "offset": page * 200})
             rows = self.rows(got)
             out.extend(rows)
             if not rows or len(out) >= int((got or {}).get("count") or 0):
-                break
+                return out
+        self._capped("deals")
         return out
+
+    def _capped(self, label: str) -> None:
+        self.incomplete.add(label)
+        self.errors.append(f"{label}: stopped after {self.max_list_pages} pages; the total shown is a minimum")
 
     def boards(self) -> list[dict]:
         out = []
@@ -971,6 +992,7 @@ class Puller:
         try:
             return fn()
         except CRMError as e:
+            self.failed.add(label)
             self.errors.append(f"{label}: {str(e)[:160]}")
             return default
 
@@ -1016,18 +1038,18 @@ def contact(t: dict) -> dict:
             "dialed_and_contacted": len(t["reached"] & t["records"]), "records_worked": len(t["worked"])}
 
 
-ACTIVITY = ("dials", "conversations", "leads", "offers", "contracts", "tasks_done", "sms_sent", "records_moved")
-
-
 def who_label(who: str, res: dict, roster: dict) -> str:
     r = roster.get(who) or {}
     name = r.get("name") or res["names"].get(who, who)
     return f"{name} ({r['role']})" if r.get("role") else name
 
 
-PERSON_FIELDS = (("conversations", "convo"), ("correct_numbers", "correct #", "correct #s"), ("leads", "lead"),
+# One list decides who did work, what their team line shows and what the model sees.
+PERSON_FIELDS = (("conversations", "convo"), ("inbound_answered", "inbound call answered", "inbound calls answered"),
+                 ("correct_numbers", "correct #", "correct #s"), ("leads", "lead"),
                  ("records_moved", "record moved", "records moved"), ("offers", "offer"), ("contracts", "contract"),
-                 ("tasks_done", "task"))
+                 ("sms_sent", "text sent", "texts sent"), ("tasks_done", "task"))
+ACTIVITY = ("dials", *(f for f, *_ in PERSON_FIELDS))
 
 
 def person_line(name: str, c: dict, floor: int) -> str:
@@ -1049,19 +1071,29 @@ GLANCE = (("dials", "dial", ""), ("conversations", "convo", ""), ("correct_numbe
 COMPARE_FUNNEL = {"unqualified", "qualified", "not_interested"}
 
 
-def render_section(res: dict, uploads: dict, deals: dict, cfg: dict, *, title: str, roster: dict,
-                   compare: dict | None = None, compare_uploads: dict | None = None) -> list[str]:
+def render_section(res: dict, uploads: dict | None, deals: dict | None, cfg: dict, *, title: str, roster: dict | None,
+                   compare: dict | None = None, compare_uploads: dict | None = None,
+                   complete: bool = True) -> list[str]:
+    """uploads, deals or roster None = that read failed: say unavailable, never zero.
+    complete False = the period's activity log was cut off: no deltas, idle lists or below-floor flags."""
     t, bench = res["totals"], cfg["benchmarks"]
+    if not complete:
+        compare = None
     ct = compare["totals"] if compare else {}
     lines = [title]
     glance = [num(t[k], *words) + delta(t[k], ct.get(k) if compare else None) for k, *words in GLANCE]
-    glance.append(num(uploads["new"], "record") + " uploaded"
-                  + delta(uploads["new"], compare_uploads["new"] if compare_uploads else None))
+    if uploads is None:
+        glance.append("uploads unavailable")
+    else:
+        glance.append(num(uploads["new"], "record") + " uploaded"
+                      + delta(uploads["new"], compare_uploads["new"] if compare_uploads else None))
     lines.append(" · ".join(glance))
     lines.append("")
 
     lines.append("MARKETING IN")
-    if uploads["files"]:
+    if uploads is None:
+        lines.append("- Records uploaded: unavailable (the upload read failed)")
+    elif uploads["files"]:
         src = " · ".join(f"{k} {v:,}" for k, v in uploads["by_source"].items())
         lines.append(f"- Records uploaded: {uploads['new']:,} new · {uploads['updated']:,} updated · "
                      f"{uploads['duplicated'] + uploads['skipped']:,} skipped ({num(uploads['files'], 'upload')}: {src})")
@@ -1071,6 +1103,8 @@ def render_section(res: dict, uploads: dict, deals: dict, cfg: dict, *, title: s
             lines.append(f"- Still processing: {uploads['in_progress']} upload(s)")
     else:
         lines.append("- Records uploaded: 0")
+    if uploads is not None and uploads.get("complete") is False:
+        lines.append("- Uploads: not every page was read, so these are at least the totals shown")
     lines.append(f"- Texts: {t['sms_sent']:,} out · {t['sms_received']:,} in")
     lines.append("")
 
@@ -1078,11 +1112,15 @@ def render_section(res: dict, uploads: dict, deals: dict, cfg: dict, *, title: s
     if t["dials"] or t["inbound_answered"] or t["inbound_missed"]:
         lines.append(f"- Dials {t['dials']:,} · answered {t['answered']:,} ({pct(t['answered'], t['dials'])}) · "
                      f"convos 60s+ {t['conversations']:,} · 2 min+ {t['meaningful_conversations']:,}")
-        lines.append(f"- Correct numbers {t['correct_numbers']:,} ({pct(t['correct_numbers'], t['dials'])} of dials) · "
+        from_dials = (res.get("phones") or {}).get("correct_from_dials", 0)
+        lines.append(f"- Correct numbers {t['correct_numbers']:,} ({from_dials:,} from dials, "
+                     f"{pct(from_dials, t['dials'])} of dials) · "
                      f"wrong {t['wrong_numbers']:,} · dead {t['dead_numbers']:,} · DNC {t['dnc_numbers']:,}")
         lines.append(f"- Talk time {fmt_hms(t['talk_seconds'])} · inbound {t['inbound_answered']} answered, "
                      f"{t['inbound_missed']} missed")
         lines += phone_lines(res.get("phones"))
+    elif not complete:
+        lines.append("- The activity log was cut off, so there are no call totals to report.")
     else:
         lines.append("- No calls logged in DataSift. Either nobody dialed or the dialer isn't logging to DataSift.")
     lines.append("")
@@ -1102,15 +1140,22 @@ def render_section(res: dict, uploads: dict, deals: dict, cfg: dict, *, title: s
     lines.append(f"- Sent to acquisitions {t['to_acquisitions']} · appointments {t['appointments']}{send_back}")
     lines.append(f"- Offers made {t['offers']} · accepted {t['offers_accepted']} · rejected {t['offers_rejected']}")
     lines.append(f"- Under contract {t['contracts']} · closed {t['closed']} · fell through {t['fell_through']}")
-    if deals["logged"]:
-        lines.append(f"- Deals logged {deals['logged']} (" + ", ".join(f"{k} {v}" for k, v in deals["by_type"].items()) + ")")
+    if deals is None:
+        lines.append("- Deals logged: unavailable (the deal read failed)")
+    elif deals["logged"]:
+        at_least = "at least " if deals.get("complete") is False else ""
+        lines.append(f"- Deals logged {at_least}{deals['logged']} ("
+                     + ", ".join(f"{k} {v}" for k, v in deals["by_type"].items()) + ")")
+    elif deals.get("complete") is False:
+        lines.append("- Deals logged: not every page was read")
     lines.append(f"- Tasks completed {t['tasks_done']} · went overdue {t['tasks_overdue']}")
     lines.append("")
 
     people = [(who, c) for who, c in res["people"].items() if who not in (UNATTRIBUTED, AUTOMATION)
               and any(c[f] for f in ACTIVITY)]
-    floor = bench["dials_floor_per_caller"] * workdays(res["window"])
-    idle = idle_names(res, roster, cfg) if workdays(res["window"]) else []
+    floor = bench["dials_floor_per_caller"] * workdays(res["window"]) if complete else 0
+    idle = idle_names(res, roster, cfg) if complete and roster is not None and workdays(res["window"]) else []
+    roster = roster or {}
     auto = res["people"].get(AUTOMATION)
     auto_bits = [num(auto[f], *w) for f, *w in PERSON_FIELDS if auto[f]] if auto else []
     if people or idle or auto_bits:
@@ -1137,7 +1182,8 @@ def render_section(res: dict, uploads: dict, deals: dict, cfg: dict, *, title: s
             lines.append(f"- Records contacted: {reach['records_contacted']:,} · "
                          f"moved to a sales status: {reach['records_worked']:,}")
         if t["dials"]:
-            dpc = f"{t['dials'] / t['correct_numbers']:.1f}" if t["correct_numbers"] else "n/a"
+            from_dials = (res.get("phones") or {}).get("correct_from_dials", 0)
+            dpc = f"{t['dials'] / from_dials:.1f}" if from_dials else "n/a"
             dpl = f"{t['dials'] / t['leads']:.0f}" if t["leads"] else "n/a"
             lines.append(f"- Dials per correct number: {dpc} (phone-scored ~{bench['dials_per_correct_scored']}, "
                          f"blind ~{bench['dials_per_correct_blind']}) · dials per new lead: {dpl}")
@@ -1170,6 +1216,8 @@ def phone_lines(ph: dict | None) -> list[str]:
         lines.append(f"- Not sorted: {num(ph['unread']['dials'], 'dial')} (the number's status couldn't be read)")
     if ph.get("by_dept"):
         lines.append("- By department: " + " · ".join(f"{k} {v:,}" for k, v in ph["by_dept"].items()))
+    elif ph.get("by_dept") is None and (ph["first"]["dials"] or ph["followup"]["dials"] or ph["unread"]["dials"]):
+        lines.append("- By department: unavailable (board ownership couldn't be read)")
     if ph.get("attempts"):
         bits = [f"{a['label']}: {a['prospects']} prospects, {a['dials']} dials, {a['correct']} correct"
                 for a in ph["attempts"]]
@@ -1215,9 +1263,11 @@ def render_trend(res: dict) -> list[str]:
     return lines
 
 
-def render_pipeline(snap: list[dict], usage: dict) -> list[str]:
+def render_pipeline(snap: list[dict] | None, usage: dict) -> list[str]:
     lines = ["PIPELINE RIGHT NOW"]
-    for b in snap:
+    if snap is None:
+        lines.append("- Board snapshot unavailable (the board read failed)")
+    for b in snap or []:
         detail = " · ".join(f"{p['title'].split(' (')[0]} {p['count']}" for p in b["phases"])
         lines.append(f"- {b['board']}: {b['open']}" + (f" ({detail})" if detail else ""))
     if usage.get("allowance_left") is not None:
@@ -1243,6 +1293,7 @@ def render(result: dict, cfg: dict) -> str:
         vs = " · vs the week before" if window["label"] == "last_week" else f" · vs {window_title(compare['window'])}"
     lines += render_section(result["main"], result["uploads"], result["deals"], cfg, roster=result["roster"],
                             compare=compare, compare_uploads=result.get("compare_uploads"),
+                            complete=result.get("complete", True),
                             title=f"{HEADINGS.get(window['label'], 'PERIOD')} ({window_title(window)}){vs}")
     if window["from"] != window["to"]:
         lines += render_trend(result["main"])
@@ -1252,17 +1303,19 @@ def render(result: dict, cfg: dict) -> str:
     return "\n".join(lines).strip()
 
 
-def callouts_for(res: dict, cfg: dict, truncated: bool, uploads: dict) -> list[str]:
+def callouts_for(res: dict, cfg: dict, truncated: bool, uploads: dict | None) -> list[str]:
     t, out = res["totals"], []
     if truncated:
         out.append("The activity log was too long to read in full. Totals below are low.")
-    if not t["dials"] and res["window"]["label"] in ("yesterday", "today"):
-        out.append("No calls logged in DataSift for this period.")
-    if t["dials"] >= cfg["benchmarks"]["dials_floor_per_caller"] and not t["leads"]:
+    if not truncated and not t["dials"] and res["window"]["label"] in ("yesterday", "today"):
+        any_calls = t["inbound_answered"] or t["inbound_missed"]
+        out.append("No outbound dials logged in DataSift for this period." if any_calls
+                   else "No calls logged in DataSift for this period.")
+    if not truncated and t["dials"] >= cfg["benchmarks"]["dials_floor_per_caller"] and not t["leads"]:
         out.append(f"{t['dials']} dials and no new leads.")
     if t["tasks_overdue"]:
         out.append(f"{t['tasks_overdue']} tasks went overdue.")
-    if uploads["in_progress"]:
+    if uploads and uploads["in_progress"]:
         out.append(f"{uploads['in_progress']} upload(s) still processing.")
     return out
 
@@ -1272,8 +1325,7 @@ def team_payload(res: dict, roster: dict) -> list[dict]:
     for who, c in res["people"].items():
         if who in (UNATTRIBUTED, AUTOMATION) or not any(c[f] for f in ACTIVITY):
             continue
-        rows.append({"name": who_label(who, res, roster), **{f: c[f] for f in
-                     ("dials", "conversations", "correct_numbers", "leads", "offers", "contracts", "tasks_done")}})
+        rows.append({"name": who_label(who, res, roster), **{f: c[f] for f in ACTIVITY}})
     rows.sort(key=lambda r: (-r["dials"], -r["tasks_done"]))
     return rows[:10]
 
@@ -1301,23 +1353,29 @@ def run_report(*, config: dict | None = None, period: str = "", day_from: str = 
     tz = ZoneInfo(cfg["timezone"])
     main_w, cmp_w = resolve_windows(cfg, period=period, day_from=day_from, day_to=day_to, weekly=weekly, now=now)
     p = puller or Puller()
+    p.max_list_pages = int(cfg.get("max_list_pages") or 100)
     overrides = {norm(k): v for k, v in (cfg.get("phase_roles") or {}).items()}
     pages = int(cfg.get("max_log_pages") or 600)
     m_start, m_end = utc_bounds(main_w, tz)
 
     statuses = p.safe("statuses", lambda: [s.get("title") or "" for s in p.rows(p.get("status/", {"limit": 200}))], [])
     leads = lead_status_set(statuses, cfg.get("lead_statuses") or [])
-    boards = p.safe("boards", p.boards, [])
-    roster = roster_of(p.safe("team", p.users, []))
+    boards = p.safe("boards", p.boards, None)
+    boards_ok = boards is not None
+    boards = boards or []
+    team_rows = p.safe("team", p.users, None)
+    roster = roster_of(team_rows) if team_rows is not None else None
     columns = {str(c["uuid"]): (b["title"], c.get("title") or "") for b in boards for c in b["columns"]}
 
     def read_log(start: datetime, end: datetime) -> tuple[list[dict], bool]:
+        # A call's answer can land up to ANSWER_JOIN after the dial, across the window edge.
+        start, end = start - ANSWER_JOIN, end + ANSWER_JOIN
         rows, cut = p.log(start, end, pages)
         statuses_rows, status_cut = p.log(start, end, pages, types=STATUS_TYPES, include_property=True)
         return rows + statuses_rows, cut or status_cut
 
     events, truncated = read_log(m_start, m_end)
-    deals_raw = p.safe("deals", p.deals, [])
+    deals_raw = p.safe("deals", p.deals, None)
     usage = p.safe("usage", lambda: p.account.usage_left(), {}) or {}
 
     main = count(events, main_w, tz, cfg, lead_statuses=leads, columns=columns)
@@ -1328,33 +1386,55 @@ def run_report(*, config: dict | None = None, period: str = "", day_from: str = 
     to_read = list(dict.fromkeys(unread + dialed))
     cap = int(cfg.get("max_phone_lookups") or 0)
     phone_now, owner_attempts, exhausted = p.owner_details(to_read[:cap]) if (to_read and cap) else ({}, {}, set())
-    owner_dept = p.safe("board_owners", lambda: p.board_owners(boards, overrides), {}) if dialed else {}
-    if to_read or owner_dept:
+    if not dialed:
+        owner_dept = {}
+    elif boards_ok:
+        owner_dept = p.safe("board_owners", lambda: p.board_owners(boards, overrides), None)
+    else:
+        owner_dept = None
+    if to_read:
         main = count(events, main_w, tz, cfg, lead_statuses=leads, columns=columns,
                      phone_now=phone_now, owner_dept=owner_dept, owner_attempts=owner_attempts,
                      exhausted_owners=exhausted)
+    deals = None
+    if deals_raw is not None:
+        deals = {**summarize_deals(deals_raw, m_start, m_end), "complete": "deals" not in p.incomplete}
     result: dict[str, Any] = {
         "main": main,
-        "deals": summarize_deals(deals_raw, m_start, m_end),
-        "snapshot": snapshot(boards, overrides),
+        "deals": deals,
+        "snapshot": snapshot(boards, overrides) if boards_ok else None,
         "usage": {k: usage.get(k) for k in ("usage", "limit", "allowance_left") if k in usage},
         "roster": roster,
+        "complete": not truncated,
         "api_errors": p.errors,
     }
+    upload_from = m_start
+    cmp_ok = False
     if cmp_w:
         c_start, c_end = utc_bounds(cmp_w, tz)
-        cmp_events, cmp_truncated = read_log(c_start, c_end)
-        if cmp_truncated:
-            p.errors.append("the comparison period's log was too long to read in full; its +/- numbers are left out")
+        upload_from = c_start
+        if truncated:
+            p.errors.append("this period's log was cut off, so it isn't compared with the period before")
+            cmp_ok = True  # upload deltas don't depend on the log
         else:
-            result["compare"] = count(cmp_events, cmp_w, tz, cfg, lead_statuses=leads, columns=columns)
-        uploads_raw = p.safe("uploads", lambda: p.uploads(c_start), [])
-        result["compare_uploads"] = summarize_uploads(uploads_raw, c_start, c_end) if "compare" in result else None
-    else:
-        uploads_raw = p.safe("uploads", lambda: p.uploads(m_start), [])
-    result["uploads"] = summarize_uploads(uploads_raw, m_start, m_end)
+            cmp_events, cmp_truncated = read_log(c_start, c_end)
+            if cmp_truncated:
+                p.errors.append("the comparison period's log was too long to read in full; its +/- numbers are left out")
+            else:
+                result["compare"] = count(cmp_events, cmp_w, tz, cfg, lead_statuses=leads, columns=columns)
+                cmp_ok = True
+    uploads_raw = p.safe("uploads", lambda: p.uploads(upload_from), None)
+    result["uploads"] = None
+    if uploads_raw is not None:
+        result["uploads"] = {**summarize_uploads(uploads_raw, m_start, m_end), "complete": "uploads" not in p.incomplete}
+        if cmp_w and cmp_ok:
+            result["compare_uploads"] = summarize_uploads(uploads_raw, c_start, c_end)
     result["callouts"] = callouts_for(main, cfg, truncated, result["uploads"])
     dashboard = render(result, cfg)
+    known_roster = roster or {}
+    nothing_logged = None
+    if not truncated and roster is not None:
+        nothing_logged = idle_names(main, roster, cfg) if workdays(main_w) else []
 
     out = {
         "ok": True,
@@ -1363,13 +1443,15 @@ def run_report(*, config: dict | None = None, period: str = "", day_from: str = 
         "run_at": datetime.now(tz).strftime("%Y-%m-%d %H:%M %Z"),
         "period": main_w,
         "totals": public_totals(main["totals"]),
-        "uploads": result["uploads"],
-        "deals": result["deals"],
-        "team": team_payload(main, roster),
-        "nothing_logged": idle_names(main, roster, cfg) if workdays(main_w) else [],
-        "dial_floor": cfg["benchmarks"]["dials_floor_per_caller"] * workdays(main_w),
+        "complete": not truncated,
+        "unavailable": sorted(p.failed),
+        "uploads": result["uploads"] if result["uploads"] is not None else {"available": False},
+        "deals": result["deals"] if result["deals"] is not None else {"available": False},
+        "team": team_payload(main, known_roster),
+        "nothing_logged": nothing_logged,
+        "dial_floor": None if truncated else cfg["benchmarks"]["dials_floor_per_caller"] * workdays(main_w),
         "phones": {k: v for k, v in main["phones"].items() if k not in ("unread_owners", "dialed_owners")},
-        "pipeline": result["snapshot"],
+        "pipeline": result["snapshot"] if result["snapshot"] is not None else {"available": False},
         "usage": result["usage"],
         "callouts": result["callouts"],
         "api_errors": p.errors,

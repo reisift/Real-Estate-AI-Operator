@@ -414,10 +414,23 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             for row in possible:
                 _cancel(tx, row)
             long_jobs = batch.cancel(tx, agent=target, channel=channel)
+            # Waits on the queue lock, so a drain that was moving an item to the bus has finished.
             deferred = rate_queue.cancel(tx, conversation_id=scope, agent=target)
+            stopped = {str(r["id"]) for r in possible}
+            retries = [r for r in tx.conversation(scope)
+                       if r.get("source") == "rate_queue" and r["status"] in bus.OPEN and r["status"] != "sending"
+                       and not (r.get("result") or {}).get("sent") and r["target_agent"] == target
+                       and r["payload"].get("practice_id") == payload.get("practice_id") and str(r["id"]) not in stopped]
+            for row in retries:
+                _cancel(tx, row)
+            from . import jobs
+
+            withdrawn = jobs.withdraw_previews({"conversation_id": scope, "operator_id": operator,
+                                                "channel_id": channel}, tx=tx)
             payload["direct_reply"] = (
                 "Stopped and cleared. Ready for the next thing."
-                if possible or long_jobs or deferred else "Nothing is running or queued. Ready for the next thing."
+                if possible or long_jobs or deferred or retries or withdrawn
+                else "Nothing is running or queued. Ready for the next thing."
             )
             possible = []
             assignment = None

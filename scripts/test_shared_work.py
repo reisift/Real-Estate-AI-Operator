@@ -23,6 +23,7 @@ with patch("dotenv.load_dotenv", return_value=False):
     from app.channels import Room
     from app.registry import load_agents
     from scripts import test_objectives as example
+import starter_team  # noqa: E402
 
 TEAM = Room("team", "general", ("atlas", "roma", "diggs", "reed", "quinn"))
 PRIVATE = Room("agent", "atlas", ("atlas",))
@@ -48,6 +49,10 @@ def ask_specialist(teammate, tool, **inputs):
         "input": {"teammate": teammate, "request": f"Check {ADDRESS}", "inputs": inputs,
                   "tool": tool, "expected": "Source, value and any gaps."},
     }
+
+
+def setUpModule():
+    starter_team.use()
 
 
 class Replay:
@@ -1055,6 +1060,80 @@ class InMemory(Replay, unittest.TestCase):
         self.enterContext(patch.multiple(bus, _mem_tasks=[], _mem_events=[]))
         self.enterContext(patch.object(state, "_mem", {}))
         self.setup_replay()
+
+    def test_cancel_in_chat_withdraws_a_pending_write_approval(self):
+        from app import conversation, jobs
+        scope = conversation.scope_id("discord", CHANNEL, None, "op")
+        preview = {"operator_id": "op", "conversation_id": scope, "channel_id": CHANNEL, "task_id": "t1"}
+        args = {"action": "rename", "tag": "Hot Leads", "new_title": "X"}
+        jobs.record_preview(preview, "account_tags", args,
+                            json.dumps({"ok": True, "result": {"commit": False, "method": "PATCH", "path": "/x/"}}))
+        stop, = self.send("cancel all tasks")
+        self.assertEqual(stop["payload"]["direct_reply"], "Stopped and cleared. Ready for the next thing.")
+        denied = jobs.check_write_approval({**preview, "task_id": "t2", "text": "yes"}, "yes", "account_tags",
+                                           {**args, "commit": True})
+        self.assertTrue(denied)
+
+    def test_cancel_stops_rate_queue_retries_in_either_order(self):
+        from app import rate_queue
+
+        class Budget:
+            def __init__(self, gate=None, paused=None):
+                self.gate, self.paused = gate, paused
+
+            def status(self, group="api", now=None):
+                if self.paused:
+                    self.paused.set()
+                    self.gate.wait(5)
+                return {"remaining_hour": 100}
+
+        def defer(operator, thread, assignment):
+            conv = conversation.scope_id("discord", CHANNEL, thread, operator)
+            rate_queue.enqueue({"target_agent": "atlas", "conversation_id": conv, "slack_channel": CHANNEL,
+                                "payload": {"text": f"Get property details {uuid.uuid4().hex[:6]}",
+                                            "assignment": assignment, "channel_id": CHANNEL,
+                                            "operator_id": operator}})
+            return conv
+
+        def retries(conv):
+            with bus.transaction() as tx:
+                return [r for r in tx.rows() if r.get("source") == "rate_queue" and r.get("conversation_id") == conv]
+
+        for assignment in (False, True):
+            for order in ("drain_first", "cancel_first"):
+                with self.subTest(assignment=assignment, order=order):
+                    bus._mem_tasks.clear()
+                    state._mem.clear()
+                    mine = defer("op", None, assignment)
+                    other_op = defer("op2", None, assignment)
+                    other_thread = defer("op", "thread-9", assignment)
+                    if order == "drain_first":
+                        gate, paused = threading.Event(), threading.Event()
+                        drainer = threading.Thread(target=rate_queue.drain, kwargs={"budget": Budget(gate, paused)})
+                        drainer.start()
+                        self.assertTrue(paused.wait(5))
+                        replies = []
+                        canceler = threading.Thread(
+                            target=lambda out=replies: out.extend(self.send("cancel all tasks")))
+                        canceler.start()
+                        gate.set()
+                        drainer.join(5)
+                        canceler.join(5)
+                        stop, = replies
+                    else:
+                        stop, = self.send("cancel all tasks")
+                        rate_queue.drain(budget=Budget())
+                    self.assertEqual(stop["payload"]["direct_reply"], "Stopped and cleared. Ready for the next thing.")
+                    self.assertTrue(all(r["status"] == "superseded" for r in retries(mine)))
+                    claimed = []
+                    while (task := bus.claim("atlas", "offline")) is not None:
+                        claimed.append(task)
+                    ids = {str(t["id"]) for t in claimed}
+                    self.assertFalse(ids & {str(r["id"]) for r in retries(mine)})
+                    survivors = {c for c in (other_op, other_thread)
+                                 if any(str(r["id"]) in ids for r in retries(c))
+                                 or any(i["conversation_id"] == c for i in rate_queue.list_queue())}
+                    self.assertEqual(survivors, {other_op, other_thread})
 
     def test_two_questions_during_job_one_answer_per_intent_voice_and_text(self):
         answers = ["Six months.", "Wake County.", "319 records."]
