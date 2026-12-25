@@ -4,8 +4,8 @@ Every request carries your DataSift Open API key in the header
 "Authorization: Api-Key <key>". An account admin creates the key in DataSift
 (developers.datasift.ai explains it), and it never expires.
 
-The key is read from the REISIFT_API_KEY environment variable, or from a .env
-file holding REISIFT_API_KEY=<your key> in the folder you run from or next to
+The key is read from the DATASIFT_API_KEY environment variable, or from a .env
+file holding DATASIFT_API_KEY=<your key> in the folder you run from or next to
 this script.
 
 DataSift allows 120 requests a minute per account, shared by every tool on it,
@@ -38,8 +38,8 @@ class ApiError(RuntimeError):
 
 
 def api_key() -> str:
-    """The Open API key from REISIFT_API_KEY, else from a .env file. Raises SystemExit when absent."""
-    key = os.environ.get("REISIFT_API_KEY", "").strip()
+    """The Open API key from DATASIFT_API_KEY, else from a .env file. Raises SystemExit when absent."""
+    key = os.environ.get("DATASIFT_API_KEY", "").strip()
     if key:
         return key
     for f in (Path.cwd() / ".env", Path(__file__).resolve().parent / ".env"):
@@ -47,9 +47,9 @@ def api_key() -> str:
             continue
         for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
             k, _, v = line.partition("=")
-            if k.strip() == "REISIFT_API_KEY" and v.strip():
+            if k.strip() == "DATASIFT_API_KEY" and v.strip():
                 return v.strip().strip('"').strip("'")
-    raise SystemExit("No API key. Set REISIFT_API_KEY to your DataSift Open API key. "
+    raise SystemExit("No API key. Set DATASIFT_API_KEY to your DataSift Open API key. "
                      "An account admin creates it in DataSift (developers.datasift.ai explains it).")
 
 
@@ -81,7 +81,7 @@ class DataSiftApi:
             except urllib.error.HTTPError as e:
                 text = (e.read() or b"").decode("utf-8", "replace")
                 if e.code == 401:
-                    raise SystemExit("The API key was refused (HTTP 401). Check REISIFT_API_KEY: it must "
+                    raise SystemExit("The API key was refused (HTTP 401). Check DATASIFT_API_KEY: it must "
                                      "be your DataSift Open API key.") from None
                 if e.code == 429 and attempt < tries - 1:
                     m = re.search(r"available in (\d+)", text, re.I)

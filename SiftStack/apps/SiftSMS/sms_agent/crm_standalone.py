@@ -207,10 +207,10 @@ class StandaloneCRM:
 
 
 def from_env() -> Optional[StandaloneCRM]:
-    """Build a client from REISIFT_API_KEY, or None when it is not configured."""
+    """Build a client from DATASIFT_API_KEY, or None when it is not configured."""
     from . import config  # also loads .env
 
-    key = (config.REISIFT_API_KEY or "").strip()
+    key = (config.DATASIFT_API_KEY or "").strip()
     if not key:
         return None
     try:
@@ -224,7 +224,7 @@ def check() -> tuple[bool, str]:
     """Probe the key without writing anything."""
     client = from_env()
     if client is None:
-        return False, "REISIFT_API_KEY not set"
+        return False, "DATASIFT_API_KEY not set"
     try:
         client._request("/api/internal/property/", params={"limit": 1})
     except StandaloneCRMError as exc:

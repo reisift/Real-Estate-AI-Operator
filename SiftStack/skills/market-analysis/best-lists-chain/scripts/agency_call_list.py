@@ -8,7 +8,7 @@ agency scrubs the DNC registry and litigators itself. A number comes off only fo
 should not dial go to Held out with the reason: owner do not call or opted out, a company, trust or nameless owner
 of record, a live lead, upside down, a lot with no house. The rules are in agency_rules.py.
 
-The whole chain, on your own account (REISIFT_API_KEY in .env):
+The whole chain, on your own account (DATASIFT_API_KEY in .env):
 
   python skills/market-analysis/best-lists-chain/scripts/ai_pools.py --county "Knox, TN" --pool investor:20000 --name knox
   python skills/market-analysis/best-lists-chain/scripts/pull_by_ids.py --ids output/ai_pools/knox/investor.json --list "Knox - Investor AI 20K"   # dry
@@ -340,7 +340,7 @@ def main() -> int:
     ap.add_argument("--list", dest="list_name", required=True, help="the DataSift list the pool was pulled onto")
     ap.add_argument("--about", default="", help="one sentence for the Read me: what the pool is, its buy box")
     ap.add_argument("--target", default="", help="staff only: an allowlisted account by a pasted token (see pull_by_ids)")
-    ap.add_argument("--key-env", default="", help="env var holding another account's Open API key (default: REISIFT_API_KEY)")
+    ap.add_argument("--key-env", default="", help="env var holding another account's Open API key (default: DATASIFT_API_KEY)")
     ap.add_argument("--expect-email", default="")
     ap.add_argument("--phase", required=True, choices=["harvest", "export", "all"])
     ap.add_argument("--gap", type=float, default=0.3, help="harvest: minimum seconds between record reads")

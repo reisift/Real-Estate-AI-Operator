@@ -317,7 +317,7 @@ def _command_and_env(check) -> None:
     check(env["HOME"] == env["TMPDIR"] == "/tmp/sbx/7-1/work" and env["PATH"] == "/usr/local/bin:/usr/bin:/bin"
           and env["LANG"] == "C.UTF-8" and env["MPLBACKEND"] == "Agg" and env["PYTHONIOENCODING"] == "utf-8",
           "HOME and TMPDIR are the work folder, and PATH, LANG, PYTHONIOENCODING and MPLBACKEND are fixed values")
-    keys = {"REISIFT_API_KEY": "ds-invented-key-0001", "ANTHROPIC_API_KEY": "sk-invented-key-0002",
+    keys = {"DATASIFT_API_KEY": "ds-invented-key-0001", "ANTHROPIC_API_KEY": "sk-invented-key-0002",
             "SLACK_BOT_TOKEN": "xoxb-invented-key-0003"}
     with _env(**keys):
         env2 = sb.child_env("/w")

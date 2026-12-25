@@ -38,7 +38,7 @@ a living heir has a confirmed number and the heir report is on the record, and R
   `skills/research/deep-prospecting/scripts/`. Every key goes in `.env` at the SiftStack root.
   Install the packages once:
   `pip install -r requirements.txt`.
-- **Your DataSift Open API key** as `REISIFT_API_KEY` in `.env`. An account admin makes it in DataSift
+- **Your DataSift Open API key** as `DATASIFT_API_KEY` in `.env`. An account admin makes it in DataSift
   (developers.datasift.ai explains it). Every DataSift read and write here uses it and nothing else.
 - **Claude Code**, installed and signed in (run `claude` once). The research runs on your own plan.
 - **Estates to work.** `first-to-market-chain` feeds probate notices and its death holds (status Deep Prospecting,
@@ -54,7 +54,7 @@ a living heir has a confirmed number and the heir report is on the record, and R
 
 | Key or account | What it does here | Cost |
 |---|---|---|
-| `REISIFT_API_KEY` | every DataSift read and write | comes with DataSift; a pulled-in record uses your record allowance |
+| `DATASIFT_API_KEY` | every DataSift read and write | comes with DataSift; a pulled-in record uses your record allowance |
 | `SMARTSKIP_EMAIL`, `SMARTSKIP_PASSWORD` (your SmartSkip account) | relatives and their phones in one batch | $0.15 a hit; billed to the card on file, not the wallet |
 | `TRESTLE_API_KEY` | dial tiers, and Real Contact (whose number it is) | about $0.015 a number; about $0.03 a Real Contact check |
 | `TRACERFY_API_KEY` | phones for a named signer SmartSkip left without a live one | about $0.02 a record |

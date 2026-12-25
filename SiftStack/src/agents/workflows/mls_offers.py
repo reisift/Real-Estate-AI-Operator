@@ -87,9 +87,9 @@ class _BudgetedSiftMap:
 
     def __init__(self):
         from siftmap_standalone import SiftMapClient  # noqa: PLC0415
-        key = (os.environ.get("REISIFT_API_KEY") or "").strip()
+        key = (os.environ.get("DATASIFT_API_KEY") or "").strip()
         if not key:
-            raise RuntimeError("REISIFT_API_KEY is not set on this box, so SiftMap cannot be read")
+            raise RuntimeError("DATASIFT_API_KEY is not set on this box, so SiftMap cannot be read")
 
         class Budgeted(SiftMapClient):
             def _request(self, path, method="GET", body=None, auth=True, timeout=40.0):

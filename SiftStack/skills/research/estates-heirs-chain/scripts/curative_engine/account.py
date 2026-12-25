@@ -32,9 +32,9 @@ def crm_client(gap: float | None = None):
     """The autopilot's DataSift client on the Open API key and nothing else (no password, no login token)."""
     import datasift_api_upload as up
     from agents.autopilot.crm import CRM
-    key = (up.env().get("REISIFT_API_KEY") or "").strip()
+    key = (up.env().get("DATASIFT_API_KEY") or "").strip()
     if not key:
-        raise SystemExit("REISIFT_API_KEY is not set: put your DataSift Open API key in .env at the repo root "
+        raise SystemExit("DATASIFT_API_KEY is not set: put your DataSift Open API key in .env at the repo root "
                          "(DataSift: Settings, then API). This tool uses the key and nothing else.")
     pinned = os.environ.get("AUTOPILOT_API_GAP_S")
     return CRM(api=up.Api(api_key=key), min_gap=float(pinned) if pinned else gap)
@@ -43,7 +43,7 @@ def crm_client(gap: float | None = None):
 def siftmap_client():
     import datasift_api_upload as up
     from siftmap_standalone import SiftMapClient
-    key = (up.env().get("REISIFT_API_KEY") or "").strip()
+    key = (up.env().get("DATASIFT_API_KEY") or "").strip()
     return SiftMapClient(api_key=key) if key else None
 
 

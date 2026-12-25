@@ -122,12 +122,12 @@ def _accounts() -> dict:
 
 
 def api_key_client(name: str = API_KEY_ACCOUNT) -> tuple[Client, dict]:
-    env = os.environ.get("REISIFT_API_KEY", "").strip()
+    env = os.environ.get("DATASIFT_API_KEY", "").strip()
     if env:
         return Client.from_api_key(env), {"email": "", "account_id": ""}
     acct = _accounts().get(name) or {}
     if not acct.get("api_key"):
-        raise SystemExit("no api_key on account %r in %s (or set REISIFT_API_KEY)" % (name, STORE))
+        raise SystemExit("no api_key on account %r in %s (or set DATASIFT_API_KEY)" % (name, STORE))
     return Client.from_api_key(acct["api_key"]), acct
 
 

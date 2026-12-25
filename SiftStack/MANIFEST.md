@@ -85,4 +85,4 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 
 ## Keys
 
-`python scripts/catalog_doctor.py` reads `.env` and reports which names are set. It never prints a value. Catalog skills that talk to DataSift look for `REISIFT_API_KEY`. The class skills look for `DATASIFT_API_KEY`. Put the same Open API key in both.
+`python scripts/catalog_doctor.py` reads `.env` and reports which names are set. It never prints a value. Every skill that talks to DataSift reads `DATASIFT_API_KEY`.

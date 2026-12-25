@@ -291,7 +291,7 @@ def run(check, tmp) -> None:
     saved_free, saved_notpaid = dict(commands.FREE_DRY_RUN), dict(commands.NOT_PAID)
     env_keys = ("AGENTS_SCRIPT_ROOT", "AGENTS_SCRIPT_TIMEOUT_MIN", "AGENTS_SCRIPT_TOOLS", "AGENTS_SCRIPT_MAX_FILES",
                 "AGENTS_SCRIPT_FILE_MB", "AGENTS_SCRIPT_LOG_MB", "AGENTS_SCRIPT_SLACK_CHARS", "SIFTSTACK_OUTPUT_DIR",
-                "REISIFT_API_KEY", "CMDTEST_API_KEY", "CMDTEST_TRESTLE_API_KEY", "SLACK_CMDTEST_TOKEN")
+                "DATASIFT_API_KEY", "CMDTEST_API_KEY", "CMDTEST_TRESTLE_API_KEY", "SLACK_CMDTEST_TOKEN")
     saved_env = {k: os.environ.get(k) for k in env_keys}
     from . import workflows
     had_line = "run_script" in workflows.REGISTRY
@@ -653,7 +653,7 @@ def _worker(check, commands, config, store, root: Path) -> None:
     runner = _Runner(root)
     run_script.RUNNER = runner
     os.environ["AGENTS_SCRIPT_TIMEOUT_MIN"] = "2"
-    os.environ["REISIFT_API_KEY"] = "rk-0000-cmdtest-not-real"
+    os.environ["DATASIFT_API_KEY"] = "rk-0000-cmdtest-not-real"
     os.environ["CMDTEST_TRESTLE_API_KEY"] = "tr-0000-cmdtest-not-real"
     os.environ["SLACK_CMDTEST_TOKEN"] = "xoxb-0000-cmdtest-not-real"
     os.environ["CMDTEST_API_KEY"] = "sk-0000-cmdtest-not-real-secret"
@@ -672,7 +672,7 @@ def _worker(check, commands, config, store, root: Path) -> None:
               and c["timeout"] == 120.0, "the script runs as a list (no shell) from the repo root, with the time limit setting")
         env = c["env"]
         check("CMDTEST_TRESTLE_API_KEY" not in env and "SLACK_CMDTEST_TOKEN" not in env and env.get("AGENTS_MODE") == "dry"
-              and env.get("SMS_AGENT_DRY_RUN") == "1" and env.get("REISIFT_API_KEY") == "rk-0000-cmdtest-not-real"
+              and env.get("SMS_AGENT_DRY_RUN") == "1" and env.get("DATASIFT_API_KEY") == "rk-0000-cmdtest-not-real"
               and env.get("PYTHONUNBUFFERED") == "1",
               "a run nobody released has no vendor key and no Slack token, runs dry, and keeps the DataSift key")
         tail = res["tail"]

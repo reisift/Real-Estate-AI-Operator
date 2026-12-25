@@ -2,7 +2,7 @@
 # change the skill, then run: python scripts/skill_manifest.py rehab-estimator
 name: rehab-estimator
 category: sales
-version: 03f687479af889c0
+version: 4e4b50a8c3afa733
 summary: 'Estimate rehab costs for investment properties. Live tool runs the FCRE $/sqft matrix (Lipstick $15 /
   Medium $25 / Full Gut $50) with 10% contingency from SiftMap GLA. Trigger for: rehab estimate, rehab cost, renovation
   budget, scope of work, SOW, flip budget, wholetail cost, "how much to fix", repair estimate.'
@@ -73,5 +73,5 @@ resources:
   references/rehab-categories.md: 1b779ec08639d8c4
   references/wholetail-vs-rehab.md: 17574abffbc53b3e
   scripts/generate_rehab_excel.py: e20e21edbd0cb670
-  scripts/rehab.py: 9064fa703a2b04d7
-  SKILL.md: abdbf2e03842c4f9
+  scripts/rehab.py: 772637e6f640c435
+  SKILL.md: c69aaaec8828f9a9

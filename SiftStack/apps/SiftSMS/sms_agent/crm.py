@@ -50,7 +50,7 @@ def client():
     """A CRM client, or None.
 
     Prefers the shared Deal Room CRMClient (richer and better tested). Falls
-    back to the self-contained `crm_standalone` client driven by REISIFT_API_KEY
+    back to the self-contained `crm_standalone` client driven by DATASIFT_API_KEY
     so a cloud box does not need a Deal Room checkout on disk.
 
     Pinning REISIFT_ACCOUNT matters on the shared path: the default
@@ -75,11 +75,11 @@ def client():
 
     standalone = crm_standalone.from_env()
     if standalone is not None:
-        log.info("using the standalone reisift client (REISIFT_API_KEY)")
+        log.info("using the standalone reisift client (DATASIFT_API_KEY)")
         return _budgeted(standalone)
     _UNAVAILABLE = (
         _UNAVAILABLE
-        or "no Deal Room clients and no REISIFT_API_KEY; CRM writes are unavailable"
+        or "no Deal Room clients and no DATASIFT_API_KEY; CRM writes are unavailable"
     )
     return None
 

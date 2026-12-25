@@ -116,7 +116,7 @@ def search_open(*, subject: dict | None = None, address: str = "", client=None, 
                 params: dict | None = None, geocode=None, arv=None) -> dict:
     """One search on the caller's own key. `subject` is a house already known (open_api.subject_from_record);
     otherwise `address` is placed with the Census geocoder and found in SiftMap. `client` is a SiftMap client
-    (siftmap_standalone.SiftMapClient reads REISIFT_API_KEY). Raises SearchFailed when there is no house.
+    (siftmap_standalone.SiftMapClient reads DATASIFT_API_KEY). Raises SearchFailed when there is no house.
     Each buyer carries a guess at what they would pay (open_api.price_guesses), priced against `arv` when
     given, else the house's estimated value."""
     from . import engine, open_api

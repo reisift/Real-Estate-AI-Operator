@@ -37,7 +37,7 @@ person to release.
   `apps/SiftFTM/src/`. Phone tiers are `skills/research/phone-validator/scripts/`.
   Every key goes in `.env` at the SiftStack root. Install the packages once:
   `pip install -r requirements.txt`.
-- **Your DataSift Open API key** as `REISIFT_API_KEY` in `.env`. An account admin makes it in DataSift
+- **Your DataSift Open API key** as `DATASIFT_API_KEY` in `.env`. An account admin makes it in DataSift
   (developers.datasift.ai explains it). Every DataSift read and write in this chain uses it and nothing else.
 - **The account structure.** Run the Account Setup chain first (`account-setup-chain`): the lists, the custom
   fields and the text, call and mail lane presets this chain fills.
@@ -56,7 +56,7 @@ person to release.
 
 | Key or account | What it does here | Cost |
 |---|---|---|
-| `REISIFT_API_KEY` | every DataSift read and write. City, ZIP, and property facts come from DataSift after the row is in the account. Do not add a second address vendor | comes with DataSift; each new record uses your record allowance |
+| `DATASIFT_API_KEY` | every DataSift read and write. City, ZIP, and property facts come from DataSift after the row is in the account. Do not add a second address vendor | comes with DataSift; each new record uses your record allowance |
 | DataSift's own skip trace | the first trace of new records | part of your DataSift plan |
 | `TRESTLE_API_KEY` | dial tiers on every number. One key. There is no free Trestle key | about $0.015 a number |
 | `TRACERFY_API_KEY` | a second phone source | about $0.02 a record |

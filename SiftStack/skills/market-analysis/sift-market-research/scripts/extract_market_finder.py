@@ -9,7 +9,7 @@ Usage:
     python extract_market_finder.py --state TN --county "Knox,Blount"
     python extract_market_finder.py --selftest          (checks the pull on invented data, no network)
 
-Your key: REISIFT_API_KEY, your DataSift Open API key (see datasift_core.py). Every request is a
+Your key: DATASIFT_API_KEY, your DataSift Open API key (see datasift_core.py). Every request is a
 GET, so the pull never changes anything in your account. A county is about 8 requests.
 
 Output: market_finder_<state>_<county>_<stamp>.json in --output-dir (default ./output).

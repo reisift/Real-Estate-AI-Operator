@@ -330,6 +330,21 @@ def check_no_secrets_tracked() -> None:
             problem(f"{path} is committed to git. Remove it (git rm --cached {path}) and rotate every key in it.")
 
 
+def check_one_datasift_key() -> None:
+    """DATASIFT_API_KEY is the only name for the Open API key. The old one is built from two pieces
+    so this file doesn't flag itself."""
+    old = "REISIFT" + "_API_KEY"
+    try:
+        found = subprocess.run(["git", "grep", "-l", "-i", "-F", old], cwd=REPO, capture_output=True, text=True)
+    except OSError:
+        return
+    if found.returncode > 1:
+        # Not a git checkout. check_no_secrets_tracked skips the same way.
+        return
+    for path in found.stdout.splitlines():
+        problem(f"{path} uses {old}. The DataSift key is DATASIFT_API_KEY everywhere.")
+
+
 def check_privacy() -> None:
     """Seller phone numbers reach a model only as their last four digits (app/privacy.py), and
     OpenRouter calls require ZDR routing and deny data collection (app/llm.py)."""
@@ -1347,6 +1362,7 @@ def main() -> int:
     check_channels(agents)
     check_routing()
     check_no_secrets_tracked()
+    check_one_datasift_key()
     check_privacy()
     check_image()
     check_account_helpers()

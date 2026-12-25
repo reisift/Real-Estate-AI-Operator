@@ -40,7 +40,7 @@ report, never a silent omission.
 
 - Python 3.10+ (stdlib only, nothing to install)
 - Your DataSift Open API key for the account you are setting up, as
-  `REISIFT_API_KEY` (or name another variable with `--key-env`). An account
+  `DATASIFT_API_KEY` (or name another variable with `--key-env`). An account
   admin creates it in DataSift (developers.datasift.ai explains it); it never
   expires
 - A blueprint file. The reference one is in `blueprints/`
@@ -49,7 +49,7 @@ report, never a silent omission.
 
 ```bash
 cd scripts
-export REISIFT_API_KEY=...        # your account's Open API key (PowerShell: $env:REISIFT_API_KEY = "...")
+export DATASIFT_API_KEY=...        # your account's Open API key (PowerShell: $env:DATASIFT_API_KEY = "...")
 
 # 1. See what would happen. Nothing is written.
 python clone_account.py --phase plan --blueprint ../blueprints/account_2026-11-23.json --target you@example.com

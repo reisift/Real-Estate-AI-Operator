@@ -121,7 +121,7 @@ class CRM:
             # a different client from the one on Fly: a stage proven here on a login token was not
             # proven on the key. A user's install has only the key, so that is what gets tested.
             from datasift_api_upload import Api, env
-            key = (env().get("REISIFT_API_KEY") or "").strip()
+            key = (env().get("DATASIFT_API_KEY") or "").strip()
             api = Api(api_key=key) if key else Api()
         self.api = api
         self.min_gap = min_gap

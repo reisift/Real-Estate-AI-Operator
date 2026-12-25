@@ -30,7 +30,6 @@ python scripts/catalog_doctor.py
 | `ANTHROPIC_API_KEY` | Sonnet 5.5 for agent chat, voice replies, routing, A/B baseline and skill fallback | From [platform.claude.com](https://platform.claude.com) → API Keys |
 | `OPENROUTER_API_KEY` | A/B-selected written skill replies ([model rules](../reference/models.md)) | Skill results and conversation context can go to OpenRouter and the routed provider. Leave blank for Anthropic-only replies. Required for OpenRouter benchmarks. |
 | `DATASIFT_API_KEY` | Shared account reads and authorized specialist operations | One DataSift Open API key. The application restricts which installed skills may write. |
-| `REISIFT_API_KEY` | Some older skill scripts still read this name | Same Open API key. Put it in both names |
 | `DATABASE_URL` | Cloud task bus | Supabase URI. Omit locally |
 | `MEMORY_BUS` | Local vs cloud bus | `1` locally; Fly sets `0` |
 
@@ -83,7 +82,7 @@ Do not add Smarty, Instantly, ZeroBounce, Ancestry, Dropbox, or a Tennessee noti
 ## DataSift key
 
 1. In DataSift, create or copy an **Open API key**.
-2. Paste it into `.env` after `DATASIFT_API_KEY=` and again after `REISIFT_API_KEY=`.
+2. Paste it into `.env` after `DATASIFT_API_KEY=`.
 3. Cloud: send it to Fly with [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md) step 3.
 4. Docs: [`reference/datasift-api.md`](../reference/datasift-api.md) and https://developers.datasift.ai/
 

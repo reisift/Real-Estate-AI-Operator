@@ -5,7 +5,7 @@
     python skills/sales/deal-desk-dispo-chain/scripts/buyer_search_cli.py --source cluster --dataflik-id 123456789            # staff: the data team's model
     python skills/sales/deal-desk-dispo-chain/scripts/buyer_search_cli.py --source cluster --dataflik-id 123456789 --compat   # its original behavior
 
-Default (--source siftmap): SiftStack's own version on your DataSift Open API key (REISIFT_API_KEY in .env).
+Default (--source siftmap): SiftStack's own version on your DataSift Open API key (DATASIFT_API_KEY in .env).
 It finds the house, reads the investor sales around it from SiftMap, reads up to --reads deeds (150; nearest
 houses like this one first), and scores every buyer with the data team's model. It writes nothing but the
 files you name and its work folder.
@@ -120,8 +120,8 @@ def main(argv=None) -> int:
         if a.source == "siftmap":
             if not a.address:
                 ap.error("give --address (street, city, state and ZIP)")
-            if not os.environ.get("REISIFT_API_KEY"):
-                print("Set REISIFT_API_KEY (your DataSift Open API key) in .env first.")
+            if not os.environ.get("DATASIFT_API_KEY"):
+                print("Set DATASIFT_API_KEY (your DataSift Open API key) in .env first.")
                 return 3
             work = Path(a.work) if a.work else ROOT / "output" / "buyer_search" / _slug(a.address)
             result = client.search_open(address=a.address, work=work, radius_mi=a.radius, months=a.months,

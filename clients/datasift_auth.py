@@ -2,7 +2,7 @@
 datasift_auth.py — DataSift Open API auth for every agent.
 
 Reads the team-wide key from the environment (Fly secret or local .env):
-  DATASIFT_API_KEY   (REISIFT_API_KEY accepted as a legacy alias)
+  DATASIFT_API_KEY
 
 Always confirm auth details at https://developers.datasift.ai/ — the portal wins.
 """
@@ -17,18 +17,15 @@ BASE_URLS = {
     "map": "https://map.reisift.io",
 }
 
-_ENV_API_KEY_NAMES = ("DATASIFT_API_KEY", "REISIFT_API_KEY")
-
 
 class DataSiftAuthError(RuntimeError):
     """Missing API key, or the server rejected it (401)."""
 
 
 def get_api_key() -> str:
-    for name in _ENV_API_KEY_NAMES:
-        value = (os.environ.get(name) or "").strip()
-        if value:
-            return value
+    value = (os.environ.get("DATASIFT_API_KEY") or "").strip()
+    if value:
+        return value
     raise DataSiftAuthError(
         "DATASIFT_API_KEY is not set. Add it to .env (local) or Fly secrets."
     )

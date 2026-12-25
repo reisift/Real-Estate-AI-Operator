@@ -226,7 +226,7 @@ class KeyReads:
     `call(path, method, body, headers)` is the same signature the agents'
     budgeted client (agents.autopilot.crm.CRM) exposes, so the brain hands its
     own client in and every read counts against the shared request budget.
-    The command line builds this one from REISIFT_API_KEY.
+    The command line builds this one from DATASIFT_API_KEY.
     """
 
     def __init__(self, client=None):

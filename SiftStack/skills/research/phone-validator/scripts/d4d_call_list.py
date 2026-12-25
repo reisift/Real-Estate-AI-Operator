@@ -191,8 +191,8 @@ def _call(api: Api, path: str, method: str = "GET", body=None, headers=None,
 
 def _siftmap():
     from siftmap_standalone import SiftMapClient
-    key = env().get("REISIFT_API_KEY", "")
-    gate(bool(key), "REISIFT_API_KEY is not set; SiftMap search needs it")
+    key = env().get("DATASIFT_API_KEY", "")
+    gate(bool(key), "DATASIFT_API_KEY is not set; SiftMap search needs it")
     return SiftMapClient(key, min_interval=0.5)
 
 
@@ -274,7 +274,7 @@ def read_api_cohort(top: int, min_score: int, lists=None, tags=None) -> list:
     already a record, so the pull phase has nothing to fetch. Score the records first:
     python skills/sift/visual-distress/scripts/visual_distress_api.py quote --list "<list>", then run --commit."""
     import visual_distress_api as vd  # noqa: PLC0415
-    api = vd.Client(key=(env().get("REISIFT_API_KEY") or "").strip())
+    api = vd.Client(key=(env().get("DATASIFT_API_KEY") or "").strip())
     must = {}
     if lists or tags:
         must = vd.Selection(lists=lists or [], tags=tags or [], single_family=False).must(api)

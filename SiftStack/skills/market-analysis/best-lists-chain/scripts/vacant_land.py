@@ -20,7 +20,7 @@ the marketing plan. Two sources, each used for what it is right about:
     python skills/market-analysis/best-lists-chain/scripts/vacant_land.py --phase export         # workbook + mail list + marketing plan
     python skills/market-analysis/best-lists-chain/scripts/vacant_land.py --phase all            # county..export
     python skills/market-analysis/best-lists-chain/scripts/vacant_land.py --phase pull           # DataSift pull plan by tier (dry)
-    python skills/market-analysis/best-lists-chain/scripts/vacant_land.py --phase pull --commit --key-env TARGET_REISIFT_API_KEY
+    python skills/market-analysis/best-lists-chain/scripts/vacant_land.py --phase pull --commit --key-env TARGET_DATASIFT_API_KEY
 
 In SiftStack this is Atlas's `buildable_lots` workflow (src/agents/workflows/buildable_lots.py):
 ask in Slack and the box runs these phases, posts the workbook, and hands the lots it cannot see

@@ -18,7 +18,7 @@ Usage:
   python src/buyer_sweep.py --zip 37914 --months 18
   python src/buyer_sweep.py --zip 37914 --sold-json output/zillow_37914_sold.json --out output/buyers_sweep_37914
 
-Runs on the Open API key alone (REISIFT_API_KEY). It used to import the Deal Room
+Runs on the Open API key alone (DATASIFT_API_KEY). It used to import the Deal Room
 SiftMap client from a path on one desktop and to find each property through
 SiftMap's autocomplete. The agents brain has neither that checkout nor the right
 to autocomplete in volume (DataSift's Acceptable use names it, 2026-11), so both
@@ -76,7 +76,7 @@ class MapClient:
 
     def __init__(self, api_key: str | None = None, base: str = MAP_BASE, min_interval: float = 0.75,
                  max_retries: int = 4, opener=None, sleep=time.sleep) -> None:
-        self._key = api_key if api_key is not None else os.getenv("REISIFT_API_KEY", "")
+        self._key = api_key if api_key is not None else os.getenv("DATASIFT_API_KEY", "")
         self._base = base.rstrip("/")
         self._min_interval = min_interval
         self._max_retries = max_retries
@@ -87,7 +87,7 @@ class MapClient:
 
     def _request(self, path: str, method: str = "GET", body: dict | None = None, timeout: float = 45.0) -> dict:
         if not self._key:
-            raise MapError("REISIFT_API_KEY is not set; SiftMap needs the Open API key")
+            raise MapError("DATASIFT_API_KEY is not set; SiftMap needs the Open API key")
         headers = {"accept": "application/json", "content-type": "application/json",
                    "authorization": "Api-Key " + self._key}
         data = json.dumps(body).encode() if body is not None else None
@@ -395,7 +395,7 @@ def main() -> int:
 
     if result["targets"] and not result["records"]:
         logger.error("Resolved 0 of %d sales. That is an AUTH or COVERAGE failure, not an empty "
-                     "market: check REISIFT_API_KEY before trusting this file.", result["targets"])
+                     "market: check DATASIFT_API_KEY before trusting this file.", result["targets"])
 
     stem = args.out or str(config.OUTPUT_DIR / f"buyer_sweep_{args.zip_code}_{datetime.now():%Y%m%d}")
     Path(stem).parent.mkdir(parents=True, exist_ok=True)

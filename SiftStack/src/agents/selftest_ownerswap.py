@@ -787,14 +787,14 @@ def _run(check, tmp: Path, store) -> None:
     acct.add(U, OW, live_owner(), status="Warm Lead")
     r = ownerswap.prove(acct, U, commit=True)
     check(r["ok"] is False and acct.writes == [], "the proof refuses a lead")
-    keys = {k: os.environ.get(k) for k in ("REISIFT_API_KEY", "OWNERSWAP_PROOF", "OWNERSWAP_TEST_KEY")}
+    keys = {k: os.environ.get(k) for k in ("DATASIFT_API_KEY", "OWNERSWAP_PROOF", "OWNERSWAP_TEST_KEY")}
     try:
         for k in keys:
             os.environ.pop(k, None)
         quiet = io.StringIO()
         with contextlib.redirect_stdout(quiet):
             missing = ownerswap.main(["proof", "--record", U, "--key-env", "OWNERSWAP_TEST_KEY"])
-            os.environ["REISIFT_API_KEY"] = os.environ["OWNERSWAP_TEST_KEY"] = "key-for-the-test"
+            os.environ["DATASIFT_API_KEY"] = os.environ["OWNERSWAP_TEST_KEY"] = "key-for-the-test"
             prod = ownerswap.main(["proof", "--record", U, "--key-env", "OWNERSWAP_TEST_KEY", "--commit"])
             prod_flag = ownerswap.main(["proof", "--record", U, "--key-env", "OWNERSWAP_TEST_KEY", "--allow-prod", "--commit"])
         check(missing == 2, "the proof needs the environment variable that holds the target account's key")

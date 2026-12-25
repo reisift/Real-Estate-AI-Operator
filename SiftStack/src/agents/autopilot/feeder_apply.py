@@ -273,9 +273,9 @@ def undo(wire: Wire, log_path: Path, out=print) -> dict:
 # ------------------------------------------------------------------------------------------ command line
 def _key() -> str:
     from datasift_api_upload import env
-    key = (env().get("REISIFT_API_KEY") or "").strip()
+    key = (env().get("DATASIFT_API_KEY") or "").strip()
     if not key:
-        raise SystemExit("REISIFT_API_KEY is not set")
+        raise SystemExit("DATASIFT_API_KEY is not set")
     return key
 
 
