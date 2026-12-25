@@ -42,10 +42,10 @@ That folder should contain `START_HERE.md`, `AGENTS.md`, and `STARTER_PROMPT.md`
 
 ```text
 Read STARTER_PROMPT.md and follow the prompt in its box as if I pasted it.
-I'm new. Start with your setup questions, then walk me through one step at a time.
+Check what I already have first. Then start at the first thing that isn't done, one step at a time.
 ```
 
-The AI asks a few questions, then gives you a checklist. The full prompt it follows is in [`STARTER_PROMPT.md`](STARTER_PROMPT.md).
+The AI checks what you already have, shows you a short list, and starts at the first thing that isn't done. You can paste it again any time. The full prompt it follows is in [`STARTER_PROMPT.md`](STARTER_PROMPT.md).
 
 Agents always know DataSift from [`brain/datasift/`](brain/datasift/). After [`brain/interview.md`](brain/interview.md) fills your pages, they also know *your* company.
 
@@ -63,7 +63,7 @@ The AI sets up your `.env`, Discord (or Slack), and your first messages in chat.
 | **Anthropic API key** ([platform.claude.com](https://platform.claude.com)) | Employee replies in chat | Yes |
 | **Claude Pro** (or Cursor) | The coding assistant helping you | Yes |
 | **OpenRouter** | Cheaper models for skills / A/B | Yes for class (create before an in-person event) |
-| **Supabase** + **Fly** | 24/7 in the cloud (~$10–15/mo on Fly) | Yes for class cloud path (create before an in-person event) |
+| **Supabase** + **Fly** | 24/7 in the cloud (~$15–20/mo on Fly) | Yes for class cloud path (create before an in-person event) |
 
 Your **Claude plan** pays for the coding assistant. The **Anthropic API key** pays for Atlas / Diggs / Roma / Quinn. You need both.
 

@@ -10,8 +10,8 @@ The team ships set up for the person who built it. Change these before or right 
 |---|---|---|
 | **Fly app name** | `fly.toml` line 1 (`app = "..."`), plus every `-a <name>` in the commands you run | Fly app names are global. It ships as `your-app-name`; pick your own (e.g. `yourcompany-ai-team`). Only needed for the cloud. |
 | **Roma's report time and time zone** | `agents/roma/agent.yaml` → `schedules:` → `at:` and `timezone:` | Ships as 8:54 AM Eastern. Use your own [time zone name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), e.g. `America/Chicago`, `America/Denver`, `America/Los_Angeles`. |
-| **Roma's report time zone (the data)** | `Skills/lead-management-kpi-qa/config.json` → `timezone` | Decides what counts as "yesterday" in the report. Match the line above. |
-| **Test addresses** | `Skills/datasift-record-lookup/ab_cases.yaml` → the first two `prompt:` lines | They point at a property in the original builder's DataSift account. Use one that's in yours, or Diggs's A/B test fails. |
+| **Roma's report time zone (the data)** | `Skills/sales/lead-management-kpi-qa/config.json` → `timezone` | Decides what counts as "yesterday" in the report. Match the line above. |
+| **Test addresses** | `Skills/research/datasift-record-lookup/ab_cases.yaml` → the first two `prompt:` lines | They point at a property in the original builder's DataSift account. Use one that's in yours, or Diggs's A/B test fails. |
 
 After changing anything under `Skills/`, run `python scripts/install_skill.py <skill> <agent>` so the agent's copy matches (your AI knows this from `AGENTS.md`).
 
