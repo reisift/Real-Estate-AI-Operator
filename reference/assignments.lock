@@ -276,10 +276,10 @@
    "client:datasift_auth": "97edc7422fce3ed1",
    "client:owner_current": "eb69b58c96a868bb",
    "client:throttle": "c45b56cd24c6b2ad",
-   "installed": "9b6d5a072f703aa6",
+   "installed": "ce1db2fdeb716d6e",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "081383a80c4af546"
+  "revision": "5a380dd31d9dd6ae"
  },
  "quinn/records-filter-presets": {
   "parts": {

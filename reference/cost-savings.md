@@ -24,7 +24,7 @@ What each skill saves by running on its A/B winner instead of the Claude baselin
 | `demand-score` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 83% | $0.002771 → $0.000206971 | 92.5% | — | — | $2.56 (skill only) | 3 cases × 2 trials |
 | `doors-to-deal` | atlas | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 67% | $0.001686667 → $0.000294314 | 82.6% | — | — | $1.39 (skill only) | 3 cases × 2 trials |
 | `farm-rank` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 100% vs 67% | $0.003138667 → $0.000559428 | 82.2% | — | — | $2.58 (skill only) | 3 cases × 2 trials |
-| `kpi-engine` | quinn | 2026-12-23 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 90% vs 20% | $0.00448928 → $0.000595161 | 86.7% | — | — | $3.89 (skill only) | 5 cases × 2 trials |
+| `kpi-engine` | quinn | 2026-12-24 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 80% vs 20% | $0.00441368 → $0.000576235 | 86.9% | — | — | $3.84 (skill only) | 5 cases × 2 trials |
 | `lead-management-kpi-qa` | roma | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 83% | $0.007314833 → $0.000367169 | 95.0% | — | — | $6.95 (skill only) | 3 cases × 2 trials |
 | `leads-overlay` | atlas | 2026-12-21 | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 100% vs 67% | $0.003278833 → $0.000435999 | 86.7% | — | — | $2.84 (skill only) | 3 cases × 2 trials |
 | `lm-hygiene-audit` | roma | 2026-12-22 | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember` | 100% vs 83% | $0.001745667 → $0.000312854 | 82.1% | — | — | $1.43 (skill only) | 3 cases × 2 trials |
@@ -105,4 +105,5 @@ Every `--apply`, oldest first. A rerun on the same day replaces that day's row.
 | 2026-12-24 | `rehab-estimator` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 97.1% | — | $11.29 (skill only) |
 | 2026-12-24 | `underwrite` | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 84.9% | — | $2.15 (skill only) |
 | 2026-12-24 | `sequences` | `anthropic:claude-sonnet-5-5` | `openrouter:xiaomi/mimo-v2.6-pro` | 96.5% | — | $4.17 (skill only) |
+| 2026-12-24 | `kpi-engine` | `anthropic:claude-sonnet-5-5` | `openrouter:meta/muse-ember-1.1` | 86.9% | — | $3.84 (skill only) |
 <!-- savings:history:end -->

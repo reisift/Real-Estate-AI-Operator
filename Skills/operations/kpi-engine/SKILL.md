@@ -2,10 +2,10 @@
 name: kpi-engine
 description: "Quinn's business brief. Read-only pass over DataSift: records uploaded, texts, dials and conversations, correct numbers, first-time vs follow-up dials by phone status, contact rate, the sales funnel (new, unqualified, qualified cold/warm/hot, not interested, ghosting, dead, lost), offers, contracts, closings, tasks, one line per teammate with their account role, and the live pipeline on every board, each compared with the same days a week earlier. Yesterday every morning; all of last week (Mon to Sun) on Mondays; any period up to 31 days on request."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-23: 86.7% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.00448928 → $0.000595161).
+# A/B result 2026-12-24: 86.9% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.00441368 → $0.000576235).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember
+  primary: openrouter:meta/muse-ember-1.1
   fallback: anthropic:claude-sonnet-5-5
 ---
 

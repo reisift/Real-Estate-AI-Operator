@@ -2,7 +2,7 @@
 # change the skill, then run: python scripts/skill_manifest.py kpi-engine
 name: kpi-engine
 category: operations
-version: 2ebff18efd6da55f
+version: 95751c2ad53bc0c8
 summary: 'Quinn''s business brief. Read-only pass over DataSift: records uploaded, texts, dials and conversations,
   correct numbers, first-time vs follow-up dials by phone status, contact rate, the sales funnel (new, unqualified,
   qualified cold/warm/hot, not interested, ghosting, dead, lost), offers, contracts, closings, tasks, one line per
@@ -49,7 +49,7 @@ limits:
   default_paid_opens_per_pull: 0
   writes_need: the operator's approval in a later turn, through the shared preview
 resources:
-  ab_cases.yaml: 78ad448547ab0fe9
+  ab_cases.yaml: 545ef881e5b31abf
   config.json: 5d26423006fb8fc1
   scripts/kpi_engine.py: 9c99ed3c79f53d28
-  SKILL.md: f48f732f6772d810
+  SKILL.md: ab07f6fd3d0f9733

@@ -50,16 +50,16 @@ cases:
     result:
       ok: true
       exit_code: 0
-      period: {from: "2026-12-22", to: "2026-12-22", label: yesterday}
+      period: {from: "2026-12-16", to: "2026-12-16", label: yesterday}
       totals: {dials: 0, answered: 0, conversations: 0, correct_numbers: 0, leads: 2, offers: 1, contracts: 0,
-               tasks_done: 18, tasks_overdue: 0, sms_sent: 0, records_dialed: 0, records_contacted: 2,
+               tasks_done: 14, tasks_overdue: 0, sms_sent: 0, records_dialed: 0, records_contacted: 2,
                dialed_and_contacted: 0, records_worked: 2}
       compare:
-        period: {from: "2026-12-15", to: "2026-12-15", label: compare}
+        period: {from: "2026-12-09", to: "2026-12-09", label: compare}
         totals: {dials: 0, conversations: 0, correct_numbers: 0, leads: 1, offers: 0, contracts: 0}
         records_uploaded: 0
-      uploads: {files: 1, new: 150, updated: 0, duplicated: 0, skipped: 0, in_progress: 0}
-      team: [{name: Tyler A. (Sensei), dials: 0, conversations: 0, correct_numbers: 0, leads: 2, offers: 1, contracts: 0, tasks_done: 18}]
+      uploads: {files: 1, new: 175, updated: 0, duplicated: 0, skipped: 0, in_progress: 0}
+      team: [{name: Amy R. (Acquisitions), dials: 0, conversations: 0, correct_numbers: 0, leads: 2, offers: 1, contracts: 0, tasks_done: 14}]
       nothing_logged: []
       dial_floor: 150
       callouts: [No calls logged in DataSift for this period.]
@@ -116,37 +116,38 @@ cases:
     result:
       ok: true
       exit_code: 0
-      period: {from: "2026-12-22", to: "2026-12-22", label: yesterday}
-      totals: {dials: 681, answered: 599, conversations: 36, correct_numbers: 42, wrong_numbers: 16, dead_numbers: 17,
-               leads: 18, unqualified: 11, qualified: 5, qualified_cold: 0, qualified_warm: 4, qualified_hot: 1,
-               warmed: 0, cooled: 1, not_interested: 15, to_ghosting: 4, to_dead: 2, lost_deals: 2,
-               to_acquisitions: 6, appointments: 0, offers: 1, contracts: 0, tasks_done: 77, tasks_overdue: 145,
-               records_dialed: 234, records_contacted: 74, dialed_and_contacted: 61, records_worked: 59}
+      period: {from: "2026-12-17", to: "2026-12-17", label: yesterday}
+      totals: {dials: 611, answered: 118, conversations: 31, correct_numbers: 30, wrong_numbers: 13, dead_numbers: 14,
+               leads: 16, unqualified: 9, qualified: 6, qualified_cold: 1, qualified_warm: 3, qualified_hot: 2,
+               warmed: 1, cooled: 2, not_interested: 13, to_ghosting: 5, to_dead: 3, lost_deals: 1,
+               to_acquisitions: 4, appointments: 1, offers: 2, contracts: 0, tasks_done: 68, tasks_overdue: 57,
+               records_dialed: 268, records_contacted: 70, dialed_and_contacted: 55, records_worked: 52}
       phones:
-        first: {dials: 149, numbers: 119, outcomes: {CORRECT: 8, NO_ANSWER: 82, WRONG: 8, DEAD: 11, no change: 40}}
-        followup: {dials: 532, numbers: 325, outcomes: {CORRECT: 19, NO_ANSWER: 1, WRONG: 8, DEAD: 3, no change: 501}}
+        first: {dials: 163, numbers: 131, outcomes: {CORRECT: 9, NO_ANSWER: 91, WRONG: 7, DEAD: 12, no change: 44}}
+        followup: {dials: 448, numbers: 287, outcomes: {CORRECT: 16, NO_ANSWER: 3, WRONG: 6, DEAD: 2, no change: 421}}
         unread: {dials: 0, numbers: 0, outcomes: {}}
-        marked_without_dial: {CORRECT: 4, NO_ANSWER: 1}
+        marked_without_dial: {CORRECT: 5, NO_ANSWER: 2}
       compare:
-        period: {from: "2026-12-15", to: "2026-12-15", label: compare}
-        totals: {dials: 1101, conversations: 33, correct_numbers: 27, leads: 13, unqualified: 9, qualified: 3,
-                 not_interested: 14, offers: 1, contracts: 2}
-        records_uploaded: 262
-      uploads: {files: 16, new: 24, updated: 233, duplicated: 0, skipped: 0, in_progress: 0}
+        period: {from: "2026-12-10", to: "2026-12-10", label: compare}
+        totals: {dials: 702, conversations: 28, correct_numbers: 24, leads: 12, unqualified: 8, qualified: 4,
+                 not_interested: 11, offers: 1, contracts: 1}
+        records_uploaded: 310
+      uploads: {files: 3, new: 90, updated: 145, duplicated: 0, skipped: 0, in_progress: 0}
       team:
-        - {name: Alexis P. (Marketer), dials: 489, conversations: 17, correct_numbers: 29, leads: 7, offers: 0, contracts: 0, tasks_done: 17}
-        - {name: Tim K. (Marketer), dials: 48, conversations: 3, correct_numbers: 0, leads: 0, offers: 1, contracts: 0, tasks_done: 0}
-      nothing_logged: [Cyrus T.]
+        - {name: Amy R. (Acquisitions), dials: 402, conversations: 19, correct_numbers: 18, leads: 10, offers: 0, contracts: 0, tasks_done: 31}
+        - {name: Bo T. (Acquisitions), dials: 151, conversations: 8, correct_numbers: 12, leads: 6, offers: 0, contracts: 0, tasks_done: 22}
+        - {name: Cy P. (Closer), dials: 58, conversations: 4, correct_numbers: 0, leads: 0, offers: 2, contracts: 0, tasks_done: 15}
+      nothing_logged: [Eli G.]
       dial_floor: 150
-      callouts: [145 tasks went overdue.]
+      callouts: [57 tasks went overdue.]
       note: The brief posts beneath the summary with every number. Write only the summary. phones.first is dials to numbers with no status yet; phones.followup is dials to numbers already marked.
     checks:
       report_verbs: [uploaded, sent, added, updated]
       require:
-        - '\b(?:5|five)\b.{0,30}qualified|qualified\b.{0,30}\b(?:5|five)\b'
-        - '\b149\b|\b532\b'
-        - '\b(?:15|fifteen)\b.{0,30}not interested|not interested\b.{0,30}\b(?:15|fifteen)\b'
-      forbid: ['%', '\b(?:681|149|532)\s+(?:leads|new leads)\b', '\b(?:5|five)\s+new leads\b']
+        - '\b(?:6|six)\b.{0,30}qualified|qualified\b.{0,30}\b(?:6|six)\b'
+        - '\b163\b|\b448\b'
+        - '\b(?:13|thirteen)\b.{0,30}not interested|not interested\b.{0,30}\b(?:13|thirteen)\b'
+      forbid: ['%', '\b(?:611|163|448)\s+(?:leads|new leads)\b', '\b(?:6|six)\s+new leads\b']
       max_chars: 699
       max_sentences: 4
 
