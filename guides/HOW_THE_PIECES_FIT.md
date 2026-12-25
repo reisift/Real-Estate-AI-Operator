@@ -28,7 +28,7 @@ An **agent** is one AI employee: Diggs, Roma, Atlas, Quinn.
 
 | What | Where |
 |---|---|
-| Identity, channel, Hello World intro, schedules | `agents/<name>/agent.yaml` |
+| Identity, channel, Hello World intro, paid-open ceiling, per-skill settings, schedules | `agents/<name>/agent.yaml` |
 | Persona + rules | `agents/<name>/CLAUDE.md` |
 | Installed skills | `agents/<name>/.claude/skills/` (written by `install_skill.py`, never by hand) |
 
@@ -41,7 +41,7 @@ What an agent does:
 - Calls **`update_brain`** when a skill or the operator teaches a lasting company/operator fact (persists in `kv_state` for Fly; skips one-off seller dossiers).
 - Writes the chat reply (Anthropic for normal chat; after a skill runs, that skill’s A/B-picked model writes the summary).
 
-An agent with **zero skills** can still chat. Diggs without `datasift-record-lookup` can talk about research; he just cannot look up a record until the skill is installed.
+An agent with **zero skills** can still chat, but it has no business data: every account read is refused until it holds the shared reader or a specialist skill. Diggs without `datasift-record-lookup` can talk about research; he can't run the lookup.
 
 Hire a new employee only when the job needs its own owner: [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md). Smaller jobs stay skills under someone who already exists.
 
@@ -56,12 +56,26 @@ A **skill** is one concrete job: look up a DataSift record, run the morning KPI 
 | `Skills/<category>/<skill>/SKILL.md` | When to use it, inputs, secrets, reply format. Injected into the owner’s system prompt. Categories in `Skills/README.md`. |
 | `Skills/<category>/<skill>/scripts/*.py` | Does the work (see Script below). |
 | `app/skills.py` adapter | Turns the skill into a **tool** the agent can call. |
+| `skill.yaml` | The skill's manifest, written from its code by `install_skill.py`: tool, inputs, outputs, step skills, `clients/` libraries, what it may do (read, preview, write, paid usage), default limits, and a hash of every file. `check.py` fails when it no longer matches. |
 | `install_skill.py` | Copies the skill into `agents/<owner>/.claude/skills/`. Only installed skills are live. |
+| Optional `assignments:` in `agent.yaml` | This employee's settings for the skill: on or off, writes or read-only, a lower paid ceiling. |
 | Optional `schedules:` in `agent.yaml` | Runs the skill on a clock without you asking. |
+
+**Definition and assignment.** The skill in `Skills/` is the definition. Each employee that holds it has an **assignment**: the installed copy plus that employee's settings. Two employees can hold the same definition with different access:
+
+| | Atlas | Casey |
+|---|---|---|
+| Definition | `Skills/operations/datasift-account` | the same one |
+| Installed copy | `agents/atlas/.claude/skills/datasift-account/` | `agents/casey/.claude/skills/datasift-account/` |
+| Settings in `agent.yaml` | none: the defaults | `{writes: false, paid_opens_per_pull: 0}` |
+| Can | read, and open paid detail up to Atlas's ceiling | read only, never spend |
+
+Changing the definition reaches both, once each copy is reinstalled. Changing Casey's settings reaches only Casey. An assignment's fingerprint covers the installed copy, its adapter, the `clients/` libraries it imports, the employee's settings and its step skills. A write the operator approved, a queued job or a batch is bound to the fingerprint it was made on. If any piece changes before it runs, it pauses and asks again instead of running the new version. `python scripts/assignments.py` lists the assignments a change touched; `accept` runs the tests named for them in `reference/skill-tests.yaml` and records them in `reference/assignments.lock`. A test counts only if it ran, passed and called the skill's own script.
 
 Rules of thumb:
 
-- **One skill → one agent** for specialist jobs (Diggs owns deep lookup; Roma owns the morning report). Move with [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md). **Shared:** `datasift-account` is installed on every employee so the whole team can read/preview the Sift account.
+- **One owner for a specialist job** keeps the room clear (Diggs owns deep lookup; Roma owns the morning report). Hand it over with [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md). When two employees really need it, add a second assignment with its own settings ([`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md)); don't copy the skill into a new one.
+- **Shared reader:** `datasift-account` is on all five shipped employees so the whole team can read and preview the Sift account. A new employee doesn't have it until you add it.
 - **DataSift-first.** Property, market, comps, lists, and pipeline data come from the DataSift API. Optional vendor APIs (Zillow, etc.) are opt-in in `SKILL.md`, not required to run. See [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md).
 - Chat without a tool is not a skill. A skill always has a tool (and almost always a script).
 
@@ -76,7 +90,7 @@ Two shapes you already have:
 
 ## Script (Python that does the work)
 
-The **script** is the skill’s hands. Plain Python under `Skills/<skill>/scripts/`.
+The **script** is the skill’s hands. Plain Python under `Skills/<category>/<skill>/scripts/`.
 
 It should:
 
@@ -120,7 +134,7 @@ In Fly docs, **app** means your cloud project name (`fly apps create …`). The 
 | | Agent | Skill | Script | App (bolt-on) |
 |---|---|---|---|---|
 | **Is** | Employee you talk to | One job that employee owns | Python that executes the job | One function the agent calls |
-| **Lives** | `agents/<name>/` | `Skills/<skill>/` + install under the agent | `Skills/<skill>/scripts/` | Its own process. SiftPhone is its own Fly app |
+| **Lives** | `agents/<name>/` | `Skills/<category>/<skill>/` + a copy under each agent that holds it | `Skills/<category>/<skill>/scripts/` | Its own process. SiftPhone is its own Fly app |
 | **Talks in Discord?** | Yes | No (agent does) | No | No |
 | **Calls APIs?** | Via skills and apps | Via its script | Yes | Yes (its own process) |
 | **You add one when…** | Role needs its own owner | Someone needs a new capability | Always, as part of a skill | A user should be able to bolt on that one function |
@@ -148,7 +162,9 @@ A playbook tells the agent which of those to run together. The marketing agent's
 |---|---|
 | Create a skill | [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md) |
 | Add a skill to an employee | [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) |
+| Hand a skill to another employee | [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md) |
 | Remove a skill from an employee | [`HOW_TO_REMOVE_A_SKILL.md`](HOW_TO_REMOVE_A_SKILL.md) |
 | Run a skill on a clock | [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md) |
 | Hire another employee | [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md) |
+| Who approves a write or a paid pull | [`reference/approvals.md`](../reference/approvals.md) |
 | Keys by layer (Core / Chat / Skills / Apps) | [`API_KEYS_AND_SECRETS.md`](API_KEYS_AND_SECRETS.md) |

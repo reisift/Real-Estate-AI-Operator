@@ -1,0 +1,31 @@
+# Paste into app/skills.py above _ADAPTERS, rename, and register it:
+#     _ADAPTERS = {..., "example-tag-report": _example_tag_report}
+# scripts/test_skill_template.py loads this exact text, so keep it valid Python.
+
+
+def _example_tag_report(agent: Agent) -> Tool:
+    script = agent.skills_dir / "example-tag-report" / "scripts" / "tag_report.py"
+
+    def run(args: dict) -> dict:
+        return _load_module(script).run_safely(
+            search=str(args.get("search") or "").strip(),
+            limit=int(args.get("limit") or 10),
+        )
+
+    return Tool(
+        name="example_tag_report",
+        skill="example-tag-report",
+        schema={
+            "name": "example_tag_report",
+            "description": "Read-only: the account's biggest property tags by record count.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "search": {"type": "string", "description": "Only tags whose title contains this"},
+                    "limit": {"type": "integer", "description": "How many tags, 1 to 25"},
+                },
+                "required": [],
+            },
+        },
+        run=run,
+    )

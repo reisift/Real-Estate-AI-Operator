@@ -2,10 +2,10 @@
 name: market-analysis
 description: "Full county market analysis in one call: weather, counts, value band, unique buyers, Demand Score, farm rank, buy box, and the closed-deal or leads overlay when asked. Runs playbooks/market-analysis.md in order with one unique-buyers pull."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 87.0% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.002936167 → $0.000381981).
+# A/B result 2026-12-24: 89.2% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.002992833 → $0.000324677).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:xiaomi/mimo-v2.6-pro
+  primary: openrouter:meta/muse-ember-1.1
   fallback: anthropic:claude-sonnet-5-5
 ---
 # Market analysis
@@ -20,7 +20,7 @@ Asking for the analysis in their own words is the approval for the unique-buyers
 
 ## Reply
 
-The full analysis posts under your reply: county card first, then the farm ZIPs, then the band, demand, counts, buy box, overlays, and a Missing list. Reply in exactly three sentences: the farm ZIPs in rank order; the value band; the biggest missing or failed piece, or that nothing is missing. Refused ZIPs, demand detail and the buy box are in the block, so leave them out unless asked. Copy numbers exactly. Never invent closings or a number that is in Missing.
+The full analysis posts under your reply: county card first, then the farm ZIPs, then the band, demand, counts, buy box, overlays, and a Missing list. Reply in exactly three sentences: the farm ZIPs in rank order; the value band; the biggest missing or failed piece, or that nothing is missing. Refused ZIPs, demand detail and the buy box are in the block, so leave them out unless asked. Copy numbers exactly. Never invent closings or a number that is in Missing. If the result is `blocked`, a required step is switched off for you: say which and that nothing ran. If `coverage.partial` is true, a step was off or failed; it's in Missing. Unknown demand is not zero demand.
 
 Not this skill: Top 100 / Top 1000 lists, Visual Distress, saving a SiftMap preset, SMS, dialer, county scrapers.
 

@@ -19,6 +19,9 @@ model: claude-sonnet-5-5
 # The next pull starts over. Past this, that pull asks first.
 # Out of monthly usage still stops the pull unless Auto-use credits is on.
 detail_opens_per_pull: 1000
+# Per-skill settings (guides/HOW_TO_ADD_A_SKILL.md step 2). A skill not listed keeps the
+# defaults: on, writes after the operator's yes, paid opens up to detail_opens_per_pull.
+assignments: {}
 # Brain pages always in Atlas's prompt, on top of the core.
 brain:
   - datasift/methodology-market-analysis

@@ -21,6 +21,7 @@ with patch("dotenv.load_dotenv", return_value=False), patch.object(
     os, "environ", {"MEMORY_BUS": "1", "AGENT_MODEL": OLD, "OPENROUTER_DATA_COLLECTION": "allow"}
 ):
     from app import config, llm, registry, spend
+import starter_team  # noqa: E402
 
 ASK = [{"role": "user", "content": "Check the county."}]
 TOOLS = [
@@ -80,6 +81,10 @@ def stream(events, reason="end_turn", *, complete=True) -> httpx.Response:
         frames.append({"type": "message_stop"})
     data = "".join(f"event: {frame['type']}\ndata: {json.dumps(frame)}\n\n" for frame in frames)
     return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=data)
+
+
+def setUpModule():
+    starter_team.use()
 
 
 class ModelTests(unittest.IsolatedAsyncioTestCase):

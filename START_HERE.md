@@ -86,7 +86,7 @@ Your **Claude plan** pays for the coding assistant. The **Anthropic API key** pa
 | Atlas | `doors-to-deal`, and the market pieces: weather, counts, unique buyers, value band, Demand Score, farm rank, buy box, closed-deal overlay, leads overlay |
 | Diggs | `datasift-record-lookup` (read-only) |
 | Roma | `lead-management-kpi-qa` daily at 8:54 AM ET → `#roma`; Friday 3:00 PM ET LM hygiene and 3:05 PM ET Acq hygiene (read-only) |
-| Quinn | Records presets, SiftMap presets, tags, custom lists, task presets, SiftLine, custom fields, statuses, and sequences. Preview first. Saves only after you say yes. |
+| Quinn | Daily business brief at 8:00 AM ET in `#quinn` (read-only). Records presets, SiftMap presets, tags, custom lists, task presets, SiftLine, custom fields, statuses, and sequences. Preview first. Saves only after you say yes. |
 
 Those skills are already mapped. You do not install them. Atlas, Diggs, and Roma stay read-only. Quinn can save those account objects after you say yes.
 

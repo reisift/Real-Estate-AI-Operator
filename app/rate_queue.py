@@ -47,6 +47,14 @@ def is_budget_error(text: str) -> tuple[str, int] | None:
     return (m.group(3) or "api").lower(), max(1, int(m.group(2) or 1))
 
 
+def _read_items(tx) -> list[dict]:
+    raw = tx.get(QUEUE_KEY, lock=True)
+    if isinstance(raw, str):
+        import json
+        raw = json.loads(raw)
+    return list(raw) if isinstance(raw, list) else []
+
+
 def list_queue() -> list[dict]:
     items = state.get(QUEUE_KEY)
     return list(items) if isinstance(items, list) else []
@@ -56,70 +64,112 @@ def _save_queue(items: list[dict]) -> None:
     state.put(QUEUE_KEY, items)
 
 
+def _reply_target(task: dict, payload: dict) -> str | None:
+    for value in (task.get("slack_thread"), payload.get("reply_to"), payload.get("thread")):
+        if value not in (None, ""):
+            return str(value)
+    return None
+
+
 def enqueue(task: dict, *, group: str = "api", calls_needed: int = 1, reason: str = "") -> dict:
     """Add a deferred operator task to the DataSift rate queue (deduped by agent+conversation+ask)."""
     payload = dict(task.get("payload") or {})
     ask = str(payload.get("text") or "").strip()
     channel_id = str(task.get("slack_channel") or payload.get("channel_id") or "")
     thread_id = task.get("thread_id")
+    slack_thread = _reply_target(task, payload)
     conversation_id = task.get("conversation_id") or ""
     agent = str(task.get("target_agent") or "")
 
-    items = list_queue()
-    for existing in items:
-        if (existing.get("agent") == agent
-                and existing.get("conversation_id") == conversation_id
-                and existing.get("ask") == ask):
-            return existing
+    with bus.transaction(f"kv:{QUEUE_KEY}") as tx:
+        items = _read_items(tx)
+        for existing in items:
+            if (existing.get("agent") == agent
+                    and existing.get("conversation_id") == conversation_id
+                    and existing.get("ask") == ask):
+                return existing
 
-    entry = {
-        "id": uuid.uuid4().hex[:10],
-        "agent": agent,
-        "channel_id": channel_id,
-        "thread_id": thread_id,
-        "conversation_id": conversation_id,
-        "ask": ask,
-        "payload": payload,
-        "group": "map" if group == "map" else "api",
-        "calls_needed": max(1, int(calls_needed)),
-        "reason": reason[:300],
-        "queued_at": datetime.now(timezone.utc).isoformat(),
-    }
-    items.append(entry)
-    _save_queue(items)
+        entry = {
+            "id": uuid.uuid4().hex[:10],
+            "agent": agent,
+            "channel_id": channel_id,
+            "thread_id": thread_id,
+            "slack_thread": slack_thread,
+            "conversation_id": conversation_id,
+            "ask": ask,
+            "payload": payload,
+            "group": "map" if group == "map" else "api",
+            "calls_needed": max(1, int(calls_needed)),
+            "reason": reason[:300],
+            "queued_at": datetime.now(timezone.utc).isoformat(),
+        }
+        items.append(entry)
+        tx.put(QUEUE_KEY, items)
     _log(f"queued {entry['id']} for {agent} ({entry['group']}, ~{entry['calls_needed']} calls)")
     return entry
 
 
+def cancel(tx=None, *, conversation_id: str, agent: str = "") -> list[dict]:
+    """Remove deferred entries for this conversation (and optional agent)."""
+    if not conversation_id:
+        return []
+
+    def _run(active_tx) -> list[dict]:
+        items = _read_items(active_tx)
+        removed: list[dict] = []
+        remaining: list[dict] = []
+        for item in items:
+            same_conv = item.get("conversation_id") == conversation_id
+            same_agent = not agent or item.get("agent") == agent
+            if same_conv and same_agent:
+                removed.append(item)
+            else:
+                remaining.append(item)
+        if removed:
+            active_tx.put(QUEUE_KEY, remaining)
+        return removed
+
+    if tx is not None:
+        return _run(tx)
+    with bus.transaction(f"kv:{QUEUE_KEY}") as own_tx:
+        return _run(own_tx)
+
+
 def drain(now: datetime | None = None, *, budget=None) -> list[dict]:
     """Re-enqueue any queued tasks whose DataSift bucket now has enough hourly headroom."""
-    items = list_queue()
-    if not items:
-        return []
     tracker = budget or DEFAULT_RATE_BUDGET
     ts = now.timestamp() if isinstance(now, datetime) else None
-    remaining: list[dict] = []
     fired: list[dict] = []
-    for item in items:
-        group = item.get("group") or "api"
-        needed = max(1, int(item.get("calls_needed") or 1))
-        info = tracker.status(group, now=ts)
-        if info["remaining_hour"] >= needed:
-            task = bus.enqueue(
-                target_agent=item["agent"],
-                task_type="operator_message",
-                payload=item.get("payload") or {"text": item.get("ask", "")},
-                source="rate_queue",
-                slack_channel=item.get("channel_id") or None,
-                thread_id=item.get("thread_id"),
-                conversation_id=item.get("conversation_id") or None,
-            )
-            fired.append(task)
-            _log(f"dispatched queued {item['id']} -> task={task['id']} ({item['agent']})")
-        else:
-            remaining.append(item)
-    if len(remaining) != len(items):
-        _save_queue(remaining)
+    with bus.transaction(f"kv:{QUEUE_KEY}") as tx:
+        items = _read_items(tx)
+        if not items:
+            return []
+        remaining: list[dict] = []
+        for item in items:
+            group = item.get("group") or "api"
+            needed = max(1, int(item.get("calls_needed") or 1))
+            info = tracker.status(group, now=ts)
+            if info["remaining_hour"] >= needed:
+                item_payload = item.get("payload") or {"text": item.get("ask", "")}
+                reply_target = item.get("slack_thread")
+                if reply_target in (None, "") and isinstance(item_payload, dict):
+                    reply_target = item_payload.get("reply_to") or item_payload.get("thread") or None
+                task = tx.insert(
+                    target_agent=item["agent"],
+                    task_type="operator_message",
+                    payload=item_payload,
+                    source="rate_queue",
+                    slack_channel=item.get("channel_id") or None,
+                    slack_thread=reply_target,
+                    thread_id=item.get("thread_id"),
+                    conversation_id=item.get("conversation_id") or None,
+                )
+                fired.append(task)
+                _log(f"dispatched queued {item['id']} -> task={task['id']} ({item['agent']})")
+            else:
+                remaining.append(item)
+        if len(remaining) != len(items):
+            tx.put(QUEUE_KEY, remaining)
     return fired
 
 

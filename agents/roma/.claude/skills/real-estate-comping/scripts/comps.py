@@ -116,6 +116,7 @@ _CLIENTS = str(_REPO / "clients")
 if _CLIENTS not in sys.path:
     sys.path.insert(0, _CLIENTS)
 
+import address_match  # noqa: E402
 from datasift_account import Account, CRMError, DataSiftAuthError  # noqa: E402
 from tag_classifier import (  # noqa: E402
     classify_record_for_comping,
@@ -1067,9 +1068,11 @@ def run_comps(
     """Pull subject + neighbor comps; classify into ARV / as-is / wholesale."""
     account = Account()
     caveats: list[str] = []
-    crm_hits = account.find_record(address)
-    crm = crm_hits[0] if crm_hits else None
+    found = address_match.resolve(address, account.find_record(address) or [])
+    crm = found["record"] if found["status"] == "match" else None
     crm_uuid = (crm or {}).get("uuid")
+    if found["status"] == "ambiguous":
+        caveats.append(f"CRM record not used: {found['reason']}")
 
     prop_id = None
     subj_lat = subj_lon = None
@@ -1081,6 +1084,9 @@ def run_comps(
     if crm_uuid:
         try:
             full = account.record(crm_uuid)
+            if address_match.compare_record(address, full) == "conflict":
+                caveats.append("The CRM record found is a different property. Not using it.")
+                crm_uuid, full = None, {}
             prop_id = full.get("dataflik_id") or full.get("dataflikId")
             addr_obj = full.get("address") if isinstance(full.get("address"), dict) else {}
             subj_lat = addr_obj.get("latitude")

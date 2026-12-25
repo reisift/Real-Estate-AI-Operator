@@ -38,17 +38,18 @@ New? Open [`START_HERE.md`](../START_HERE.md) in the main folder.
 
 | Guide | Use it to |
 |---|---|
-| [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md) | Build a new skill (DataSift-first), through the A/B test |
-| [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) | Put an existing skill on one employee |
-| [`HOW_TO_REMOVE_A_SKILL.md`](HOW_TO_REMOVE_A_SKILL.md) | Take a skill off an employee. The skill stays in `Skills/` |
+| [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md) | Build a new skill (DataSift-first) from `templates/skill/`, through the A/B test. Holds the one checklist for a new or changed skill |
+| [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) | Put an existing skill on an employee, or on a second one, with that employee's own settings (read only, paid limit). Also how to undo it |
+| [`HOW_TO_REMOVE_A_SKILL.md`](HOW_TO_REMOVE_A_SKILL.md) | Switch a skill off for an employee, or take it off. The skill stays in `Skills/` |
 | [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md) | Hand a skill from one employee to another |
-| [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md) | Make a skill run on its own at a time of day, or change an existing schedule |
-| [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md) | Hire a new employee |
+| [`HOW_TO_SCHEDULE_A_SKILL.md`](HOW_TO_SCHEDULE_A_SKILL.md) | Make a skill run on its own at a time of day (even twice a day), or change an existing schedule |
+| [`HOW_TO_ADD_AN_AGENT.md`](HOW_TO_ADD_AN_AGENT.md) | Hire a new employee from `templates/agent/` |
 
 ## Reference (for the AI and the curious)
 
 | File | What's in it |
 |---|---|
+| [`reference/approvals.md`](../reference/approvals.md) | What counts as your yes for each write or paid pull |
 | [`reference/models.md`](../reference/models.md) | How each skill's AI model gets picked (A/B test rules) |
 | [`reference/cost-savings.md`](../reference/cost-savings.md) | What each skill saves vs Claude, updated automatically |
 | [`reference/datasift-api.md`](../reference/datasift-api.md) | DataSift API rules |

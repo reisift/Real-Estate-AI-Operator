@@ -11,6 +11,11 @@ import time
 from datetime import date
 from pathlib import Path
 
+try:
+    import address_match
+except ImportError:
+    from clients import address_match
+
 REPO = Path(__file__).resolve().parents[1]
 CACHE = REPO / ".cache" / "deal-packets"
 TTL_SEC = 6 * 60 * 60
@@ -29,33 +34,86 @@ REHAB_MONTHS = {"lipstick": 1, "medium": 2, "full_gut": 4}
 TIER_TAG = {"lipstick": "UW-LIPSTICK", "medium": "UW-MEDIUM", "full_gut": "UW-FULL-GUT"}
 
 
-def key(address: str) -> str:
-    street = (address or "").split(",")[0]
-    return re.sub(r"[^a-z0-9]+", "-", street.casefold()).strip("-") or "x"
+def normalize_address(address: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", str(address or "").casefold()).split())
 
 
-def _path(address: str) -> Path:
+def key(address: str, *, property_id: str | None = None) -> str:
+    if property_id:
+        clean_id = re.sub(r"[^a-z0-9]+", "-", str(property_id).casefold()).strip("-")
+        if clean_id:
+            return f"id-{clean_id}"
+    full = re.sub(r"[^a-z0-9]+", "-", str(address or "").casefold()).strip("-")
+    if not full:
+        return "x"
+    if len(full) > 120:
+        import hashlib
+        return f"{full[:96]}-{hashlib.sha1(full.encode()).hexdigest()[:12]}"
+    return full
+
+
+def _path(address: str, *, property_id: str | None = None) -> Path:
     CACHE.mkdir(parents=True, exist_ok=True)
-    return CACHE / f"{key(address)}.json"
+    return CACHE / f"{key(address, property_id=property_id)}.json"
 
 
-def load(address: str) -> dict:
+def _subject_address(entry: dict) -> str:
+    """The property the run resolved to. The address that was asked for is never evidence."""
+    subject = entry.get("subject")
+    if isinstance(subject, dict):
+        for field in ("formatted", "label", "address"):
+            value = str(subject.get(field) or "").strip()
+            if value:
+                return value
+    return ""
+
+
+def entry_crm_id(entry: dict) -> str:
+    if not isinstance(entry, dict):
+        return ""
+    subject = entry.get("subject") if isinstance(entry.get("subject"), dict) else {}
+    return str(entry.get("crm_uuid") or subject.get("crm_uuid") or "").strip()
+
+
+def subject_check(address: str, entry: dict, *, property_id: str | None = None) -> str:
+    """'match', 'conflict' or 'unknown' for a comps or rehab result against the requested address."""
+    if not isinstance(entry, dict) or not normalize_address(address):
+        return "unknown"
+    cached_id = entry_crm_id(entry)
+    if property_id and cached_id and cached_id != str(property_id):
+        return "conflict"
+    subject = entry.get("subject") if isinstance(entry.get("subject"), dict) else {}
+    return address_match.compare(address, _subject_address(entry), subject)
+
+
+def subject_matches(address: str, entry: dict, *, property_id: str | None = None) -> bool:
+    return subject_check(address, entry, property_id=property_id) == "match"
+
+
+def load(address: str, *, property_id: str | None = None) -> dict:
     try:
-        data = json.loads(_path(address).read_text(encoding="utf-8"))
+        data = json.loads(_path(address, property_id=property_id).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
-    return {k: v for k, v in data.items()
-            if isinstance(v, dict) and time.time() - float(v.get("saved_at") or 0) <= TTL_SEC}
+    return {
+        k: v for k, v in data.items()
+        if isinstance(v, dict)
+        and time.time() - float(v.get("saved_at") or 0) <= TTL_SEC
+        and subject_matches(address, v, property_id=property_id)
+    }
 
 
-def save(address: str, part: str, result: dict) -> None:
-    """Keep a successful comps or rehab result for this address. A failed run is never cached."""
+def save(address: str, part: str, result: dict, *, property_id: str | None = None) -> None:
+    """Keep a successful comps or rehab result for this address. A failed run, or one that resolved
+    to a different or unconfirmed property, is never cached."""
     if not isinstance(result, dict) or result.get("ok") is False or not address:
         return
-    data = load(address)
+    if not subject_matches(address, result, property_id=property_id):
+        return
+    data = load(address, property_id=property_id)
     clean = {k: v for k, v in result.items() if not k.startswith("_") and k not in ("note_write",)}
-    data[part] = {**clean, "saved_at": time.time()}
-    _path(address).write_text(json.dumps(data, ensure_ascii=False, default=str), encoding="utf-8")
+    data[part] = {**clean, "saved_address": address, "saved_at": time.time()}
+    _path(address, property_id=property_id).write_text(json.dumps(data, ensure_ascii=False, default=str), encoding="utf-8")
 
 
 def _num(value) -> float | None:

@@ -7,8 +7,11 @@
 
 An Activity says how to count its items, list one slice of them, and do one item. The engine
 sizes each step from the shared timing ledger and the activity's rate capacity, so no step comes
-near the worker time limit and no model context ever holds the whole job. A step that is
-replayed after a lost worker skips the items it already saved.
+near the worker time limit and no model context ever holds the whole job.
+
+The approval covers the exact ids the plan listed, whatever its size. The whole message has to read
+as consent to the whole plan, and one message approves one plan. Each id is claimed before it runs,
+so a step that is replayed or delivered twice never does an item a second time.
 """
 from __future__ import annotations
 
@@ -36,16 +39,65 @@ CHUNK_SECONDS = max(30, int(os.environ.get("BATCH_CHUNK_SECONDS", "240")))
 # Items worked at once inside one step.
 WORKERS = min(8, max(1, int(os.environ.get("BATCH_WORKERS", "2"))))
 MAX_ITEMS = max(1, int(os.environ.get("BATCH_MAX_ITEMS", "20000")))
+# Every plan saves the exact ids it covers. Above this size they're saved in blocks, and each step
+# also rechecks that the source still lists the same items before it runs.
+FREEZE_ITEMS = max(0, int(os.environ.get("BATCH_FREEZE_ITEMS", "1000")))
+BLOCK = 1000
+# Listing the ids happens while the operator waits. A plan covers what fits in this many seconds.
+LIST_SECONDS = max(10, int(os.environ.get("BATCH_LIST_SECONDS", "90")))
+LIST_PAGE = 100
+# How long one worker holds a step without claiming another item before a second may take it over.
+LEASE_SECONDS = 300
+FLUSH_ITEMS = 10
+HEAD = 25
 PLAN_TTL = 6 * 3600
 MILESTONES = (0.25, 0.5, 0.75)
 INDEX = "batch:index"
+PLANS = "batch:plans"  # large plans still waiting for an answer, so their saved lists get cleaned up
 KEEP = 50
 CELL = 300
 TOOL_NAMES = frozenset({"plan_batch", "start_batch", "batch_status"})
 
-_APPROVE = re.compile(r"\b(?:yes|yep|yeah|approved?|go ahead|go for it|run it|do it|start it|proceed|confirm(?:ed)?|"
-                      r"send it|ok(?:ay)?|sounds good)\b")
-_REFUSE = re.compile(r"\b(?:no|not|don'?t|do not|wait|hold|stop|cancel|never|instead|change|smaller|less)\b")
+# An approval is read as a list of parts, and every word of the message has to belong to one. Anything
+# left over ("yes, just the first ten", "run it by the team") means it isn't consent to this plan.
+_VERB = r"(?:approve|confirm|run|start|do|launch|begin|kick off|go ahead with|proceed with|go with)"
+_WHOLE = (r"(?:(?:the|this|that|your|my)(?: (?:whole|entire|full))? (?:plan|job|batch|thing)|"
+          r"(?:the )?whole thing|all of (?:it|them|those)|it|this|that)")
+# In each list the longer wording comes first: the first one that fits is taken.
+_CONSENT = (
+    rf"(?:i |let's )?{_VERB} {_WHOLE}|i approve you (?:doing|running|starting) (?:it|this|that)|"
+    rf"i approve(?: of {_WHOLE})?|"
+    r"yes|yep|yup|yeah|yea|sure(?: thing)?|absolutely|definitely|of course|ok(?:ay)?|alright|all right|"
+    r"(?:it's |that's |you're |plan |all )?approved|confirmed?|approve|proceed|start|"
+    r"go ahead|go for it|send it|let's (?:go|do (?:it|this|that))|"
+    r"(?:sounds|looks) (?:good|great)(?: to me)?|(?:that )?works for me|that works|(?:fine|good) (?:by|with) me|"
+    r"you have my (?:ok|approval|go ahead)"
+)
+_FINE = r"(?:is|are|looks?|sounds?) (?:fine|good|great|ok(?:ay)?)(?: (?:by|with|to) me)?"
+_FILLER = (
+    r"please|thanks(?: a lot| so much)?|thank you(?: so much)?|great|perfect|cool|awesome|nice|uh+|um+|er+|ah+|oh|well|hey|hi|"
+    r"right|(?:right )?now|right away|today|for me|to me|then|and|so|just|you can|you may|feel free to|"
+    r"no problem|no worries|not a problem|no changes|"
+    rf"(?:the |that )?(?:cost|price|usage|time|timing|count)(?: and (?:the )?(?:cost|price|usage|time|timing|count))? {_FINE}|"
+    rf"(?:about )?\d+(?:\.\d+)? ?(?:min(?:ute)?s?|h(?:ou)?rs?|sec(?:ond)?s?) {_FINE}|"
+    r"(?:ping|tell|message|text|notify) me (?:here )?(?:when|once) (?:it's|it is|you're|that's) (?:all )?(?:done|finished|ready)|"
+    r"let me know (?:when|once) (?:it's|it is|you're|that's) (?:all )?(?:done|finished|ready)"
+)
+# Punctuation and a plain thumbs-up between the parts. A quote mark, "/" or "👎" is none of these.
+_GAP = re.compile("[\\s.,!;:*_()\u2026\u2013\u2014\ufe0f\U0001f3fb-\U0001f3ff👍👌✅🙏🙂🚀💯🎉-]*")
+# Any of these wins over a yes or a matching code: a no, a stop, a change, a condition or a doubt.
+_REFUSE = re.compile(
+    r"\b(?:no|nope|nah|not|none|never|nothing|zero|\w+n't|dont|cant|cannot|wont|shouldnt|cancel\w*|abort\w*|stop\w*|halt|"
+    r"hold|wait|pause|quit|scrap|forget|skip|drop|undo|reject\w*|declin\w+|refus\w+|"
+    r"chang\w+|change|different|instead|rather|smaller|bigger|larger|fewer|less|reduce|lower|half|only|"
+    r"but|except|unless|if|until|later|tomorrow|tonight|maybe|perhaps|unsure|hmm+|"
+    r"let me|by me|past me|what|how|why|which|explain)\b|\?")
+_CANCEL = re.compile(r"\b(?:cancel|abort|scrap|forget|reject|decline|never mind|nevermind)\b")
+# Reads like a no but isn't one.
+_HARMLESS = re.compile(r"\b(?:no (?:problem|worries|changes)|not a problem|feel free|"
+                       r"let me know (?:when|once) (?:it's|it is|you're|that's) (?:all )?(?:done|finished|ready))\b")
+_QUOTED = re.compile(r"\"[^\"]*\"|“[^”]*”|‘[^’]*’|(?<!\w)'[^']+'(?!\w)")
+_DURATION = re.compile(r"\b\d+(?:\.\d+)? ?(?:min(?:ute)?s?|h(?:ou)?rs?|sec(?:ond)?s?)\b")
 
 
 class StopBatch(RuntimeError):
@@ -77,6 +129,8 @@ class Activity:
     capacity: Callable[[], tuple[float, int, int]] | None = None
     context: Callable[[], Any] | None = None    # wraps each item, e.g. the background rate share
     note: Callable[[int], str] | None = None    # what the operator should know before approving
+    # free: (metered units left on the account or None if unknown, auto-use on)
+    allowance: Callable[[], tuple[int | None, bool]] | None = None
 
 
 ACTIVITIES: dict[str, Activity] = {}
@@ -136,28 +190,180 @@ def _code(plan_id: str, activity: str, args: dict, total: int) -> str:
     return f"{int(hashlib.sha256(raw.encode()).hexdigest(), 16) % 1_000_000:06d}"
 
 
-def propose(agent: str, activity_name: str, args: dict, *, limit: int | None, payload: dict) -> dict:
+def _clock() -> float:
+    return time.monotonic()
+
+
+def _digest(ids: list) -> str:
+    return hashlib.sha256(json.dumps([str(i) for i in ids]).encode()).hexdigest()[:20]
+
+
+def _signature(activity: Activity, args: dict, found: int, head: int) -> str:
+    """Free check that the source still selects the same items: the count and the first `head` ids.
+
+    `head` is saved with the plan, so every check reads the same slice the plan was made from."""
+    return f"{found}:{_digest(_list(activity, args, head))}"
+
+
+def _list(activity: Activity, args: dict, total: int) -> list[str]:
+    """The first `total` ids in list order, or as many as LIST_SECONDS allows. May hold repeats."""
+    ids: list[str] = []
+    started = _clock()
+    while len(ids) < total:
+        size = min(max(activity.page_size, LIST_PAGE), total - len(ids))
+        page = [str(i) for i in activity.collect(args, len(ids), size)]
+        ids.extend(page)
+        if len(page) < size or _clock() - started > LIST_SECONDS:
+            break
+    return ids
+
+
+def _block_key(plan_id: str, n: int) -> str:
+    return f"batch:plan:{plan_id}:ids:{n}"
+
+
+def _save_blocks(plan_id: str, ids: list[str]) -> list[str]:
+    """The approved ids, in order, in pieces small enough to read one step at a time."""
+    blocks = [ids[i:i + BLOCK] for i in range(0, len(ids), BLOCK)]
+    for n, block in enumerate(blocks):
+        state.put(_block_key(plan_id, n), block)
+    return [_digest(block) for block in blocks]
+
+
+def _drop_blocks(plan_id: str, count: int) -> None:
+    for n in range(count):
+        state.put(_block_key(plan_id, n), None)
+
+
+def _sweep_plans(keep: str = "", count: int = 0) -> None:
+    """Forget the saved lists of large plans nobody started in time."""
+    now = time.time()
+    dead: list = []
+
+    def decide(old):
+        rows = [r for r in old or [] if isinstance(r, list) and len(r) == 3]
+        dead.extend(r for r in rows if now - r[1] > PLAN_TTL)
+        live = [r for r in rows if now - r[1] <= PLAN_TTL]
+        return live + ([[keep, now, count]] if keep else []), None
+
+    state.update(PLANS, decide)
+    for plan_id, _, blocks in dead:
+        if (state.get(_key(plan_id)) or {}).get("status") != "running":
+            _drop_blocks(plan_id, blocks)
+
+
+def _approved_ids(record: dict, offset: int, size: int) -> list[str] | None:
+    """One step's ids from the approved list. None when the saved list is missing or altered."""
+    if record.get("selection") is not None:
+        return list(record["selection"][offset:offset + size])
+    blocks, out = record.get("blocks") or [], []
+    for n in range(offset // BLOCK, math.ceil((offset + size) / BLOCK)):
+        block = state.get(_block_key(record["id"], n))
+        if n >= len(blocks) or not isinstance(block, list) or _digest(block) != blocks[n]:
+            return None
+        out.extend(block[max(0, offset - n * BLOCK):max(0, offset + size - n * BLOCK)])
+    return out if len(out) == size else None
+
+
+def _origin(payload: dict) -> dict:
+    return {"channel": str(payload.get("channel_id") or ""), "thread": payload.get("thread"),
+            "operator_id": payload.get("operator_id"), "conversation_id": str(payload.get("conversation_id") or "")}
+
+
+def _plan_key(plan_id: str) -> str:
+    return f"batch:plan:{plan_id}"
+
+
+def _place_key(payload: dict) -> str:
+    """One operator in one room or thread. Every employee's plans there wait on the same person's answer."""
+    here = _origin(payload)
+    return "batch:place:" + json.dumps([here["operator_id"], here["channel"], here["thread"] or None], default=str)
+
+
+def _place(old: Any) -> dict:
+    """The place's plans waiting for an answer, and which plan each message already started."""
+    old, now = old if isinstance(old, dict) else {}, time.time()
+    return {"plans": [p for p in old.get("plans") or [] if now - p[1] <= PLAN_TTL][-KEEP:],
+            "replies": {turn: r for turn, r in (old.get("replies") or {}).items() if now - r[1] <= 2 * PLAN_TTL}}
+
+
+def _waiting(plan_id: str, payload: dict) -> list[dict]:
+    """Other plans this operator was shown here in an earlier message and hasn't answered."""
+    out = []
+    for other, _ in _place(state.get(_place_key(payload)))["plans"]:
+        saved = state.get(_plan_key(other)) if other != plan_id else None
+        if (isinstance(saved, dict) and saved["status"] == "proposed" and time.time() - saved["created"] <= PLAN_TTL
+                and saved["turn"] != _turn(payload) and not _origin_problem(saved, payload)):
+            out.append(saved)
+    return out
+
+
+def _withdraw(plan_id: str, agent: str, payload: dict) -> bool:
+    """Take back this employee's own unanswered plan because the operator wants a different one."""
+    dropped: list[int] = []
+
+    def decide(old):
+        if (not isinstance(old, dict) or old.get("status") != "proposed" or old.get("agent") != agent
+                or _origin_problem(old, payload)):
+            return old, False
+        dropped.append(len(old.get("blocks") or []))
+        return {**old, "status": "replaced"}, True
+
+    done = state.update(_plan_key(plan_id), decide)
+    if done:
+        _drop_blocks(plan_id, dropped[-1])
+    return done
+
+
+def propose(agent: str, activity_name: str, args: dict, *, limit: int | None, payload: dict,
+            replaces: str = "") -> dict:
     """Count for free and save a plan. Nothing runs or spends here."""
     activity = ACTIVITIES.get(activity_name)
     if activity is None:
         raise ValueError(f"Unknown activity. Pick one of: {sorted(ACTIVITIES)}")
     if not isinstance(args, dict):
         raise ValueError("args must be an object.")
+    from . import usage
+
+    if activity.usage_per_item and (usage.current()["refused"] or usage.refuses(payload.get("text") or "")):
+        return {"ok": False, "error": "You said not to spend property usage, so no paid job was planned."}
     found = int(activity.count(args))
     wanted = found if not limit else min(found, int(limit))
     total = min(wanted, MAX_ITEMS)
     if total <= 0:
         return {"ok": False, "error": "Nothing matches that. No plan saved."}
-    sized = plan(activity, total)
     plan_id = uuid.uuid4().hex[:10]
-    code = _code(plan_id, activity.name, args, total)
+    # The approval covers these exact items, not "whatever the search returns later".
+    listed = _list(activity, args, total)
+    ids = list(dict.fromkeys(listed))
+    if not ids:
+        return {"ok": False, "error": "Nothing matches that. No plan saved."}
+    cut_short = len(listed) < total and len(listed) >= max(activity.page_size, LIST_PAGE)
+    total = len(ids)
+    sized = plan(activity, total)
+    large = total > FREEZE_ITEMS
+    blocks = _save_blocks(plan_id, ids) if large else []
+    _sweep_plans(plan_id if large else "", len(blocks))
+    code = _code(plan_id, activity.name, {**args, "selection": _digest(ids)}, total)
+    # A plan saved whole is compared whole at the start. A large one is compared step by step as it runs.
+    head = min(HEAD, len(listed)) if large else len(listed)
     saved = {
         **sized, "id": plan_id, "agent": agent, "args": args, "found": found, "code": code,
-        "status": "proposed", "created": time.time(), "turn": _turn(payload),
-        "channel": str(payload.get("channel_id") or ""), "thread": payload.get("thread"),
-        "operator_id": payload.get("operator_id"),
+        "status": "proposed", "created": time.time(), "turn": _turn(payload), **_origin(payload),
+        "selection": None if large else ids, "blocks": blocks,
+        # With repeats in the listing, a step's place in the list isn't its place in the source.
+        "in_order": len(ids) == len(listed), "head": head,
+        "signature": f"{found}:{_digest(listed[:head])}",
+        "usage_cap": sized["usage"], "revision": _revision(agent, activity.skill),
     }
-    state.put(f"batch:plan:{plan_id}", saved)
+    state.put(_plan_key(plan_id), saved)
+
+    def add(old):
+        place = _place(old)
+        return {**place, "plans": [*place["plans"], [plan_id, saved["created"]]][-KEEP:]}, None
+
+    state.update(_place_key(payload), add)
+    replaced = bool(replaces) and _withdraw(replaces, agent, payload)
     out = {
         "ok": True, "plan_id": plan_id, "items": total, "matching": found,
         "steps": sized["chunks"], "per_step": sized["chunk_size"], "at_a_time": sized["workers"],
@@ -165,8 +371,11 @@ def propose(agent: str, activity_name: str, args: dict, *, limit: int | None, pa
         "note": ("Nothing ran or was charged. Show the operator this plan in two short lines: how many, "
                  "the usage, the time and the code. Then stop and wait for their OK in a new message."),
     }
-    if total < wanted:
-        out["capped"] = f"Plans stop at {MAX_ITEMS:,} items. Ask for the rest as a second plan after this one."
+    if replaced:
+        out["replaced"] = replaces
+    if cut_short or wanted > MAX_ITEMS:
+        out["capped"] = (f"This plan covers exactly the first {total:,}. That's as many as one plan can list. "
+                         "Plan the rest separately with a narrower search, like one ZIP or property type.")
     if sized["usage"]:
         out["usage"] = f"up to {sized['usage']:,} {activity.usage_unit}".strip()
     if activity.note:
@@ -180,45 +389,170 @@ def propose(agent: str, activity_name: str, args: dict, *, limit: int | None, pa
 
 def approval_problem(heard: str, plan_id: str, payload: dict) -> str:
     """Empty when the operator's own words in this turn approve this saved plan."""
-    saved = state.get(f"batch:plan:{plan_id}") if plan_id else None
+    saved = state.get(_plan_key(plan_id)) if plan_id else None
     if not isinstance(saved, dict):
         return "No saved plan with that id. Size it with plan_batch first."
     if saved["status"] != "proposed":
         return "That plan already started or was replaced."
     if time.time() - saved["created"] > PLAN_TTL:
         return "That plan is old. Size it again with plan_batch so the count and time are current."
+    if problem := _origin_problem(saved, payload):
+        return problem
     if saved["turn"] and saved["turn"] == _turn(payload):
         return "The operator has to see the plan before approving it. Show it and wait for their next message."
-    text = " ".join(str(heard or "").replace("’", "'").casefold().split())
-    if saved["code"] in text:
+    if problem := _reply_problem(_place(state.get(_place_key(payload))), plan_id, payload):
+        return problem
+    said = _decision(heard, saved)
+    if said == "yes":
+        others = _waiting(plan_id, payload)
+        if others and not re.search(rf"(?<!\d){saved['code']}(?!\d)", str(heard)):
+            listed = "; ".join(f"{p['total']:,} {p['label']}, code {p['code']}" for p in [saved, *others])
+            return (f"Not approved yet: {len(others) + 1} plans are waiting and that yes could mean any of them. Nothing "
+                    f"started. Ask which one and wait for its code: {listed}.")
         return ""
-    if _APPROVE.search(text) and not _REFUSE.search(text):
-        return ""
-    return "Not approved yet. Show the plan and wait for a yes, go ahead, or the code."
+    if said == "cancel":
+        state.update(_plan_key(plan_id), lambda p: (
+            {**p, "status": "cancelled"} if isinstance(p, dict) and p.get("status") == "proposed" else p, None))
+        _drop_blocks(plan_id, len(saved.get("blocks") or []))
+        return "Not approved: the operator cancelled this plan. Nothing started."
+    if said == "no":
+        return ("Not approved: the operator refused, asked something or wants a change. Nothing started. Answer them; "
+                "for a different job, size a new plan with plan_batch and pass this plan's id as replaces.")
+    return ("Not approved yet: that message isn't a clear yes to the whole plan. Nothing started. Answer what they said. "
+            "If they want a different amount, size a new plan with plan_batch and pass this plan's id as replaces. "
+            "Either way, wait for their next message: a plain yes, go ahead, or the code.")
+
+
+def _decision(heard: str, saved: dict) -> str:
+    """What the operator's message says about this plan: "yes", "no", "cancel" or "" for neither.
+
+    A refusal, change, condition or question wins over any yes or code beside it. After that, the whole
+    message has to be consent (_consents). Quoted text is somebody repeating the plan, not answering it."""
+    from . import usage
+
+    lines = [line for line in str(heard or "").splitlines() if not line.lstrip().startswith(">")]
+    whole = " ".join(" ".join(lines).replace("`", " ").casefold().split()).replace("’", "'")
+    text = " ".join(_QUOTED.sub(" ", whole).split())
+    code, plan_id = str(saved["code"]), str(saved.get("id") or "\0").casefold()
+    numbers = re.findall(r"\d[\d,.\-]*\d|\d", _DURATION.sub(" ", text.replace(plan_id, " ")))
+    # Another amount, another plan's code, or a longer number that happens to hold this one.
+    other = any(n.replace(",", "") not in (code, str(saved.get("total"))) for n in numbers)
+    if _CANCEL.search(text):
+        return "no" if other else "cancel"
+    if other or _REFUSE.search(_HARMLESS.sub(" ", whole)) or saved.get("usage") and usage.refuses(whole):
+        return "no"
+    return "yes" if _consents(whole, saved) else ""
+
+
+def _consents(text: str, saved: dict) -> bool:
+    """True when every part of the message is consent, the plan's code or total, or small talk around it."""
+    ids = "|".join(re.escape(str(v).casefold()) for v in (saved["code"], saved.get("id")) if v)
+    total = int(saved.get("total") or 0)
+    count = rf"(?:all )?(?:the )?(?:{total}|{total:,})(?: of (?:them|those))?"
+    things = "|".join(["items", "records", "properties", "rows", re.escape(str(saved.get("label") or "items").casefold())])
+    named = (rf"(?:(?:here's|here is|it's|heres) )?(?:(?:for|with|on|use) )?(?:(?:the|my|your|this) )?"
+             rf"(?:confirmation )?(?:(?:code|plan|job|batch)(?: is)?[ :#]*)?(?:{ids})")
+    consent = re.compile(rf"(?:(?:i )?{_VERB} (?:{count}(?: (?:{things}))?|{named})|{_CONSENT})(?!\w)")
+    # Longest wins, so "the cost is fine" is never read as something shorter with words left over.
+    filler = re.compile(rf"(?:{_FILLER}|@?{re.escape(str(saved.get('agent') or 'agent').casefold())}|"
+                        rf"(?:for )?{count}(?: (?:{things}))?)(?!\w)")
+    code = re.compile(rf"{named}(?!\w)")
+    at, agreed, text = _GAP.match(text).end(), False, text.rstrip()
+    while at < len(text):
+        found = [(m.end(), says) for m, says in ((consent.match(text, at), True), (code.match(text, at), True),
+                                                 (filler.match(text, at), False)) if m]
+        if not found:
+            return False
+        at, says = max(found)
+        agreed = agreed or says
+        at = _GAP.match(text, at).end()
+    return agreed
+
+
+def _reply_problem(place: dict, plan_id: str, payload: dict) -> str:
+    """One message approves one plan, however many times it's delivered or how many workers have it."""
+    turn = _turn(payload)
+    if not turn:
+        return "Can't tell which message approved this. Ask the operator to approve it again."
+    used = place["replies"].get(turn)
+    if used and used[0] == plan_id:
+        return "That plan already started from this message. Don't start it again."
+    if used:
+        return "That message already started another plan. This one needs its own approval in a new message."
+    return ""
+
+
+def _origin_problem(saved: dict, payload: dict) -> str:
+    """The plan belongs to the operator, room, thread and conversation that asked for it."""
+    here = _origin(payload)
+    if saved.get("operator_id") != here["operator_id"]:
+        return "Only the operator who asked for this plan can approve it."
+    if saved.get("channel") and saved["channel"] != here["channel"]:
+        return "That plan was made in another room. Approve it there, or size it again here."
+    if (saved.get("thread") or None) != (here["thread"] or None):
+        return "That plan was made in another thread. Approve it there, or size it again here."
+    if saved.get("conversation_id") and here["conversation_id"] and saved["conversation_id"] != here["conversation_id"]:
+        return "That plan belongs to another conversation. Size it again here."
+    return ""
 
 
 def start(agent: str, plan_id: str, payload: dict) -> dict:
-    """Mark the plan started and queue the first step. Exactly once per plan."""
-    def claim(saved):
-        if not isinstance(saved, dict) or saved.get("status") != "proposed" or saved.get("agent") != agent:
-            return saved, None
-        if saved["channel"] and saved["channel"] != str(payload.get("channel_id") or ""):
-            return saved, None
-        return {**saved, "status": "started"}, saved
-
-    saved = state.update(f"batch:plan:{plan_id}", claim)
-    if not saved:
+    """Mark the plan started and queue the first step. Exactly once per plan, and one plan per message."""
+    saved = state.get(_plan_key(plan_id)) if plan_id else None
+    if not isinstance(saved, dict):
         return {"ok": False, "error": "That plan can't start from here. Size it again with plan_batch."}
-    record = {
-        "id": plan_id, "activity": saved["activity"], "label": saved["label"], "args": saved["args"],
-        "total": saved["total"], "chunk_size": saved["chunk_size"], "chunks": saved["chunks"],
-        "workers": saved["workers"], "agent": agent, "channel": saved["channel"], "thread": saved["thread"],
-        "operator_id": saved["operator_id"], "status": "running", "next": 1, "done": [], "processed": 0,
-        "failed": 0, "posted": [], "started": time.time(), "quoted": saved["seconds"],
-    }
-    state.put(_key(plan_id), record)
-    state.update(INDEX, lambda old: ([*(old or []), plan_id][-KEEP:], None))
-    _enqueue(record, 0)
+    if saved.get("status") != "proposed":
+        return {"ok": False, "error": "That plan already started or was replaced. Nothing new started."}
+    activity = ACTIVITIES.get(saved.get("activity", ""))
+    if activity is None:
+        return {"ok": False, "error": "That job's activity is no longer available."}
+    # Free recheck outside the lock; the claim below compares it with what was approved.
+    try:
+        fresh = _signature(activity, saved["args"], int(activity.count(saved["args"])), saved.get("head", HEAD))
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"Couldn't recheck the items ({type(exc).__name__}). Nothing started."}
+    revision = _revision(agent, activity.skill)
+
+    def claim(current, place) -> tuple[str, str]:
+        """(problem, the plan's new status). Read under the lock, so nothing here goes to the network."""
+        if not isinstance(current, dict) or current.get("status") != "proposed" or current.get("agent") != agent:
+            return "That plan already started, or can't start from here. Nothing new started.", ""
+        if time.time() - current["created"] > PLAN_TTL:
+            return "That plan is old. Size it again with plan_batch.", "expired"
+        if problem := _origin_problem(current, payload):
+            return problem, ""
+        if current.get("turn") and current["turn"] == _turn(payload):
+            return "The operator has to see the plan before approving it. Wait for their next message.", ""
+        if problem := _reply_problem(place, plan_id, payload):
+            return problem, ""
+        if current.get("signature") and current["signature"] != fresh:
+            return ("The items changed since you approved this plan. Nothing started. Size it again "
+                    "with plan_batch and approve the new plan."), "stale"
+        if current.get("revision") and current["revision"] != revision:
+            return ("The skill or its settings changed since you approved this plan. Nothing started. "
+                    "Size it again with plan_batch."), "stale"
+        return "", "started"
+
+    # The message, the plan, the job and its first step are saved together or not at all: a worker lost
+    # here leaves the plan waiting, and a second worker finds the message already used.
+    where, plan_key = _place_key(payload), _plan_key(plan_id)
+    with bus.transaction(f"kv:{where}") as tx:
+        place, current = _place(_read(tx, where)), _read(tx, plan_key)
+        problem, status = claim(current, place)
+        if status:
+            tx.put(plan_key, {**current, "status": status})
+        if not problem:
+            record = _record(agent, activity, current)
+            place["replies"][_turn(payload)] = [plan_id, time.time()]
+            place["plans"] = [p for p in place["plans"] if p[0] != plan_id]
+            tx.put(where, place)
+            tx.put(_key(plan_id), record)
+            tx.put(INDEX, [*(_read(tx, INDEX) or []), plan_id][-KEEP:])
+            _enqueue(record, 0, put=tx.insert)
+    if problem:
+        if status:
+            _drop_blocks(plan_id, len(saved.get("blocks") or []))
+        return {"ok": False, "error": problem}
     return {
         "ok": True, "started": plan_id, "items": record["total"], "steps": record["chunks"],
         "time": saved["eta"],
@@ -227,8 +561,30 @@ def start(agent: str, plan_id: str, payload: dict) -> dict:
     }
 
 
-def _enqueue(record: dict, index: int, *, delay: float = 0) -> None:
-    bus.enqueue(
+def _read(tx, key: str) -> Any:
+    value = tx.get(key, lock=True)
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def _record(agent: str, activity: Activity, saved: dict) -> dict:
+    """The running job, from the plan the operator approved."""
+    return {
+        "id": saved["id"], "activity": saved["activity"], "label": saved["label"], "args": saved["args"],
+        "total": saved["total"], "chunk_size": saved["chunk_size"], "chunks": saved["chunks"],
+        "workers": saved["workers"], "agent": agent, "channel": saved["channel"], "thread": saved["thread"],
+        "operator_id": saved["operator_id"], "conversation_id": saved.get("conversation_id", ""),
+        "selection": saved.get("selection"), "blocks": saved.get("blocks") or [],
+        "in_order": saved.get("in_order", True), "signature": saved.get("signature", ""),
+        "head": saved.get("head", HEAD),
+        "usage_cap": saved.get("usage_cap", saved["total"] * activity.usage_per_item),
+        "revision": saved.get("revision", ""),
+        "status": "running", "next": 1, "done": [], "processed": 0,
+        "failed": 0, "posted": [], "started": time.time(), "quoted": saved["seconds"],
+    }
+
+
+def _enqueue(record: dict, index: int, *, delay: float = 0, put: Callable[..., Any] | None = None) -> None:
+    (put or bus.enqueue)(
         record["agent"], "batch_chunk",
         {"batch": record["id"], "index": index, "safe_retry": True, "operator_id": record["operator_id"],
          "channel_id": record["channel"]},
@@ -270,7 +626,58 @@ def _one(activity: Activity, item: Any) -> dict:
         return activity.run_item(item)
 
 
-def _work(activity: Activity, todo: list, workers: int, part: dict) -> tuple[int, StopBatch | None, Pause | None]:
+class _Claims:
+    """Who is working a step, and which of its items were already started. One worker at a time."""
+
+    def __init__(self, part_key: str):
+        self.key, self.token, self.lost = f"{part_key}:claims", uuid.uuid4().hex, False
+
+    def open(self) -> tuple[float, set[str]]:
+        """(seconds until the current holder's turn runs out, items started earlier). 0 means it's ours."""
+        def take(old):
+            old = old if isinstance(old, dict) else {}
+            wait_for = float(old.get("until") or 0) - time.time()
+            if wait_for > 0:
+                return old, (wait_for, set())
+            started = list(old.get("ids") or [])
+            return {"token": self.token, "until": time.time() + LEASE_SECONDS, "ids": started}, (0.0, set(started))
+        return state.update(self.key, take)
+
+    def take(self, item: str) -> bool:
+        """Record an item as started, before it runs. False when another worker took the step over."""
+        def claim(old):
+            if not isinstance(old, dict) or old.get("token") != self.token or item in old["ids"]:
+                return old, False
+            return {**old, "until": time.time() + LEASE_SECONDS, "ids": [*old["ids"], item]}, True
+        got = state.update(self.key, claim)
+        self.lost = self.lost or not got
+        return got
+
+    def give_back(self, item: str) -> None:
+        self._mine(lambda old: {**old, "ids": [i for i in old["ids"] if i != item]})
+
+    def close(self) -> None:
+        self._mine(lambda old: {**old, "until": 0})
+
+    def _mine(self, change) -> None:
+        state.update(self.key, lambda old: (
+            change(old) if isinstance(old, dict) and old.get("token") == self.token else old, None))
+
+
+def _save_part(part_key: str, part: dict) -> dict:
+    """Merge finished rows into the saved step, so two workers never erase each other's receipts."""
+    def merge(old):
+        old = old if isinstance(old, dict) else {}
+        rows = {r["id"]: r for r in [*(old.get("rows") or []), *part["rows"]]}
+        failed = {f["id"]: f for f in [*(old.get("failed") or []), *part["failed"]] if f["id"] not in rows}
+        new = {"ids": part["ids"] if part["ids"] is not None else old.get("ids"),
+               "rows": list(rows.values()), "failed": list(failed.values())}
+        return new, new
+    return state.update(part_key, merge)
+
+
+def _work(activity: Activity, todo: list, workers: int, part: dict, claims: _Claims,
+          save: Callable[[], None]) -> tuple[int, StopBatch | None, Pause | None]:
     """Run the items. On a stop or pause, start no new item; the ones running finish and are saved."""
     stop: StopBatch | None = None
     pause: Pause | None = None
@@ -279,8 +686,10 @@ def _work(activity: Activity, todo: list, workers: int, part: dict) -> tuple[int
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         running: dict = {}
         while queue or running:
-            while queue and len(running) < workers and not (stop or pause):
+            while queue and len(running) < workers and not (stop or pause or claims.lost):
                 item = queue.pop(0)
+                if not claims.take(item):
+                    break
                 running[pool.submit(contextvars.copy_context().run, _one, activity, item)] = item
             if not running:
                 break
@@ -294,6 +703,7 @@ def _work(activity: Activity, todo: list, workers: int, part: dict) -> tuple[int
                     continue
                 except Pause as exc:
                     pause = pause or exc
+                    claims.give_back(item)
                     continue
                 except Exception as exc:  # noqa: BLE001 — one bad item never ends the batch
                     part["failed"].append({"id": str(item), "error": f"{type(exc).__name__}: {str(exc)[:160]}"})
@@ -301,6 +711,8 @@ def _work(activity: Activity, todo: list, workers: int, part: dict) -> tuple[int
                     continue
                 part["rows"].append({"id": str(item), **flatten(row)})
                 done += 1
+                if done % FLUSH_ITEMS == 0:
+                    save()
     return done, stop, pause
 
 
@@ -312,31 +724,85 @@ def run_chunk(agent: str, payload: dict) -> dict:
         return {"text": ""}
     activity = ACTIVITIES.get(record["activity"])
     if activity is None:
-        return _finish(batch_id, "That job's activity is no longer available.")
+        return _finish(batch_id, "That job's activity is no longer available")
+    if index in record["done"]:
+        return _already_done(record, index)
     part_key = f"{_key(batch_id)}:part:{index}"
+    claims = _Claims(part_key)
+    wait_for, begun = claims.open()
+    if wait_for:
+        # The same step arrived twice. Look again once the worker that has it is done or gone.
+        _enqueue(record, index, delay=wait_for + 5)
+        return {"text": ""}
+    try:
+        return _run_step(record, activity, index, part_key, claims, begun)
+    finally:
+        claims.close()
+
+
+def _already_done(record: dict, index: int) -> dict:
+    """A finished step delivered again: make sure the job moves on, and do nothing twice."""
+    following = (record.get("after") or {}).get(str(index))
+    if following is not None and following not in record["done"] and not state.get(
+            f"{_key(record['id'])}:part:{following}:claims"):
+        _enqueue(record, following)
+    elif len(record["done"]) >= record["chunks"]:
+        return _finish(record["id"], "")
+    return {"text": ""}
+
+
+def _run_step(record: dict, activity: Activity, index: int, part_key: str, claims: _Claims, begun: set[str]) -> dict:
+    batch_id = record["id"]
     part = state.get(part_key) or {"ids": None, "rows": [], "failed": []}
     started = time.monotonic()
     stop: StopBatch | None = None
     pause: Pause | None = None
+    if blocked := _preflight(record, activity, frozen=part["ids"] is not None):
+        return _finish(batch_id, blocked)
     if part["ids"] is None:
         offset = index * record["chunk_size"]
+        size = min(record["chunk_size"], record["total"] - offset)
+        ids = _approved_ids(record, offset, size)
+        if ids is None:
+            return _finish(batch_id, "the approved list of items couldn't be read back. Plan the rest again")
         try:
-            part["ids"] = [str(i) for i in activity.collect(record["args"], offset,
-                                                             min(record["chunk_size"], record["total"] - offset))]
+            if record.get("selection") is None and record.get("in_order", True) \
+                    and [str(i) for i in activity.collect(record["args"], offset, size)] != ids:
+                return _finish(batch_id, "the matching items changed after you approved the job. Plan the rest again")
+            part["ids"] = ids
+            _save_part(part_key, part)
         except Pause as exc:
             pause = exc
         except Exception as exc:  # noqa: BLE001
             stop = StopBatch(f"listing the items failed ({type(exc).__name__})")
-        state.put(part_key, part)
     seen = {r["id"] for r in part["rows"]} | {f["id"] for f in part["failed"]}
+    for item in part["ids"] or []:
+        if item in begun and item not in seen:
+            part["failed"].append({"id": item, "error": "The worker stopped while this one was running. It may have been "
+                                                        "opened, so it was not opened again."})
+            seen.add(item)
     todo = [i for i in part["ids"] or [] if i not in seen]
+    capped: StopBatch | None = None
+    if activity.usage_per_item and todo:
+        # The approved usage is a ceiling for the whole job, across steps and replays.
+        spent = record["processed"] + (len(seen) if index not in record["done"] else 0)
+        room = (record.get("usage_cap", record["total"] * activity.usage_per_item)
+                - spent * activity.usage_per_item) // activity.usage_per_item
+        if room < len(todo):
+            todo = todo[:max(0, room)]
+            capped = StopBatch("it reached the usage you approved")
     done = 0
     if todo and not (stop or pause):
-        done, stop, pause = _work(activity, todo, record["workers"], part)
-        state.put(part_key, part)
+        done, stop, pause = _work(activity, todo, record["workers"], part, claims, lambda: _save_part(part_key, part))
+    if part["ids"] is not None:
+        part = _save_part(part_key, part)
+    if claims.lost:
+        return {"text": ""}  # another worker has this step now; it carries on from the saved rows
+    stop = stop or capped
     if done:
         timings.record(f"batch:{activity.name}", time.monotonic() - started, items=done)
     if pause and not stop:
+        claims.close()
         _enqueue(record, index, delay=pause.seconds)
         first = state.update(_key(batch_id), lambda r: ({**r, "paused": True} if isinstance(r, dict) else r,
                                                         isinstance(r, dict) and not r.get("paused")))
@@ -344,9 +810,7 @@ def run_chunk(agent: str, payload: dict) -> dict:
             return {"text": f"{record['label'].capitalize()} paused: {pause}. It picks up by itself in "
                             f"{timings.describe(pause.seconds).replace('about ', '')}."}
         return {"text": ""}
-    failed = len([f for f in part["failed"] if f["id"] not in seen])
-    exhausted = part["ids"] is not None and len(part["ids"]) < min(record["chunk_size"],
-                                                                   record["total"] - index * record["chunk_size"])
+    finished, failed = len(part["rows"]) + len(part["failed"]), len(part["failed"])
 
     def advance(r):
         if not isinstance(r, dict) or r.get("status") != "running":
@@ -354,12 +818,13 @@ def run_chunk(agent: str, payload: dict) -> dict:
         r = {**r, "paused": False}
         if index not in r["done"]:
             r["done"] = [*r["done"], index]
-            r["processed"] += done
+            r["processed"] += finished
             r["failed"] += failed
         nxt = None
-        if not stop and not exhausted and r["next"] < r["chunks"]:
+        if not stop and r["next"] < r["chunks"]:
             nxt, r["next"] = r["next"], r["next"] + 1
-        last = stop or exhausted or len(r["done"]) >= r["chunks"]
+            r["after"] = {**(r.get("after") or {}), str(index): nxt}
+        last = stop or len(r["done"]) >= r["chunks"]
         crossed = [m for m in MILESTONES if r["processed"] >= m * r["total"] and m not in r["posted"]]
         if crossed and not last:
             r["posted"] = [*r["posted"], *crossed]
@@ -378,6 +843,49 @@ def run_chunk(agent: str, payload: dict) -> dict:
         return {"text": f"{r['label'].capitalize()}: {r['processed']:,} of {r['total']:,} done. "
                         f"{timings.describe(left).capitalize()} left."}
     return {"text": ""}
+
+
+def _still_assigned(agent: str, skill: str) -> bool:
+    from . import skills
+    from .registry import load_agents
+
+    current = load_agents().get(agent)
+    return bool(current) and any(t.skill == skill for t in skills.tools_for(current))
+
+
+def _revision(agent: str, skill: str) -> str:
+    from . import skills
+    from .registry import load_agents
+
+    current = load_agents().get(agent)
+    return skills.revision(current, skill) if current and skill else ""
+
+
+def _preflight(record: dict, activity: Activity, *, frozen: bool) -> str:
+    """Before each step: the agent still holds the skill, the items are still the approved ones,
+    and the account still has usage. Empty when the step may run."""
+    try:
+        if not _still_assigned(record["agent"], activity.skill):
+            return f"{activity.skill} was taken off {record['agent'].capitalize()}"
+        if record.get("revision") and record["revision"] != _revision(record["agent"], activity.skill):
+            return (f"{record['agent'].capitalize()}'s {activity.skill} skill or its settings changed after you "
+                    "approved the job. Plan the rest again to run it on the current version")
+    except Exception as exc:  # noqa: BLE001
+        return f"couldn't confirm access ({type(exc).__name__})"
+    if record.get("selection") is None and not frozen and record.get("signature"):
+        try:
+            fresh = _signature(activity, record["args"], int(activity.count(record["args"])),
+                               record.get("head", HEAD))
+        except Exception as exc:  # noqa: BLE001
+            return f"couldn't recheck the items ({type(exc).__name__})"
+        if fresh != record["signature"]:
+            return "the matching items changed after you approved the job. Plan the rest again"
+    if activity.allowance and activity.usage_per_item:
+        with contextlib.suppress(Exception):
+            left, auto = activity.allowance()
+            if isinstance(left, int) and left < activity.usage_per_item and not auto:
+                return "the account is out of property usage for the month"
+    return ""
 
 
 def _finish(batch_id: str, stopped: str) -> dict:
@@ -417,6 +925,8 @@ def _finish(batch_id: str, stopped: str) -> dict:
                                               "failed": len(failures), "file": name if rows else ""}, None))
     for index in range(record.get("chunks", 0)):
         state.put(f"{_key(batch_id)}:part:{index}", None)
+        state.put(f"{_key(batch_id)}:part:{index}:claims", None)
+    _drop_blocks(batch_id, len(record.get("blocks") or []))
     _log(f"{batch_id} {'stopped' if stopped else 'done'}: {len(rows)} rows, {len(failures)} failed")
     return {"text": text, "files": files}
 
@@ -469,7 +979,8 @@ def tools(agent_name: str, payload: dict, skills: set[str]) -> list:
     def plan_run(args: dict) -> dict:
         limit = args.get("limit")
         return propose(agent_name, str(args.get("activity") or ""), args.get("args") or {},
-                       limit=int(limit) if limit else None, payload=payload)
+                       limit=int(limit) if limit else None, payload=payload,
+                       replaces=str(args.get("replaces") or ""))
 
     def start_run(args: dict) -> dict:
         return start(agent_name, str(args.get("plan_id") or ""), payload)
@@ -493,6 +1004,8 @@ def tools(agent_name: str, payload: dict, skills: set[str]) -> list:
                     "activity": {"type": "string", "enum": sorted(a.name for a in offered)},
                     "args": {"type": "object", "description": "The activity's inputs."},
                     "limit": {"type": "integer", "description": "At most this many items, in list order."},
+                    "replaces": {"type": "string", "description": "The plan_id this one takes the place of, when "
+                                 "the operator asked to change a plan they haven't approved."},
                 },
                 "required": ["activity", "args"],
             },
@@ -500,8 +1013,9 @@ def tools(agent_name: str, payload: dict, skills: set[str]) -> list:
         Tool(name="start_batch", skill="", run=start_run, schema={
             "name": "start_batch",
             "description": (
-                "Start a plan from plan_batch, only after the operator approved it in a later message (yes, "
-                "go ahead, or the code). It runs in the background in steps, posts progress here, and "
+                "Start a plan from plan_batch, only after the operator approved the whole plan in a later message "
+                "(yes, go ahead, or the code). One message starts one plan. With more than one plan waiting, they "
+                "have to give the code. It runs in the background in steps, posts progress here, and "
                 "attaches a file at the end."
             ),
             "input_schema": {
@@ -543,15 +1057,17 @@ def _map_count(args: dict) -> int:
     return int(found["total"] or 0)
 
 
-MAP_PAGE = 25
+MAP_PAGE = 100
 
 
 def _map_collect(args: dict, offset: int, limit: int) -> list:
     ds, _ = _clients()
     account, ids, at = ds.Account(), [], offset
+    prepared = account.map_query(_map_query(args))
+    if "pending" in prepared:
+        raise ValueError("That search needs a clear place first. Run map-search, settle the area, then plan.")
     while len(ids) < limit:
-        page = account.map_search(_map_query(args), limit=min(MAP_PAGE, limit - len(ids)), offset=at)
-        rows = page.get("properties") if isinstance(page, dict) else None
+        rows = account.map_page(prepared["query"], min(MAP_PAGE, limit - len(ids)), at).get("rows")
         if not rows:
             break
         ids.extend(str(r["id"]) for r in rows if isinstance(r, dict) and r.get("id"))
@@ -588,17 +1104,22 @@ def _map_capacity() -> tuple[float, int, int]:
     return pace, max(0, per_hour - used), per_hour
 
 
-def _map_note(total: int) -> str:
+def _map_allowance() -> tuple[int | None, bool]:
     ds, _ = _clients()
     usage = ds.Account().usage_left()
     if not isinstance(usage, dict):
-        return ""
+        return None, False
     left = usage.get("allowance_left")
     if not isinstance(left, int) and isinstance(usage.get("limit"), int) and isinstance(usage.get("usage"), int):
         left = usage["limit"] - usage["usage"]
+    return (left if isinstance(left, int) else None), bool(usage.get("auto_use"))
+
+
+def _map_note(total: int) -> str:
+    left, auto = _map_allowance()
     if not isinstance(left, int):
         return ""
-    if usage.get("auto_use"):
+    if auto:
         return f"{left:,} property usage left this month; Auto-use credits covers the rest."
     if total > left:
         return (f"Only {left:,} property usage left this month. It stops when that runs out unless "
@@ -627,4 +1148,5 @@ register(Activity(
     capacity=_map_capacity,
     context=_background,
     note=_map_note,
+    allowance=_map_allowance,
 ))

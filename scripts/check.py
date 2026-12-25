@@ -8,14 +8,11 @@ Needs no API keys. Exits 1 and lists every problem it finds.
 from __future__ import annotations
 
 import importlib
-import io
 import json
 import os
 import re
 import subprocess
 import sys
-import unittest
-from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -102,7 +99,7 @@ def check_skills(agents: dict) -> None:
                   or config.model_spec(route["primary"]) != route["primary"]):
                 problem(f"{where}: invalid skill route or fallback (must resolve to {BASELINE})")
             if skill not in skills._ADAPTERS:
-                problem(f"{where} has no tool adapter in app/skills.py _ADAPTERS (guides/HOW_TO_ADD_A_SKILL.md step 4)")
+                problem(f"{where} has no tool adapter in app/skills.py _ADAPTERS (guides/HOW_TO_CREATE_A_SKILL.md step 4)")
 
 
 def check_skill_scripts() -> None:
@@ -157,6 +154,10 @@ def check_schedules(agents: dict) -> None:
                 bad = [d for d in days if str(d).lower()[:3] not in _DAYS]
                 if bad:
                     problem(f"{where}: unknown days {bad} (use mon, tue, wed, thu, fri, sat, sun)")
+        from app import scheduler
+
+        for p in scheduler.problems(agent):
+            problem(f"agents/{agent.name}/agent.yaml schedules: {p}")
 
 
 def check_team(agents: dict) -> None:
@@ -415,7 +416,8 @@ def check_spend() -> None:
         prompt = _chat_system(agent, {"room": agent.name, "room_kind": "agent"}, [ledger_tool], None)
         if "You do track it" not in prompt:
             problem(f"app/runner.py: {agent.name} is not told they can answer a spend question")
-    team_prompt = _team_system(roster["roma"], {"room": "general", "present": ["atlas", "roma"], "turn": "answer"})
+    anyone = next(iter(roster.values()))
+    team_prompt = _team_system(anyone, {"room": "general", "present": sorted(roster), "turn": "answer"})
     if "Never say you don't have cost tracking" not in team_prompt:
         problem("app/runner.py: a team reply can still claim it has no cost tracking")
     now = datetime(2026, 12, 9, 18, tzinfo=timezone.utc)
@@ -956,15 +958,8 @@ def check_voice() -> None:
     if "finish the thought" not in _SPOKEN_FLOW:
         problem("app/runner.py: spoken turns should not tell him to finish the thought")
     _agents = _load()
-    for _name, _mode in (
-        ("roma", "operator"),
-        ("atlas", "operator"),
-        ("diggs", "operator"),
-        ("quinn", "operator"),
-        ("reed", "operator"),
-        ("reed", "training"),
-        ("reed", "seller"),
-    ):
+    _practice = "reed" if "reed" in _agents else next(iter(_agents))
+    for _name, _mode in (*((n, "operator") for n in _agents), (_practice, "training"), (_practice, "seller")):
         _system, _ = voice_messages(_agents[_name], "what do you think about that", "1", mode=_mode)
         if _SPOKEN_FLOW not in _system:
             problem(f"app/runner.py: {_name} {_mode} voice is missing the shared turn-taking")
@@ -1220,8 +1215,15 @@ def check_image() -> None:
 
 
 def check_replays() -> None:
-    """A short, offline release gate. Never select an external bus or spend tokens here."""
-    suite = unittest.defaultTestLoader.loadTestsFromNames([
+    """A short, offline release gate. Never select an external bus or spend tokens here.
+
+    Runs in its own process with no service keys. Every skill's declared tests run too, and have to
+    have called that skill's own script: the copy in Skills/ and each installed copy."""
+    import skill_tests
+    from app import skills
+    from app.registry import load_agents
+
+    names = [
         "test_ab_routing",
         "test_llm.ModelTests",
         "test_llm.BrainTierTests",
@@ -1230,21 +1232,103 @@ def check_replays() -> None:
         "test_shared_work.InMemory",
         "test_objectives.ObjectiveTests",
         "test_agent_access.Access",
+        "test_agent_access.WriteApprovalGate",
+        "test_agent_access.FrozenApproval",
+        "test_agent_access.SequenceSwitch",
+        "test_limits",
+        "test_skill_runs",
+        "test_skill_tests",
+        "test_live_team",
+        "test_custom_team",
+        "test_new_agent",
+        "test_usage_policy",
+        "test_property_resolver",
+        "test_skill_dependencies",
+        "test_assignments",
+        "test_skill_template",
+        "test_kpi_engine",
         "test_discord_flow.DiscordFlow",
         "test_listening",
         "test_supervisor.GatewayTests",
         "test_throttle",
         "test_batch",
         "test_playbooks",
-    ])
+    ]
     # Linux CI can run the real kernel timeout as well as the restart simulations.
     if os.name == "posix":
-        suite.addTests(unittest.defaultTestLoader.loadTestsFromName("test_supervisor.SupervisorTests"))
-    output = io.StringIO()
-    with redirect_stderr(output), redirect_stdout(output):
-        result = unittest.TextTestRunner(stream=output, verbosity=0).run(suite)
-    if not result.wasSuccessful() or result.skipped:
-        problem("Offline conversation, voice, access, model routing or fallback check failed:\n" + output.getvalue())
+        names.append("test_supervisor.SupervisorTests")
+    declared = skill_tests.declared()
+    report, output = skill_tests.run_apart(sorted({*names, *(t for tests in declared.values() for t in tests)}))
+    if not report or any(row["outcome"] == "failed" for row in report.values()):
+        problem("Offline conversation, voice, access, model routing or fallback check failed:\n" + output)
+    elif skipped := [f"{test} ({row['why']})" for test, row in report.items() if row["outcome"] == "skipped"]:
+        # A skipped release check is not a pass.
+        problem("Offline checks were skipped, so they did not pass: " + "; ".join(skipped))
+    for skill in sorted(set(declared) - set(skills._ADAPTERS)):
+        problem(f"reference/skill-tests.yaml names {skill}, which isn't a skill in app/skills.py")
+    copies = {skill: find_skill_dir(REPO, skill) for skill in skills._ADAPTERS}
+    found = [gap for skill, folder in copies.items() if folder
+             for gap in skill_tests.gaps(skill, folder, report, declared)]
+    for agent in load_agents().values():
+        found += [f"{agent.name}/{gap}" for skill in agent.installed_skills()
+                  for gap in skill_tests.gaps(skill, agent.skills_dir / skill, report, declared)]
+    for gap in dict.fromkeys(found):
+        problem(gap)
+
+
+def check_manifests_and_assignments(agents: dict) -> None:
+    """Each skill's skill.yaml matches its code; each agent's assignments are well formed, name
+    installed skills, hold every step a playbook needs, and match the tested lock."""
+    import assignments
+    import skill_manifest
+
+    from app import fingerprint
+    from app.registry import assignment_problems
+
+    for p in skill_manifest.problems():
+        problem(p)
+    for agent in agents.values():
+        raw = (yaml.safe_load((agent.cwd / "agent.yaml").read_text(encoding="utf-8")) or {}).get("assignments")
+        for p in assignment_problems(agent.name, raw):
+            problem(f"agents/{agent.name}/agent.yaml assignments: {p}")
+        installed = set(agent.installed_skills())
+        for skill in sorted(set(agent.assignments) - installed):
+            problem(f"agents/{agent.name}/agent.yaml assignments: {skill} isn't installed on {agent.name}")
+        for skill in sorted(installed):
+            for step in fingerprint.steps(agent.skills_dir / skill):
+                if step not in installed:
+                    problem(f"agents/{agent.name}: {skill} runs {step} as a step, which isn't installed. "
+                            f"Run: python scripts/install_skill.py {step} {agent.name}")
+    if not assignments.LOCK.is_file():
+        problem("reference/assignments.lock is missing. Run: python scripts/assignments.py accept")
+        return
+    for key, pieces in assignments.changes().items():
+        problem(f"{key} changed since its tests last passed ({', '.join(pieces)}). "
+                "Run: python scripts/assignments.py accept")
+
+
+def check_templates() -> None:
+    """The skill and agent templates in templates/ build, validate and pass their offline fixture."""
+    from ab_test_skill import validate
+
+    from app.registry import assignment_problems
+
+    skill = REPO / "templates" / "skill"
+    agent = REPO / "templates" / "agent"
+    for path in (skill / "SKILL.md", skill / "ab_cases.yaml", skill / "scripts" / "tag_report.py",
+                 skill / "adapter.py.txt", skill / "test_example.py.txt", skill / "fixture.json", agent / "agent.yaml", agent / "CLAUDE.md"):
+        if not path.is_file():
+            problem(f"{path.relative_to(REPO).as_posix()} is missing (guides/HOW_TO_CREATE_A_SKILL.md)")
+            return
+    try:
+        validate(yaml.safe_load((skill / "ab_cases.yaml").read_text(encoding="utf-8")))
+    except (ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+        problem(f"templates/skill/ab_cases.yaml: invalid benchmark ({exc})")
+    data = yaml.safe_load((agent / "agent.yaml").read_text(encoding="utf-8")) or {}
+    if data.get("detail_opens_per_pull", 0) != 0 or data.get("schedules"):
+        problem("templates/agent/agent.yaml must start with detail_opens_per_pull: 0 and no schedules")
+    for p in assignment_problems("template", data.get("assignments")):
+        problem(f"templates/agent/agent.yaml: {p}")
 
 
 def main() -> int:
@@ -1256,6 +1340,8 @@ def main() -> int:
         problem("no agents found in agents/*/agent.yaml")
     check_skills(agents)
     check_skill_scripts()
+    check_manifests_and_assignments(agents)
+    check_templates()
     check_schedules(agents)
     check_team(agents)
     check_channels(agents)

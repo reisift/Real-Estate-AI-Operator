@@ -14,9 +14,9 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import batch, brain, chat, config, datasets, jobs, llm, objectives, privacy, scope, skills, spend, timings
+from . import batch, brain, chat, config, datasets, jobs, llm, objectives, privacy, scope, skills, spend, timings, usage
 from .hello import CHAIN
-from .registry import Agent, playbook_path
+from .registry import Agent, load_agents, playbook_path
 
 
 @dataclass
@@ -581,16 +581,94 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
         if tool.name == "underwrite" and "commit_map" not in grants:
             return ("Underwrite runs only when the operator asks for it in their own words and names the address. "
                     "Ask them to confirm the address, or run comps or rehab alone.")
+    if jobs.preview_write_tool(tool):
+        denied = jobs.check_write_approval(payload, heard, tool.name, args, managed=managed)
+        if denied:
+            return denied
     if tool.skill:
         try:
             jobs.scoped_args(tool, args, delegated=bool(
                 (private or payload.get("internal") or payload.get("delegated")
-                 or managed and tool.name == "datasift_account")
+                 or managed and (tool.name == "datasift_account" or jobs.preview_write_tool(tool)))
                 and not owner_map_detail(payload, heard, prior, str(args.get("action") or ""))
             ))
         except ValueError as exc:
             return str(exc)
     return ""
+
+
+def _fresh(agent: Agent) -> Agent | None:
+    """This agent as agent.yaml says now, so a switched-off or changed assignment counts immediately."""
+    fresh = load_agents().get(agent.name)
+    return replace(fresh, skills_path=agent.skills_path) if fresh and agent.skills_path else fresh
+
+
+def _still_assigned(agent: Agent | None, tool) -> bool:
+    if agent is None:
+        return True
+    fresh = _fresh(agent)
+    return bool(fresh) and any(t.name == tool.name for t in skills.tools_for(fresh))
+
+
+def _revision(agent: Agent | None, tool) -> str:
+    fresh = _fresh(agent) if agent is not None else None
+    return skills.revision(fresh, tool.skill) if fresh and tool.skill else ""
+
+
+def _run_commit(tool, inp: dict, payload: dict, attachments=None, agent: Agent | None = None) -> tuple[str, bool]:
+    """An approved commit runs at most once per preview, whatever task or worker asks, and only
+    while it still resolves to exactly what the operator saw."""
+    from datasift_account import Account
+
+    entry = jobs.approved_entry(payload, tool.name, inp)
+    if entry is not None and jobs._status(entry) == "previewed":
+        if not _still_assigned(agent, tool):
+            jobs.retire_write(payload, tool.name, inp, "revoked", "skill no longer assigned")
+            return json.dumps({"ok": False, "error": "This agent no longer has that skill. Nothing was sent."}), True
+        if entry.get("revision") and entry["revision"] != _revision(agent, tool):
+            jobs.retire_write(payload, tool.name, inp, "stale", "skill or its settings changed after approval")
+            return json.dumps({"ok": False, "error": ("The skill, or this agent's settings for it, changed after the "
+                                                      "operator approved. Nothing was sent. Preview it again.")}), True
+        recheck = {k: v for k, v in inp.items() if k not in ("commit", "confirm")}
+        fresh_out, fresh_error = skills.run_tool(tool, recheck)
+        if fresh_error:
+            return json.dumps({"ok": False, "error": "Couldn't recheck the change against DataSift just now. "
+                                                     "Nothing was sent; try again shortly."}), True
+        try:
+            fresh = json.loads(fresh_out)
+        except ValueError:
+            fresh = {}
+        if jobs.preview_material(fresh)["digest"] != entry.get("digest"):
+            jobs.retire_write(payload, tool.name, inp, "stale", "target or details changed after approval")
+            jobs.record_preview(payload, tool.name, recheck, fresh_out, supersede=False,
+                                revision=entry.get("revision") or "")
+            return json.dumps({
+                "ok": False,
+                "error": ("This change no longer matches what the operator approved (a name now points to a "
+                          "different item, or a count or value changed). Nothing was sent. Show the new "
+                          "preview below and ask again."),
+                "new_preview": fresh.get("result", fresh) if isinstance(fresh, dict) else fresh,
+            }), True
+    claim = jobs.reserve_write(payload, tool.name, inp)
+    if claim["status"] == "done":
+        return claim["out"], claim["is_error"]
+    if claim["status"] == "in_flight":
+        return json.dumps({
+            "ok": False,
+            "error": ("An earlier attempt at this exact change has not finished, or stopped before it "
+                      "reported back. Check DataSift, then preview it again if it is missing."),
+        }), True
+    if claim["status"] == "missing":
+        return json.dumps({"ok": False, "error": "No approved preview for this change. Preview it first."}), True
+    plans = (entry or {}).get("plans")
+    if plans:
+        with Account.approved_plans(plans):
+            out, is_error = skills.run_tool(tool, inp, attachments)
+    else:
+        out, is_error = skills.run_tool(tool, inp, attachments)
+    stale = is_error and "is not the change that was approved" in out
+    jobs.finish_write(payload, tool.name, inp, out, is_error, status="stale" if stale else "done")
+    return out, is_error
 
 
 def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None = None) -> RunResult:
@@ -891,7 +969,12 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                         children.append(job)
                     out, is_error = "", False
             else:
-                out, is_error = skills.run_tool(tool, inp, attachments)
+                if jobs.preview_write_tool(tool) and inp.get("commit") is True:
+                    out, is_error = _run_commit(tool, inp, payload, attachments, agent=agent)
+                else:
+                    out, is_error = skills.run_tool(tool, inp, attachments)
+                    if jobs.preview_write_tool(tool) and not is_error and not inp.get("commit"):
+                        jobs.record_preview(payload, tool.name, inp, out, revision=_revision(agent, tool))
                 assignment.record(tool, inp, out, is_error)
                 if tool.name == "update_brain" and not is_error:
                     saved_feedback = json.loads(out).get("persisted") == "kv_state"
@@ -936,15 +1019,42 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
 
 def _scheduled_skill(agent: Agent, payload: dict, skill_models: list[str] | None = None) -> RunResult:
     """A schedule fired (app/scheduler.py). Run the skill's tool directly, then the skill's model
-    may call update_brain and writes the summary. Attachments post verbatim below it."""
+    may call update_brain and writes the summary. Attachments post verbatim below it.
+
+    It runs as agent.yaml says now, and it can't open paid detail or change the account."""
+    from datasift_account import Account
+
+    from . import scheduler
+
+    if payload.get("schedule_id"):
+        fresh = _fresh(agent)
+        why = scheduler.superseded(fresh, payload)
+        if why in ("removed", "paused", "replaced"):
+            _log(f"{agent.name} scheduled {payload.get('skill')}: {why}, not run")
+            return RunResult(text="")
+        agent = fresh
+        if why and agent.assigned(payload.get("skill") or ""):
+            return RunResult(text=scheduler.step_aside(agent, payload))
+    with usage.scope({"usage": scheduler.NO_SPEND}), Account.read_only(scheduler.READ_ONLY):
+        return _run_schedule(agent, payload, skill_models)
+
+
+def _run_schedule(agent: Agent, payload: dict, skill_models: list[str] | None = None) -> RunResult:
+    from . import scheduler
+
     skill = payload.get("skill") or ""
+    named = payload.get("tool") or ""
+    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
     tools = skills.tools_for(agent)
-    tool = next((t for t in tools if t.skill == skill), None)
+    tool = next((t for t in tools if t.skill == skill and (not named or t.name == named)), None)
     if tool is None:
         return RunResult(text=f"{agent.label}: scheduled skill `{skill}` isn't active (installed + routed).")
+    if granted := scheduler._NO_GRANTS & set(inputs):
+        return RunResult(text=f"{agent.label}: the `{skill}` schedule tried to grant {', '.join(sorted(granted))}. "
+                              "Nothing ran. A schedule only reads and reports.")
     attachments: list[dict] = []
     _log(f"{agent.name} scheduled -> {tool.name}")
-    out, is_error = skills.run_tool(tool, {}, attachments)
+    out, is_error = skills.run_tool(tool, inputs, attachments)
     if is_error or not config.ANTHROPIC_API_KEY:
         full, files = _with_attachments("", attachments)
         return RunResult(text=full or f"{agent.label}: `{skill}` failed: {out[:500]}", files=files)
@@ -960,7 +1070,7 @@ def _scheduled_skill(agent: Agent, payload: dict, skill_models: list[str] | None
                 "company/operator fact, call update_brain, then give the operator your summary."
             ),
         },
-        {"role": "assistant", "content": [{"type": "tool_use", "id": "scheduled_1", "name": tool.name, "input": {}}]},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "scheduled_1", "name": tool.name, "input": inputs}]},
         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "scheduled_1", "content": out}]},
     ]
     models = skill_models or skills.skill_models(agent, skill)
@@ -1066,6 +1176,18 @@ _KPI_EXECUTE = re.compile(
     r"(?:kpi|lead\s+management(?!\s+hygiene))\b",
     re.I,
 )
+_BRIEF_PERIOD = r"(?:today|yesterday|this\s+week|last\s+week|this\s+month|last\s+month)"
+_BRIEF_EXECUTE = re.compile(
+    r"\b(?:check|pull|run|execute|do|get|give|send|show)\s+(?:me\s+|us\s+)?"
+    r"(?:(?:the|a|an|our|my|today'?s|yesterday'?s|this\s+week'?s|last\s+week'?s)\s+)?(?:daily\s+|weekly\s+)?"
+    r"(?:business\s+brief|kpis?(?:\s+(?:report|brief|engine))?|business\s+numbers|scorecard)\b"
+    # A bare "brief" is the report only with a definite owner or cadence: never "a brief explanation".
+    r"|\b(?:check|pull|run|execute|get|give|send|show)\s+(?:me\s+|us\s+)?"
+    r"(?:(?:the|our|my|today'?s|yesterday'?s|this\s+week'?s|last\s+week'?s)\s+(?:daily\s+|weekly\s+)?|daily\s+|weekly\s+)"
+    r"brief\b(?!\s+(?:explanation|summary|overview|rundown|description|recap|outline|history|answer|note|update|version|of|about|on)\b)"
+    rf"|\bhow\s+did\s+(?:we|the\s+(?:team|business|company))\s+do\s+{_BRIEF_PERIOD}\b",
+    re.I,
+)
 _LM_HYGIENE_EXECUTE = re.compile(
     r"\b(?:check|pull|run|execute|do|get|audit)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+|that\s+|our\s+)?"
     r"(?:lm\s+hygiene|lead\s+management\s+hygiene|lm\s+board)\b"
@@ -1144,6 +1266,7 @@ _SKILL_NAMED = {
     "real-estate-comping": re.compile(r"\b(?:comps?|comping|arv)\b", re.I),
     "rehab-estimator": re.compile(r"\brehab\b", re.I),
     "lead-management-kpi-qa": re.compile(r"\b(?:kpi|lead\s+management(?!\s+hygiene))\b", re.I),
+    "kpi-engine": re.compile(r"\b(?:kpis?|business\s+brief|scorecard|business\s+numbers)\b", re.I),
     "lm-hygiene-audit": re.compile(r"\b(?:lm\s+hygiene|lead\s+management\s+hygiene|lm\s+board)\b", re.I),
     "acq-hygiene-audit": re.compile(
         r"\b(?:acq(?:uisitions?)?\s+hygiene|acquisitions?\s+qc|acquisitions?\s+board)\b", re.I
@@ -1410,6 +1533,8 @@ def _ask_matches(text: str, skill: str) -> bool:
         return True
     if skill in ("", "lead-management-kpi-qa") and not wondering and _KPI_EXECUTE.search(text):
         return True
+    if skill in ("", "kpi-engine") and not wondering and _BRIEF_EXECUTE.search(text):
+        return True
     if skill in ("", "market-weather") and not wondering and _WEATHER_EXECUTE.search(text):
         return True
     if skill in ("", "property-counts") and not wondering and _COUNTS_EXECUTE.search(text):
@@ -1452,7 +1577,7 @@ def skill_was_requested(heard: str, skill: str = "", *, prior: str = "") -> bool
     """
     heard = heard or ""
     if spend.is_question(heard) or re.search(
-        r"\b(?:don['’]?t|do not|never|without|no need to)\s+(?:ask|have|run|check|pull|execute|do)\b",
+        r"\b(?:don['’]?t|do not|never|without|no need to|skip)\s+(?:ask|have|run|check|pull|execute|do|send|give|show|get|post|share)\b",
         heard, re.I,
     ):
         return False
@@ -1989,6 +2114,15 @@ def _skill_job(agent: Agent, payload: dict) -> RunResult:
 
 async def run_agent(agent: Agent, task_type: str, payload: dict) -> RunResult:
     payload = dict(payload or {})
+    # The turn's paid-usage rule holds for every tool, child step and worker thread below it.
+    with usage.scope(payload) as allowance:
+        result = await _run_agent(agent, task_type, payload)
+    if allowance is not None and isinstance(result.evidence, dict):
+        result.evidence.update(usage.receipt(allowance))
+    return result
+
+
+async def _run_agent(agent: Agent, task_type: str, payload: dict) -> RunResult:
     if task_type == "practice":
         from .talk import lines
 

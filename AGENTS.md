@@ -30,7 +30,7 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 | **Diggs** | OSINT investigator / PI | `datasift-record-lookup`; shared `datasift-account` |
 | **Reed** | Prospecting conversations | shared `datasift-account` (read notes for practice); no SMS/dialer |
 | **Roma** | Lead manager’s assistant / auditor | `lead-management-kpi-qa` (8:54 AM ET → `#roma`); `lm-hygiene-audit` (Friday 3:00 PM ET → `#roma`); `acq-hygiene-audit` (Friday 3:05 PM ET → `#roma`); `real-estate-comping`; `rehab-estimator`; `siftmap-buyer-finder`; `underwrite` (runs `playbooks/underwrite.md`); shared `datasift-account` |
-| **Quinn** | Systems architect | `records-filter-presets`; `siftmap-filter-presets`; `account-tags`; `account-lists`; `task-presets`; `siftline`; `custom-fields`; `account-statuses`; `sequences`; shared `datasift-account` |
+| **Quinn** | Systems architect | `kpi-engine` (business brief, 8:00 AM ET → `#quinn`, read-only); `records-filter-presets`; `siftmap-filter-presets`; `account-tags`; `account-lists`; `task-presets`; `siftline`; `custom-fields`; `account-statuses`; `sequences`; shared `datasift-account` |
 
 - Chat: **Discord first**, Slack second (`CHAT_PLATFORM`; rooms in `channels.yaml`).
 - [Discord voice](guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md): all configured bots join the operator's current voice room only by invitation from Discord text. `join me in voice` invites the text room lead; name one or more employees or say `Everyone, hop in VC` for the room.
@@ -44,7 +44,9 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 
 **How it runs:** `app/gateway.py` → Discord or Slack gateway → `app/inbox.py` + `app/channels.py` → task bus → `app/dispatcher.py` → `app/runner.py` → `app/chat.py`. Scheduler runs inside the dispatcher from each `agent.yaml` `schedules:`.
 
-**Layers:** agent (employee) owns skills; a skill is `SKILL.md` + tool adapter + Python script; bolt-on **apps** (SMS / dialer / scrapers) are separate machines, not skills. Teach operators this before they build: [`guides/HOW_THE_PIECES_FIT.md`](guides/HOW_THE_PIECES_FIT.md).
+**Layers:** agent (employee) owns skills; a skill is `SKILL.md` + tool adapter + Python script, with a generated `skill.yaml` manifest; bolt-on **apps** (SMS / dialer / scrapers) are separate machines, not skills. Teach operators this before they build: [`guides/HOW_THE_PIECES_FIT.md`](guides/HOW_THE_PIECES_FIT.md).
+
+**Assignments:** an agent holding a skill is an assignment: the installed copy plus that agent's settings under `assignments:` in `agent.yaml` (`enabled`, `writes`, `paid_opens_per_pull`, `note`). Two agents can share one definition with different access. A switched-off skill is gone on the next call. A previewed write, queued job or batch is bound to the assignment's fingerprint (`app/fingerprint.py`) and pauses if anything in it changed. `python scripts/assignments.py` lists touched assignments; `accept` runs the tests named in `reference/skill-tests.yaml` and locks them (`reference/assignments.lock`); a skill with no test that calls its own script can't be locked. What counts as the operator's yes: `reference/approvals.md`. New agents start from `templates/agent/` (`detail_opens_per_pull: 0`, no schedules); new skills from `templates/skill/`. Schedules have stable identities (`id:` or `skill@time`), validated inputs, and never grant writes or spend.
 
 System prompt per agent: `agent.yaml` + root `TEAM.md` + core brain + the agent's lane pages + `agents/<name>/CLAUDE.md` + installed skills. A `SKILL.md` over 8,000 characters shows only its description; the first call to its tool in a conversation returns the full runbook instead of running, then the agent calls again (`app/skills.py` `loads_inline`). `datasift-account` and short runbooks stay in full. The shared prefix is sent as Anthropic cache blocks (`llm.CACHE_BREAK`).
 
@@ -59,6 +61,7 @@ System prompt per agent: `agent.yaml` + root `TEAM.md` + core brain + the agent'
 | `STARTER_PROMPT.md` | Paste into the AI to walk setup |
 | `README.md` | Product / technical overview |
 | `guides/HOW_THE_PIECES_FIT.md` | Agent / skill / script / app — explain before they build |
+| `templates/` | Starting copies for a new skill and a new agent, tested offline by `check.py` |
 | `brain/interview.md` | First setup interview |
 | `scripts/catalog_doctor.py` | Which `.env` names are set (never prints values) |
 | `guides/README.md` | One guide per task — follow that guide when asked |
@@ -80,7 +83,8 @@ Building or fixing a user's county pull: read [`guides/COUNTY_EDGE_CASES.md`](gu
 ## Hard rules
 
 - Don't give an agent a capability in its persona or intro that it doesn't have.
-- New/changed skills: A/B with `scripts/ab_test_skill.py <skill> --apply`, then `scripts/install_skill.py <skill> <agent>`. Never copy skill folders by hand. Rules: `reference/models.md`.
+- New/changed skills: A/B with `scripts/ab_test_skill.py <skill> --apply`, then `scripts/install_skill.py <skill> <agent>`, then `scripts/assignments.py accept`. Never copy skill folders or edit `skill.yaml` by hand. Rules: `reference/models.md`. One checklist: the end of `guides/HOW_TO_CREATE_A_SKILL.md`.
+- Never grant writes or paid usage from a persona, title, model flag or template. A sequence or automation is always created switched off (`clients/datasift_account.py` enforces it); turning it on is a separate preview and a separate approval.
 - DataSift: `reference/datasift-api.md` + https://developers.datasift.ai/ — don't invent endpoints.
 - Secrets in `.env` / Fly only. Never commit or print them. Operator pastes keys into `.env` themselves.
 - Before every commit: `ruff check .` and `python scripts/check.py`. Push to `main` deploys when Actions + Fly are connected.

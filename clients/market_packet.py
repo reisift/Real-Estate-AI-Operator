@@ -6,6 +6,7 @@ Buyer names never leave this module.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -14,6 +15,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import skill_gate
 from datasift_account import Account, CRMError, DataSiftAuthError
 from tag_classifier import classify_sale_history, same_entity
 
@@ -646,7 +648,8 @@ def sweep_zip(account: Account, county: str, state: str, zip_code: str, types: l
         try:
             detail = open_detail(account, pid)
         except CRMError as exc:
-            return {**buyer_stats(legs), "opened": opened, "matched": len(rows),
+            # Nothing opened is an unknown count, not zero buyers.
+            return {**(buyer_stats(legs) if opened else {}), "opened": opened, "matched": len(rows),
                     "stopped": str(exc), "neighborhoods": {}}
         budget[0] -= 1
         opened += 1
@@ -669,6 +672,15 @@ def sweep_zip(account: Account, county: str, state: str, zip_code: str, types: l
 
 def unique_buyers(account: Account, county: str, state: str, types: list[str], *, zip_code: str = "",
                   spend_usage: bool = True, detail_cap: int = DETAIL_CAP) -> dict:
+    """The one paid buyer pull. Demand and farm rank use it too, so the unique-buyers limit holds in all three."""
+    with skill_gate.step("unique-buyers"):
+        room = skill_gate.paid_room(detail_cap)
+        return _pull_unique_buyers(account, county, state, types, zip_code=zip_code,
+                                   spend_usage=spend_usage and room > 0, detail_cap=room)
+
+
+def _pull_unique_buyers(account: Account, county: str, state: str, types: list[str], *, zip_code: str,
+                        spend_usage: bool, detail_cap: int) -> dict:
     packet = load_packet(county, state, types)
     cached = packet.get("buyers")
     if cached and not zip_code and cached.get("zips"):
@@ -739,22 +751,42 @@ def unique_buyers(account: Account, county: str, state: str, types: list[str], *
     }
     if zip_code and counted:
         result["asked_zip"] = counted[0]
-    if not zip_code:
+    if not zip_code and counted:
         packet = load_packet(name, state_code, types)
+        if revision(packet.get("buyers")) != revision(result):
+            # New buyer counts invalidate everything computed from the old ones.
+            packet.pop("demand", None)
+            packet.pop("farm", None)
         packet["buyers"] = result
         save_packet(name, state_code, types, packet)
     return result
 
 
+def revision(part: dict | None) -> str:
+    """Content revision of one packet part, so a dependent result knows when its input changed."""
+    if not part:
+        return ""
+    body = {k: v for k, v in part.items() if k not in ("saved_at", "revision")}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
 def demand_score(account: Account, county: str, state: str, types: list[str], *, spend_usage: bool = True,
                  detail_cap: int = DETAIL_CAP) -> dict:
     packet = load_packet(county, state, types)
-    if packet.get("demand") and packet["demand"].get("zips"):
-        return packet["demand"]
+    if not skill_gate.usable("unique-buyers"):
+        packet = {k: v for k, v in packet.items() if k not in ("buyers", "demand")}
+    cached = packet.get("demand")
+    # A cached score is reused only while the buyers it was computed from are unchanged and complete.
+    if (cached and cached.get("zips") and not cached.get("unique_buyers_missing")
+            and cached.get("buyers_revision") == revision(packet.get("buyers"))):
+        return cached
     counts = packet.get("counts") or property_counts(account, county, state, types)
-    buyers = packet.get("buyers") or unique_buyers(
-        account, county, state, types, spend_usage=spend_usage, detail_cap=detail_cap,
-    )
+    try:
+        buyers = packet.get("buyers") or unique_buyers(
+            account, county, state, types, spend_usage=spend_usage, detail_cap=detail_cap,
+        )
+    except skill_gate.StepOff:
+        buyers = {"unique_buyers_missing": True, "zips": [], "neighborhoods": []}
     weather_data = packet.get("weather") or weather(account, county, state, types)
     count_by = {row["zip"]: row for row in counts.get("zips") or []}
     buyer_by = {row["zip"]: row for row in buyers.get("zips") or []}
@@ -779,7 +811,10 @@ def demand_score(account: Account, county: str, state: str, types: list[str], *,
     known = [row for row in rows if row.get("demand_score") is not None]
     county_unique = sum(row["unique_buyers"] or 0 for row in known)
     county_inventory = counts.get("county_inventory") or sum((row.get("inventory") or 0) for row in count_by.values())
-    county_score = round(county_unique / float(county_inventory), 6) if county_inventory else None
+    # Unknown buyers are unknown demand, never zero. The county score covers only ZIPs with a
+    # measured buyer count, over those same ZIPs' inventory; a measured zero stays zero.
+    known_inventory = sum(row["inventory"] for row in known)
+    county_score = round(county_unique / float(known_inventory), 6) if known and known_inventory else None
     for row in rows:
         if row.get("demand_score") is None or not county_score:
             row["vs_county"] = None
@@ -812,7 +847,9 @@ def demand_score(account: Account, county: str, state: str, types: list[str], *,
         "county_unique_buyers": county_unique if known else None,
         "county_inventory": county_inventory,
         "county_demand_score": county_score,
-        "unique_buyers_missing": buyers.get("unique_buyers_missing", True),
+        "demand_coverage": {"zips_measured": len(known), "zips": len(rows), "inventory_measured": known_inventory},
+        "unique_buyers_missing": buyers.get("unique_buyers_missing", True) or not known,
+        "buyers_revision": revision(buyers),
         "zips": rows,
         "neighborhoods": hoods[:20],
         "notes": [
@@ -821,6 +858,8 @@ def demand_score(account: Account, county: str, state: str, types: list[str], *,
         ],
     }
     packet = load_packet(county, state, types)
+    if (packet.get("farm") or {}).get("demand_revision") != revision(result):
+        packet.pop("farm", None)
     packet["demand"] = result
     save_packet(county, state, types, packet)
     return result
@@ -846,12 +885,13 @@ def as_percent(result: dict) -> dict:
 def farm_rank(account: Account, county: str, state: str, types: list[str], *, spend_usage: bool = True,
               detail_cap: int = DETAIL_CAP) -> dict:
     packet = load_packet(county, state, types)
-    if packet.get("farm") and packet["farm"].get("farm"):
-        return packet["farm"]
     band_data = packet.get("band") or compute_value_band(account, county, state, types)
-    demand = packet.get("demand") or demand_score(
-        account, county, state, types, spend_usage=spend_usage, detail_cap=detail_cap,
-    )
+    # demand_score reuses its cache only while its buyers are unchanged, so new buyers flow through.
+    demand = demand_score(account, county, state, types, spend_usage=spend_usage, detail_cap=detail_cap)
+    cached = load_packet(county, state, types).get("farm")
+    if (cached and cached.get("farm") and not cached.get("unique_buyers_missing")
+            and cached.get("demand_revision") == revision(demand)):
+        return cached
     weather_data = load_packet(county, state, types).get("weather") or weather(account, county, state, types)
     band = band_data["value_band"]
     weather_by = {row["zip"]: row for row in weather_data.get("zips") or []}
@@ -899,6 +939,7 @@ def farm_rank(account: Account, county: str, state: str, types: list[str], *, sp
         "property_types": types,
         "value_band": band,
         "unique_buyers_missing": demand.get("unique_buyers_missing"),
+        "demand_revision": revision(demand),
         "farm": farm,
         "refused": refused[:12],
         "neighborhoods": hoods[:12],

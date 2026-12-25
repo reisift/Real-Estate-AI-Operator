@@ -16,6 +16,8 @@ Asking for an underwrite in their own words, with the street address, is the app
 
 ## Order inside `underwrite`
 
+Comps and rehab are steps, so Roma has to hold both skills. If either isn't installed on Roma or is switched off under `assignments:` in her `agent.yaml`, underwrite stops before it pulls anything and says which one. If Roma's underwrite is set to `writes: false`, the numbers still come back and nothing posts.
+
 1. Comps. Reuses a run from the last 6 hours on the same address (`.cache/deal-packets/`), else runs `real-estate-comping` silently.
 2. Rehab. Same cache, else runs `rehab-estimator` with the comp ARV.
 3. Offer math (below). `arv` from the operator overrides the comp ARV.

@@ -59,6 +59,7 @@ _load_env(_REPO_ROOT)
 if str(_REPO_ROOT / "clients") not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT / "clients"))
 
+import address_match  # noqa: E402
 from datasift_account import Account, CRMError, DataSiftAuthError  # noqa: E402
 from insights import extract_insights_from_messages  # noqa: E402
 
@@ -170,22 +171,34 @@ def _address_attempts(address: str) -> list[str]:
     return attempts
 
 
-def _search(account: Account, address: str) -> list[dict]:
-    """Records already in the account. Tries the typed address, then shorter forms of it."""
+def _search(account: Account, address: str) -> dict:
+    """Resolve the address to one record already in the account.
+
+    Tries the typed address, then shorter forms of it. A shorter form can return the same street
+    in another city, so every hit is checked against the city, state, ZIP and unit that were typed.
+    """
+    seen: dict[str, dict] = {}
+    resolution = {"status": "none", "candidates": [], "conflicts": []}
     for attempt in _address_attempts(address):
-        results = account.find_record(attempt)
-        if results:
-            return results
-    return []
+        for row in account.find_record(attempt) or []:
+            seen.setdefault(str(row.get("uuid") or row.get("id") or len(seen)), row)
+        if seen:
+            resolution = address_match.resolve(address, list(seen.values()))
+            if resolution["status"] == "match":
+                return resolution
+    return resolution
 
 
 def _match_summary(row: dict) -> dict:
+    """Enough to tell candidates apart. No owner, messages or tasks before the property is confirmed."""
+    fields = address_match.record_fields(row)
     return {
         "uuid": row.get("uuid"),
-        "address": _format_address(row.get("address")),
+        "address": _format_address(row.get("address")) if isinstance(row.get("address"), dict)
+        else ", ".join(p for p in (fields.get("street"), fields.get("city"),
+                                   f"{fields.get('state') or ''} {fields.get('zip') or ''}".strip()) if p)
+        or str(row.get("address") or ""),
         "status": row.get("status"),
-        "owner": _person(row.get("owner")),
-        "list_count": row.get("list_count"),
     }
 
 
@@ -335,20 +348,35 @@ def build_dossier(
     if uuid:
         chosen_uuid = uuid
     else:
-        results = _search(account, address or "")
-        if not results:
+        found = _search(account, address or "")
+        if found["status"] == "ambiguous":
+            return {
+                "found": False,
+                "ambiguous": True,
+                "query": address,
+                "candidates": [_match_summary(r) for r in found["candidates"][:5]],
+                "note": f"{found['reason']} Nothing else was read. Ask the operator which one, "
+                        "or for the full address with unit, city, state and ZIP.",
+            }, 4
+        if found["status"] != "match":
             return {
                 "found": False,
                 "query": address,
+                "different_properties": [_match_summary(r) for r in found.get("conflicts", [])[:5]],
                 "note": "No CRM record matched. Ask the operator for the exact street address "
                         "as it appears in DataSift, or the record UUID.",
             }, 3
-        with_status = [r for r in results if r.get("status")]
-        chosen = with_status[0] if with_status else results[0]
-        chosen_uuid = chosen["uuid"]
-        other_matches = [_match_summary(r) for r in results if r.get("uuid") != chosen_uuid]
+        chosen_uuid = found["record"]["uuid"]
 
     detail = account.record(chosen_uuid)
+    # The full record's own location is the proof; the address that was asked for is not.
+    if address and address_match.compare_record(address, detail) == "conflict":
+        return {
+            "found": False,
+            "query": address,
+            "different_properties": [_match_summary(detail)],
+            "note": "That record is a different property from the address asked for. Nothing else was read.",
+        }, 3
 
     raw_messages = _safe(errors, "messages", lambda: account.record_notes(chosen_uuid, limit=999), [])
     raw_fields = _safe(errors, "custom_fields", lambda: account.record_fields(chosen_uuid), [])

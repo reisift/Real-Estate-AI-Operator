@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT))
 with patch("dotenv.load_dotenv", return_value=False):
     from app import bus, config, discord_audio as audio, discord_gateway as gateway, rooms, runner, state, voice
     from app.registry import load_agents
+import starter_team  # noqa: E402
 
 CHANNEL = "123456789012345678"
 FRAME = b"\x10\x20" * (audio.FRAME // 2)
@@ -37,6 +38,10 @@ def queue(link, text, *, receipt=False, priority=bus.LIVE):
         if not receipt:
             bus.finish(tx, task)
         return task
+
+
+def setUpModule():
+    starter_team.use()
 
 
 class DiscordFlow(unittest.IsolatedAsyncioTestCase):

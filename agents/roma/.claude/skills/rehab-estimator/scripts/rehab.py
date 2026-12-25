@@ -38,6 +38,7 @@ _CLIENTS = str(_REPO / "clients")
 if _CLIENTS not in sys.path:
     sys.path.insert(0, _CLIENTS)
 
+import address_match  # noqa: E402
 from datasift_account import Account, CRMError, DataSiftAuthError  # noqa: E402
 
 SCENARIOS = (
@@ -1419,12 +1420,15 @@ def run_safely(
     estimated_value: float | None = None
 
     try:
-        hits = account.find_record(address)
-        if hits:
-            crm_uuid = hits[0].get("uuid") or hits[0].get("id")
+        found = address_match.resolve(address, account.find_record(address) or [])
+        if found["status"] == "match":
+            hit = found["record"]
+            crm_uuid = hit.get("uuid") or hit.get("id")
             subject["crm_uuid"] = crm_uuid
-            subject["label"] = hits[0].get("address") or address
+            subject["label"] = hit.get("address") or address
             in_account = True
+        elif found["status"] == "ambiguous":
+            caveats.append(f"CRM record not used: {found['reason']}")
     except (CRMError, DataSiftAuthError) as e:
         caveats.append(f"CRM find skipped: {e}")
 
@@ -1437,11 +1441,20 @@ def run_safely(
                 prop_id = _int(full.get("dataflik_id") or full.get("dataflikId"))
                 addr = full.get("address") if isinstance(full.get("address"), dict) else {}
                 if addr:
-                    subject["label"] = (
-                        f"{addr.get('street') or addr.get('address_1') or address}, "
-                        f"{addr.get('city') or ''}, {addr.get('state') or ''} "
-                        f"{addr.get('postal_code') or addr.get('zip') or ''}"
-                    ).strip(", ")
+                    where = address_match.record_fields(full)
+                    street = where["street"] or address
+                    if where["unit"] and not address_match.unit_of(street):
+                        street = f"{street} Unit {where['unit']}"
+                    subject["label"] = ", ".join(p for p in (
+                        street, where["city"], f"{where['state']} {where['zip']}".strip()) if p)
+                    if address_match.compare_record(address, full) == "conflict":
+                        caveats.append(f"The record found is {subject['label']}, not {address}. Not using it.")
+                        crm_uuid = None
+                        prop_id = None
+                        in_account = False
+                        subject = {"label": address}
+                        addr = {}
+                if addr:
                     subject["beds"] = _num(full.get("bedrooms") or full.get("beds") or addr.get("bedrooms"))
                     subject["baths"] = _num(full.get("bathrooms") or full.get("baths"))
                     subject["year_built"] = _int(full.get("year_built") or full.get("years_built"))
@@ -1455,6 +1468,7 @@ def run_safely(
             except (CRMError, DataSiftAuthError) as e:
                 caveats.append(f"CRM record skipped: {e}")
 
+        if crm_uuid:
             crm_capex, evidence, srcs, extras_flags = _capex_from_crm(account, str(crm_uuid))
             capex_sources.extend(srcs)
             # Dimension hints from CapEx/condition free text + board notes already in evidence.
@@ -1736,8 +1750,14 @@ def run_safely(
     payload["note"] = (
         "The block under the reply is the message-board note. One sentence. Do not retype it."
     )
-    if post_note and crm_uuid:
+    confirmed = bool(crm_uuid) and address_match.compare(address, str(subject.get("label") or "")) == "match"
+    if post_note and confirmed:
         payload["note_write"] = account.add_note(str(crm_uuid), note, commit=commit_note)
+    elif post_note and crm_uuid:
+        payload["note_write"] = None
+        payload["flags"] = list(payload["flags"]) + [
+            f"The record found ({subject.get('label')}) did not confirm this exact address — skipped message board."
+        ]
     elif post_note and not crm_uuid:
         payload["note_write"] = None
         payload["flags"] = list(payload["flags"]) + [

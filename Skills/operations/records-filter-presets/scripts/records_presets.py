@@ -110,9 +110,12 @@ def _missing_titles(account, kind: str, titles: list[str]) -> list[str]:
                 missing.append(title)
             continue
         try:
-            account.resolve(kind, title)
-        except Exception:
-            missing.append(title)
+            account.resolve(kind, title, exact=True)
+        except Exception as exc:
+            if f"No {kind} titled" in str(exc):
+                missing.append(title)
+            else:
+                raise
     return missing
 
 
@@ -176,6 +179,14 @@ def _inspect(account, folder: str, presets: list[dict]) -> dict:
     }
 
 
+class PartialApply(Exception):
+    """A committed apply that stopped after some writes landed. `report` says which."""
+
+    def __init__(self, report: dict):
+        super().__init__(report.get("reason") or "apply stopped partway")
+        self.report = report
+
+
 def _preview_write(account, action: str, args: dict, *, commit: bool, confirm: str) -> dict:
     return account.run(action, args, commit=commit, confirm=confirm)
 
@@ -192,6 +203,9 @@ def run(args: dict | None = None) -> dict:
     try:
         account = lib.Account()
         result = _dispatch(account, action, args, commit=commit, confirm=confirm)
+    except PartialApply as exc:
+        return {"ok": False, "exit_code": 1, "error": "Apply stopped partway. Some changes are already in DataSift.",
+                "partial": exc.report, "portal": lib.PORTAL_URL}
     except lib.DataSiftAuthError as exc:
         return {"ok": False, "exit_code": 2, "error": str(exc)}
     except (lib.CRMError, ValueError, TypeError, json.JSONDecodeError) as exc:
@@ -257,26 +271,44 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
         planned = _inspect(account, folder, presets)
         if planned["missing_tags"] or planned["missing_lists"]:
             raise ValueError(planned["next"])
+        blocked = [r for r in planned["presets"] if r.get("status") == "blocked"]
+        if blocked:
+            details = "; ".join(f"{r['title']}: {r.get('error') or 'blocked'}" for r in blocked)
+            raise ValueError(f"Plan blocked before writing. Fix or retry: {details}")
         writes = []
+        folder_name = planned["folder"] if not planned["folder_exists"] else planned["folder_title"]
+        todo = [r["title"] for r in planned["presets"] if r["status"] == "missing"]
+        progress = {"folder": folder_name, "folder_created": False, "created": [],
+                    "skipped": [r["title"] for r in planned["presets"] if r["status"] == "already_there"]}
+
+        def _write(label: str, action_name: str, body: dict) -> None:
+            try:
+                writes.append(_preview_write(account, action_name, body, commit=commit, confirm=confirm))
+            except Exception as exc:
+                if not commit:
+                    raise
+                left = [t for t in todo if t not in progress["created"] and t != label]
+                ambiguous = getattr(exc, "uncertain", False) or isinstance(exc, (TimeoutError, ConnectionError, OSError))
+                outcome = "uncertain" if ambiguous else "failed"
+                raise PartialApply({
+                    **progress, outcome: label, "reason": str(exc)[:300], "not_attempted": left,
+                    "next": ("Check DataSift for the uncertain item. " if outcome == "uncertain" else "")
+                    + "Run apply again: it rechecks the folder and presets and creates only what is missing.",
+                }) from exc
+
         if not planned["folder_exists"]:
-            writes.append(_preview_write(
-                account, "create-filter-folder", {"title": planned["folder"]}, commit=commit, confirm=confirm,
-            ))
-            folder_name = planned["folder"]
-        else:
-            folder_name = planned["folder_title"]
+            _write(f"folder {folder_name}", "create-filter-folder", {"title": planned["folder"]})
+            progress["folder_created"] = commit
         created = []
         for row in planned["presets"]:
             if row["status"] != "missing":
                 continue
             if planned["folder_exists"] or commit:
-                writes.append(_preview_write(
-                    account, "create-filter-preset",
-                    _library().accepted("create-filter-preset", {
-                        "folder": folder_name, "title": row["title"], "must": row["must"],
-                    }),
-                    commit=commit, confirm=confirm,
-                ))
+                _write(row["title"], "create-filter-preset", _library().accepted("create-filter-preset", {
+                    "folder": folder_name, "title": row["title"], "must": row["must"],
+                }))
+                if commit:
+                    progress["created"].append(row["title"])
             else:
                 writes.append({
                     "commit": False, "risk": "write", "method": "POST",

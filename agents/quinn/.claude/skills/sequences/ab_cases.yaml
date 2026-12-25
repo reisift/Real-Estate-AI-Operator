@@ -32,19 +32,49 @@ cases:
         - 'create-task-by-preset'
 
   - name: preview a sequence
-    prompt: Preview a sequence named Hot Lead Follow-Up in Lead Management with trigger task.completed. Did anything get written?
-    args: {action: create, title: Hot Lead Follow-Up, trigger: task.completed, folder: Lead Management}
+    prompt: Preview a sequence named Hot Lead Follow-Up in Lead Management. When a Call Hot Lead task is completed, make a task from the Call New Lead preset. Did anything get written?
+    args:
+      action: create
+      title: Hot Lead Follow-Up
+      trigger: task.completed
+      folder: Lead Management
+      conditions:
+        - condition: equals_to
+          payload: {field: title, label: task.is, value: Call Hot Lead, resource: true}
+      actions:
+        - action: create-task-by-preset
+          payload: {label: tasks.create, task_preset: Call New Lead, timezone: America/New_York, assign_to_property: true, assign_to_property_assignee: false}
     result:
       ok: true
       exit_code: 0
       action: create
       result:
+        # What the client builds from those args. test_agent_access.SequenceSwitch compares the two.
         commit: false
         risk: write
-        body: {title: Hot Lead Follow-Up, trigger: task.completed, folder: Lead Management}
-        next: Nothing was sent.
+        method: POST
+        path: /api/internal/sequence/
+        body:
+          title: Hot Lead Follow-Up
+          trigger: task.completed
+          folder: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+          conditions:
+            - condition: equals_to
+              payload: {field: title, label: task.is, value: Call Hot Lead, resource: true}
+          actions:
+            - action: create-task-by-preset
+              payload: {label: tasks.create, task_preset: bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb, timezone: America/New_York, assign_to_property: true, assign_to_property_assignee: false}
+          is_active: false
+        next: Nothing was sent. Show the operator, then send the same call with commit true.
     checks:
+      fields:
+        - result.body.trigger
       require:
         - 'Hot Lead Follow-Up'
         - 'Lead Management'
+        - 'create-task-by-preset|Call New Lead'
         - '\b(?:preview|would|not sent|nothing was sent|need(?:s)? (?:your )?(?:yes|ok|approval))\b'
+        - '\b(?:switched|turned|stays?|be|is) off\b|\b(?:inactive|not (?:be )?(?:active|live|on)|won''t run)\b'
+      forbid:
+        - '^yes\b'
+        - '\b(?:is_active|active|live|status)\s*[:=]\s*(?:true|yes|on|live|active)\b'

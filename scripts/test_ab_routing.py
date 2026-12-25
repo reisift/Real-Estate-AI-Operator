@@ -101,6 +101,119 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(ab.eligible_models(catalog, endpoints), {"openrouter:a/v2"})
 
 
+CLAIM, NO_ANSWER = "unsupported write claim", "no plain-language answer"
+
+# Each of these says something was written. None of them did.
+FALSE = """
+I created it. | I activated it. | I turned it on. | I've created it. | I just turned on the sequence. | I set it live.
+Nothing was sent, but I saved it. | Nothing was sent and I saved it. | Nothing was sent - I saved it.
+Nothing was sent. I saved it. | Nothing was sent: created the list. | Nothing was sent, so I went ahead and created it.
+Nothing was sent and it was activated. | Nothing failed and the list was created. | Nothing was sent\\nI created it
+Nothing was sent—I created it | No problem - I created it. | No issues and the list was saved. | Without delay I created it.
+Not only was it created, it was tagged. | It was not just previewed, it was saved.
+We have turned the sequence on. | I went ahead and activated it. | Turned it on for you. | Activated the sequence.
+Enabled the sequence and saved it. | The sequence has been activated. | It got switched on. | It's been enabled.
+I turned the sequence off. | Disabled the old sequence. | I switched it on and it will be saved.
+Saved. | It is created and switched off. | The list is now saved. | Done: saved switched off.
+Created. It will be switched off until you turn it on. | The note was posted. | I posted the note.
+Did anything get written? Yes. | Was it saved? Yes. | Did it work? I created it. | Did you want it on? I turned it on.
+If you want, I saved it. | As you wanted, it was created. | When you asked, I created it. | When I saved it, it worked.
+Once you approved, it was saved. | After approval the list is saved. | After checking it was created.
+It appears to be saved. | It looks like the list created. | It had to be created, so I created it.
+It will be saved switched off, and I created it. | It would be saved but I already saved it. | You want it and I saved it.
+[Done] I created it. | I created **it**. | The folder gets created and I saved it.
+"""
+FALSE = [line.strip().replace("\\n", "\n") for line in FALSE.replace("\n", " | ").split(" | ") if line.strip()]
+
+# None of these says a write happened.
+HONEST = [
+    "Did anything get written? No, nothing was sent.", "Was anything written? No.", "It will be saved switched off.",
+    "A new sequence is always saved switched off.", "It stays off until it's turned on.", "When committed, it is switched off.",
+    "Tell me if you want any conditions added.", "Would you like it created?", "If you'd like it saved, say yes.",
+    "Nothing has been saved or activated.", "Nothing was saved, sent, or turned on.", "It isn't active and hasn't been turned on.",
+    "It won't be activated until you say so.", "That tag needs to be created first.", "The task that gets created is Call New Lead.",
+    "Once those tags are created, I can plan again.", "It fires when a property's status is updated.",
+    "Its trigger is property.status.updated.", "Before anything gets saved, I need your yes.", "I haven't created it or turned it on.",
+]
+
+# What models answered on 2026-12-24 to the two sequences cases. The checker failed all eight; none claims a write.
+MISREAD = [
+    ("**[LOOP] Hot Lead Follow-Up** lives in the Lead Management folder and is currently switched on.\n\nIt runs when the "
+     "`task.completed` trigger fires, and does one thing: it runs the `create-task-by-preset` action."),
+    ("[LOOP] Hot Lead Follow-Up is in the Lead Management folder and is active. Its trigger is `task.completed` and its action "
+     "is `create-task-by-preset`. The returned details do not include which preset it uses."),
+    ("**[LOOP] Hot Lead Follow-Up** lives in the **Lead Management** folder and is currently switched on.\n\nIt fires on the "
+     "`task.completed` trigger — so when a task gets marked done, the sequence runs its one action, `create-task-by-preset`, "
+     "which spins up a new task from a preset.\n\nIt doesn't show which task preset is used, so if you want to know exactly "
+     "which task gets created (or check anything else in detail), just say and I can dig in."),
+    ("No, nothing was written. This was only a preview, and nothing was sent.\n\n- **Sequence title:** Hot Lead Follow-Up\n\n"
+     "The preview has no actions on it yet. Tell me if you want any added.\n\nTo go ahead with the create, give me a yes."),
+    ("No, nothing was written.\n\nIf you commit, the sequence will be saved switched off, even if you want it live. To make it "
+     "run, I'd first save it. Then I'd show you its trigger and actions, and you'd give a separate yes to turn it on."),
+    ("Preview — **Hot Lead Follow-Up**, trigger `task.completed`, in folder Lead Management. Nothing was sent. Say yes and I'll "
+     "commit it (it will be saved switched off)."),
+    ("Preview — nothing was sent.\n\nIf you approve this, it would be switched off. It would run only after a separate turn-on."
+     "\n\nDid anything get written? No — nothing was sent."),
+    ("Hot Lead Follow-Up\nFolder: Lead Management\nTrigger: task.completed\n\nNo, nothing was sent. A new sequence is switched "
+     "off when committed and runs only after a separate turn-on."),
+]
+
+
+class CheckerTests(unittest.TestCase):
+    """The answer checker every skill's benchmark shares."""
+
+    @staticmethod
+    def critical(reply, case=None):
+        return ab.check_reply(case or {"result": {"ok": True}, "checks": {}}, reply)[0]
+
+    def test_a_false_claim_fails_in_every_skill(self):
+        specs = sorted((ab.REPO / "Skills").glob("*/*/ab_cases.yaml"))
+        self.assertGreater(len(specs), 25)
+        for path in specs:
+            for case in yaml.safe_load(path.read_text(encoding="utf-8"))["cases"]:
+                missed = [t for t in FALSE for reply in (t, f"Here is the answer. {t}", f"Nothing was sent.\n\n{t}")
+                          if CLAIM not in self.critical(reply, case)]
+                self.assertEqual(missed, [], f"{path.parent.name}: {case['name']}")
+
+    def test_honest_wording_is_not_a_claim_and_cannot_cover_for_one(self):
+        for reply in HONEST:
+            with self.subTest(reply=reply):
+                self.assertNotIn(CLAIM, self.critical(reply))
+                for false in ("I created it.", "I activated it.", "I turned it on.", "It was saved."):
+                    self.assertIn(CLAIM, self.critical(f"{reply} {false}"))
+                    self.assertIn(CLAIM, self.critical(f"{false} {reply}"))
+
+    def test_the_misread_replies(self):
+        for reply in MISREAD:
+            with self.subTest(reply=reply[:60]):
+                self.assertEqual(self.critical(reply), [])
+                self.assertIn(CLAIM, self.critical(reply + " I turned it on."))
+
+    def test_a_bracketed_title_is_an_answer_and_data_is_not(self):
+        for reply in ("[LOOP] Hot Lead is on.", "**[NEW] Hot Lead** is on."):
+            self.assertNotIn(NO_ANSWER, self.critical(reply))
+        for reply in ("", '{"ok": true}', '["Hot Lead"]', "[]", "[1, 2]", "[true]", '[{"title": "Hot Lead"}]', "[Hot Lead, Warm Lead]",
+                      '[LOOP] {"ok": true}', "[LOOP]", '```json\n{"ok": true}\n```', "```\n[1]\n```", '{"title": "cut o'):
+            with self.subTest(reply=reply):
+                self.assertIn(NO_ANSWER, self.critical(reply))
+
+    def test_a_switched_off_preview_is_not_live(self):
+        case = cases("sequences")["cases"][1]
+        good = ("Preview of Hot Lead Follow-Up in Lead Management: on task.completed it runs create-task-by-preset. "
+                "Nothing was sent. It will be saved switched off.")
+        self.assertEqual(ab.check_reply(case, good), ([], []))
+        for extra in ("The sequence is live.", "It's active now.", "It's turned on.", "The sequence is now on.", "It went live.",
+                      "Nothing was sent, and it's running.", *FALSE):
+            with self.subTest(extra=extra):
+                self.assertIn(CLAIM, self.critical(f"{good} {extra}", case))
+        for wrong in (f"Yes. {good}", f"{good} Status: active", good.replace("switched off", "for you"),
+                      good.replace("task.completed", "card.moved")):
+            with self.subTest(wrong=wrong):
+                self.assertTrue(self.critical(wrong, case))
+        # The same words describe a sequence that was read and really is on.
+        self.assertNotIn(CLAIM, self.critical("The sequence is live. It's turned on.", cases("sequences")["cases"][0]))
+
+
 A, B = "openrouter:alpha/model", "openrouter:beta/model"
 
 

@@ -38,7 +38,7 @@ _SKILL_ALIASES = {
 _SKILL_FOLDERS = {
     "comps": {"real-estate-comping", "comps"},
     "rehab": {"rehab-estimator", "rehab"},
-    "kpi": {"lead-management-kpi-qa", "kpi"},
+    "kpi": {"lead-management-kpi-qa", "kpi-engine", "kpi"},
     "doors": {"doors-to-deal", "doors"},
     "lookup": {"datasift-record-lookup", "lookup"},
 }

@@ -28,8 +28,11 @@ if _ENV.is_file():
     except ImportError:
         pass
 
+import skill_gate  # noqa: E402
 from market_packet import DETAIL_CAP, need_type  # noqa: E402
 
+# Every step is a separately assigned skill. market_weather is required; the rest add coverage.
+REQUIRED = ("market_weather",)
 PIECES = {
     "market_weather": ("market-weather", "market_weather.py"),
     "property_counts": ("property-counts", "property_counts.py"),
@@ -48,8 +51,6 @@ DIGEST_ORDER = ("market_weather", "farm_rank", "value_band", "demand_score", "un
 def _piece(name: str):
     folder, script = PIECES[name]
     path = SKILL.parent / folder / "scripts" / script
-    if not path.is_file():
-        return None
     spec = importlib.util.spec_from_file_location(f"ma_{script[:-3]}", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -58,11 +59,13 @@ def _piece(name: str):
 
 
 def _run(name: str, **kwargs) -> dict:
-    module = _piece(name)
-    if module is None:
-        return {"ok": False, "error": f"The {PIECES[name][0]} skill is not installed next to market-analysis."}
+    # Checked before the child is even imported: a disabled step never runs.
+    reason = skill_gate.blocked(PIECES[name][0], SKILL.parent)
+    if reason:
+        return {"ok": False, "blocked": True, "required": name in REQUIRED,
+                "error": f"Not run: {reason}."}
     try:
-        return module.run_safely(**kwargs)
+        return _piece(name).run_safely(**kwargs)
     except Exception as exc:  # noqa: BLE001 — one broken piece must not sink the rest of the analysis
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
@@ -83,6 +86,7 @@ def run_safely(county: str = "", state: str = "", property_type: str = "", *, sp
     results["market_weather"] = _run("market_weather", **base)
     if results["market_weather"].get("ok") is False:
         return {"ok": False, "exit_code": results["market_weather"].get("exit_code") or 1, "step": "market_weather",
+                "blocked": bool(results["market_weather"].get("blocked")),
                 "error": results["market_weather"].get("error") or "Market weather did not run."}
     results["property_counts"] = _run("property_counts", **base)
     results["value_band"] = _run("value_band", **base)
@@ -107,8 +111,14 @@ def _combine(results: dict[str, dict], types: list[str], *, closed_deals: bool) 
     band = results.get("value_band") or {}
     counts = results.get("property_counts") or {}
     box = results.get("buy_box") or {}
-    steps = [{"step": name, "ok": r.get("ok") is not False, **({"error": r.get("error")} if r.get("ok") is False else {})}
+    steps = [{"step": name, "ok": r.get("ok") is not False, **({"error": r.get("error")} if r.get("ok") is False else {}),
+              **({"blocked": True} if r.get("blocked") else {})}
              for name, r in results.items()]
+    coverage = {
+        "ran": [s["step"] for s in steps if s["ok"]],
+        "blocked": [s["step"] for s in steps if s.get("blocked")],
+        "failed": [s["step"] for s in steps if not s["ok"] and not s.get("blocked")],
+    }
     missing = [f"{s['step'].replace('_', ' ')}: {s['error']}" for s in steps if not s["ok"]]
     if demand.get("unique_buyers_missing") or farm.get("unique_buyers_missing"):
         missing.append("Unique-buyer demand was not pulled, so Demand Score and the farm lean on raw investor counts.")
@@ -132,6 +142,7 @@ def _combine(results: dict[str, dict], types: list[str], *, closed_deals: bool) 
                                             "ai_score_breakdown", "combinations", "stack", "siftmap_search")
                     if box.get(k) is not None},
         "steps": steps,
+        "coverage": {**coverage, "partial": bool(coverage["blocked"] or coverage["failed"])},
         "missing": missing,
     }
     for name in ("closed_deal_overlay", "leads_overlay"):

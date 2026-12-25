@@ -2,10 +2,10 @@
 name: records-filter-presets
 description: "Build Records filter-preset folders and presets from a folder name and the filters the operator or a playbook names. Preview first. Commit only after the operator says yes."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-22: 92.1% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.004730333 → $0.000373465).
+# A/B result 2026-12-24: 92.3% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.004735167 → $0.00036503).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember
+  primary: openrouter:meta/muse-ember-1.1
   fallback: anthropic:claude-sonnet-5-5
 ---
 
@@ -49,6 +49,7 @@ If a tag or custom list is missing, stop and create it with the tags or lists sk
 3. A delete: give the confirm code and stop. They reply with it. Then `commit` true and `confirm`.
 4. Read-back: say what DataSift now shows. If `read_back_failed`, the write was accepted but not checked. Do not send it again.
 5. Another agent may ask for a preview. Only the operator in this chat can approve a commit.
+6. If `apply` returns `partial`, some changes are in DataSift. Name the folder if `folder_created`, the `created` titles, the `failed` or `uncertain` title with its `reason`, and the `not_attempted` titles. A retry of the same `apply` creates only what is still missing; ask the operator first, and check DataSift for an `uncertain` title before retrying.
 
 ## Reply
 

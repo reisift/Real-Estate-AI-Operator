@@ -6,7 +6,10 @@ Refuses unless Skills/<skill> has:
   - ab_cases.yaml (the A/B cases)
   - a matching latest A/B log entry for these cases, SKILL.md and scripts
   - the tested primary and Sonnet fallback (written by scripts/ab_test_skill.py --apply)
-Then copies Skills/<skill> to agents/<agent>/.claude/skills/<skill>. Rules: reference/models.md.
+  - every skill it runs as a step already installed on this agent
+Then writes its skill.yaml (scripts/skill_manifest.py) and copies Skills/<skill> to
+agents/<agent>/.claude/skills/<skill>. Rules: reference/models.md. Afterwards run the changed
+assignments' tests and lock them: python scripts/assignments.py accept
 """
 from __future__ import annotations
 
@@ -96,13 +99,30 @@ def main() -> int:
         for item in broken:
             print(f"  - {src.relative_to(REPO).as_posix()}/scripts/{item}")
         return 1
-    dest = agent_dir / ".claude" / "skills" / skill
+    from app import fingerprint
+
+    skills_dir = agent_dir / ".claude" / "skills"
+    missing = [s for s in fingerprint.steps(src) if not (skills_dir / s / "SKILL.md").is_file()]
+    if missing:
+        print(f"Not installing {skill} on {agent}. It runs these skills as steps, and {agent} doesn't have them:")
+        for step in missing:
+            print(f"  - python scripts/install_skill.py {step} {agent}")
+        return 1
+    import skill_manifest
+
+    manifest = skill_manifest.write(skill)
+    dest = skills_dir / skill
     if dest.exists():
         remove_tree(dest)
     shutil.copytree(src, dest, ignore=shutil.ignore_patterns("__pycache__"))
     print(f"Installed {skill} on {agent} ← {src.relative_to(REPO).as_posix()}")
-    print(f"  → {dest.relative_to(REPO).as_posix()}")
-    print("Next: add its adapter in app/skills.py (if new), update the agent's CLAUDE.md and TEAM.md, then deploy.")
+    print(f"  → {dest.relative_to(REPO).as_posix()} (manifest {manifest.relative_to(REPO).as_posix()})")
+    import skill_tests
+
+    for gap in skill_tests.undeclared([skill]):
+        print(f"Before it can be locked: {gap}. Start from templates/skill/test_example.py.txt")
+    print("Next: python scripts/assignments.py accept (runs this skill's tests, then locks it). "
+          "Then the adapter in app/skills.py (if new), the agent's CLAUDE.md and TEAM.md, and deploy.")
     return 0
 
 

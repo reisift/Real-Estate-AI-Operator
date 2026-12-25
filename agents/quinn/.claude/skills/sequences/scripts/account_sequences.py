@@ -97,7 +97,7 @@ def _dispatch(account, action: str, args: dict, *, commit: bool, confirm: str) -
             raise ValueError("Pass title, trigger, and folder.")
         payload = _library().accepted("create-sequence", {
             **args, "title": title, "trigger": trigger, "folder": folder,
-            "is_active": True if args.get("is_active") in (None, "") else _flag(args.get("is_active")),
+            "is_active": False if args.get("is_active") in (None, "") else _flag(args.get("is_active")),
         })
         return account.run("create-sequence", payload, commit=commit, confirm=confirm)
     if action == "update":

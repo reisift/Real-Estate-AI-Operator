@@ -14,6 +14,11 @@ os.environ.setdefault("MEMORY_BUS", "1")
 os.environ.setdefault("PYTHON_DOTENV_DISABLED", "1")
 
 from clients.throttle import DEFAULT_THROTTLE, RateBudget, RateLimitError  # noqa: E402
+import starter_team  # noqa: E402
+
+
+def setUpModule():
+    starter_team.use()
 
 
 class ThrottleAndRateBudgetTests(unittest.TestCase):
@@ -107,6 +112,127 @@ class RateQueueTests(unittest.TestCase):
         self.assertEqual(fired[0]["target_agent"], "atlas")
         self.assertEqual(fired[0]["source"], "rate_queue")
         self.assertEqual(rate_queue.list_queue(), [])
+
+    def test_rate_queue_concurrency_cancel_and_slack_thread(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        from app import bus, rate_queue, scheduler, state
+        from app.registry import load_agents
+
+        bus._mem_tasks.clear()
+        state.put("datasift:rate_queue", [])
+        budget_ok = type("B", (), {"status": staticmethod(lambda group, now=None: {"remaining_hour": 100})})()
+
+        # Concurrent producers preserve both entries.
+        def prod(i):
+            return rate_queue.enqueue({
+                "target_agent": "atlas", "slack_channel": "C1", "slack_thread": f"100.{i}",
+                "thread_id": f"t{i}", "conversation_id": f"slack:C1:100.{i}:op",
+                "payload": {"text": f"ask {i}"},
+            }, group="api", calls_needed=1)
+
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(prod, [1, 2]))
+        self.assertEqual(len(rate_queue.list_queue()), 2)
+
+        # Scoped cancel removes only matching conversation.
+        removed = rate_queue.cancel(conversation_id="slack:C1:100.1:op", agent="atlas")
+        self.assertEqual(len(removed), 1)
+        self.assertEqual(len(rate_queue.list_queue()), 1)
+
+        # Concurrent drain dispatches remaining item once and preserves slack_thread.
+        with ThreadPoolExecutor(2) as pool:
+            res = list(pool.map(lambda _: rate_queue.drain(budget=budget_ok), range(2)))
+        fired = [t for batch in res for t in batch]
+        self.assertEqual(len(fired), 1)
+        self.assertEqual(fired[0]["slack_thread"], "100.2")
+        self.assertEqual(rate_queue.list_queue(), [])
+
+        # Scheduler: missing channel does not consume daily claim; restoring channel enqueues once.
+        bus._mem_tasks.clear()
+        state._mem.clear()
+        roma = load_agents()["roma"]
+        when = datetime(2026, 12, 23, 13, 54, 30, tzinfo=timezone.utc)
+        scheduler._last_tick = 0
+        with patch.object(scheduler, "load_agents", return_value={"roma": roma}), \
+                patch.object(scheduler, "resolve_channel", return_value=None), \
+                patch.object(rate_queue, "drain", return_value=[]), \
+                patch.object(rate_queue, "hourly_update", return_value=[]):
+            self.assertEqual(scheduler.tick(when, force=True), [])
+        scheduler._last_tick = 0
+        with patch.object(scheduler, "load_agents", return_value={"roma": roma}), \
+                patch.object(scheduler, "resolve_channel", return_value="999"), \
+                patch.object(rate_queue, "drain", return_value=[]), \
+                patch.object(rate_queue, "hourly_update", return_value=[]):
+            first = scheduler.tick(when, force=True)
+            second = scheduler.tick(when, force=True)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(second, [])
+
+    def test_kept_fixes_queue_schedule_and_reply_routing(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        from app import bus, rate_queue, scheduler, state
+        from app.registry import load_agents
+
+        bus._mem_tasks.clear()
+        state._mem.clear()
+
+        def item(i, **extra):
+            return {"target_agent": "atlas", "slack_channel": "C1", "conversation_id": f"discord:C1:-:op{i}",
+                    "payload": {"text": f"ask {i}", **extra}}
+
+        # 5: a failed insert leaves the item queued; a producer arriving during a drain survives.
+        rate_queue.enqueue(item(1))
+        gate, paused = threading.Event(), threading.Event()
+
+        class Budget:
+            def status(self, group="api", now=None):
+                paused.set()
+                gate.wait(5)
+                return {"remaining_hour": 100}
+
+        with patch.object(bus.Transaction, "insert", side_effect=RuntimeError("insert failed")):
+            with self.assertRaises(RuntimeError):
+                rate_queue.drain(budget=type("B", (), {"status": staticmethod(lambda g, now=None: {"remaining_hour": 100})})())
+        self.assertEqual([i["ask"] for i in rate_queue.list_queue()], ["ask 1"])
+        with ThreadPoolExecutor(2) as pool:
+            drained = pool.submit(rate_queue.drain, budget=Budget())
+            self.assertTrue(paused.wait(5))
+            produced = pool.submit(rate_queue.enqueue, item(2))
+            gate.set()
+            fired = drained.result(5)
+            produced.result(5)
+        self.assertEqual([t["payload"]["text"] for t in fired], ["ask 1"])
+        self.assertEqual([i["ask"] for i in rate_queue.list_queue()], ["ask 2"])
+
+        # 10: a top-level message stays top-level; Slack and Discord reply targets survive the queue.
+        state._mem.clear()
+        rate_queue.enqueue(item(3))
+        rate_queue.enqueue({**item(4), "slack_thread": "100.0"})
+        rate_queue.enqueue(item(5, reply_to="discord-msg-5", thread="t-5"))
+        ok = type("B", (), {"status": staticmethod(lambda g, now=None: {"remaining_hour": 100})})()
+        routed = {t["payload"]["text"]: t["slack_thread"] for t in rate_queue.drain(budget=ok)}
+        self.assertEqual(routed, {"ask 3": None, "ask 4": "100.0", "ask 5": "discord-msg-5"})
+
+        # 9: a failed insertion keeps the daily run; two concurrent ticks make one task.
+        bus._mem_tasks.clear()
+        state._mem.clear()
+        roma = load_agents()["roma"]
+        when = datetime(2026, 12, 23, 13, 54, 30, tzinfo=timezone.utc)
+        common = dict(load_agents=lambda: {"roma": roma}, resolve_channel=lambda a, s: "999")
+        with patch.multiple(scheduler, **common), patch.object(rate_queue, "drain", return_value=[]), \
+                patch.object(rate_queue, "hourly_update", return_value=[]):
+            with patch.object(bus.Transaction, "insert", side_effect=RuntimeError("insert failed")):
+                with self.assertRaises(RuntimeError):
+                    scheduler.tick(when, force=True)
+            with ThreadPoolExecutor(2) as pool:
+                ticks = list(pool.map(lambda _: scheduler.tick(when, force=True), range(2)))
+        self.assertEqual(sum(len(t) for t in ticks), 1)
+        self.assertEqual(len([t for t in bus._mem_tasks if t["task_type"] == "scheduled_skill"]), 1)
 
 
 if __name__ == "__main__":

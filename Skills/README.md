@@ -8,6 +8,10 @@ python scripts/install_skill.py <skill> <agent>
 
 Installed copies stay flat under `agents/<agent>/.claude/skills/<skill>/` (runtime looks there by skill name). Category folders here are for humans browsing the catalog.
 
+**New skill:** copy `templates/skill/` (a working read-only skill: `SKILL.md`, script, adapter text, A/B cases with `args`, `result` and `checks`, a sample offline test and a synthetic fixture; `scripts/test_skill_template.py` proves it offline). Then follow the one checklist at the end of [`guides/HOW_TO_CREATE_A_SKILL.md`](../guides/HOW_TO_CREATE_A_SKILL.md).
+
+Each folder has a `skill.yaml` manifest written from its code (`python scripts/skill_manifest.py <skill>`; `install_skill.py` does it for you). Don't edit it by hand.
+
 ## Categories
 
 | Folder | What lives here |
@@ -50,5 +54,6 @@ Installed copies stay flat under `agents/<agent>/.claude/skills/<skill>/` (runti
 | `custom-fields` | operations | Quinn |
 | `account-statuses` | operations | Quinn |
 | `sequences` | operations | Quinn |
+| `kpi-engine` | operations | Quinn |
 
 Path helper: `scripts/skill_paths.py` (`find_skill_dir`, `iter_skill_dirs`).

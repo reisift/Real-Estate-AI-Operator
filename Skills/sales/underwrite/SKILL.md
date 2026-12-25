@@ -2,7 +2,7 @@
 name: underwrite
 description: "Quick or full underwrite for one address: comps, rehab, Rough MAO, and on full the holding-and-financing MAO, a buyer list, and a PDF. Posts the note, tags, and PDF to the DataSift record when the operator asks for the underwrite."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-21: 88.5% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.002485 → $0.000286225).
+# A/B result 2026-12-24: 84.9% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.002534 → $0.000381717).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:xiaomi/mimo-v2.6-pro
@@ -29,6 +29,8 @@ model:
    - An address that is not in the account gets nothing written; the result says so.
 
 The PDF also posts in chat. Usage: comps open neighbor records, and full opens the buyer sweep.
+
+Comps and rehab are steps. If either is switched off for you, the result is `blocked` and nothing ran: say which one. If the result has `not_posted`, you're set to read only with underwrite: give the numbers and say they aren't on the record.
 
 ## Reply
 
