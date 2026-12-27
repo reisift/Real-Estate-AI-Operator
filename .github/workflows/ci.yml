@@ -19,6 +19,14 @@ jobs:
   check:
     name: Lint and project check
     runs-on: ubuntu-latest
+    services:
+      postgres:  # empty and thrown away after each run
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: throwaway
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v5
 
@@ -26,9 +34,16 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+          cache-dependency-path: |
+            requirements*.txt
+            constraints.txt
 
+      # Everything the cloud image runs: text chat, voice and the shared task list.
       - name: Install
-        run: pip install -r requirements.txt ruff==0.17.6
+        run: pip install -r requirements-cloud.txt -r requirements-voice.txt ruff==0.17.6
+
+      - name: Every package loads
+        run: python scripts/verify_setup.py --image --voice
 
       - name: Lint (ruff.toml)
         run: ruff check . --output-format github
@@ -38,6 +53,14 @@ jobs:
 
       - name: Project check (scripts/check.py)
         run: python scripts/check.py
+
+      - name: Shared task list on a real Postgres
+        run: python -m unittest -v test_shared_work.Postgres
+        working-directory: scripts
+        env:
+          MEMORY_BUS: "1"
+          PYTHONPATH: ${{ github.workspace }}
+          TEST_PG_URL: postgresql://postgres:throwaway@127.0.0.1:5432/postgres
 
   deploy:
     name: Deploy to Fly
@@ -79,5 +102,6 @@ jobs:
             if curl -fsS "https://$FLY_APP_NAME.fly.dev/health"; then exit 0; fi
             sleep 10
           done
-          echo "::error::https://$FLY_APP_NAME.fly.dev/health didn't answer after the deploy. Run: fly logs -a $FLY_APP_NAME"
+          curl -sS "https://$FLY_APP_NAME.fly.dev/health" | head -c 600 || true
+          echo "::error::https://$FLY_APP_NAME.fly.dev/health isn't healthy after the deploy. Look for NOT READY or NOT STARTED in: fly logs -a $FLY_APP_NAME"
           exit 1

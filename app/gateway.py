@@ -3,7 +3,8 @@
   python -m app.gateway
 
 With the memory bus on (no DATABASE_URL, or MEMORY_BUS=1) the task queue only exists in this
-process, so the dispatcher runs here on a background thread. With Postgres, run
+process, so the dispatcher runs here on a background thread. In the cloud that never happens
+by accident: without a working database this waits and says why. With Postgres, run
 `python -m app.dispatcher` as its own process (the Fly `worker`). Only the Fly
 `chat` group with Postgres and Discord runs a supervised gateway per bot.
 """
@@ -38,6 +39,7 @@ def _start_inprocess_dispatcher() -> None:
 
 def main() -> None:
     memory = bus._use_memory()
+    bus.wait_until_ready(os.getenv("CHAT_AGENT") or "chat")
     if config.CHAT_PLATFORM == "discord" and not memory and os.getenv("FLY_PROCESS_GROUP") == "chat":
         agent = os.getenv("CHAT_AGENT")
         if agent:

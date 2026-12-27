@@ -3,6 +3,7 @@
     python scripts/catalog_doctor.py
 
 Reads .env in the repo root. Exit 1 when a core key is missing.
+This is about keys only. Whether the packages load is python scripts/verify_setup.py.
 App keys are reported and do not fail the check. Those apps are not wired yet.
 """
 from __future__ import annotations
@@ -102,9 +103,9 @@ def main() -> int:
     report("Skills (optional, not required to boot)", env, SKILL_OPTIONAL)
     report("Apps (optional, not wired)", env, APP_OPTIONAL)
     if missing:
-        print(f"{len(missing)} required name(s) empty. The team can boot after those are filled.")
+        print(f"{len(missing)} required name(s) empty. Fill those in .env.")
         return 1
-    print("Required names are set.")
+    print("Required names are set. To check the packages load: python scripts/verify_setup.py")
     return 0
 
 

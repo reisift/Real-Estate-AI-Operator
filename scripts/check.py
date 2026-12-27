@@ -34,7 +34,18 @@ APP_MODULES = [
 _DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
+# Discord voice is an optional add-on (requirements-voice.txt). A text-only computer can't load these,
+# so main() says they weren't checked. GitHub installs the add-on and always checks them.
+VOICE_ONLY = {"app.discord_audio", "app.listening", "test_discord_flow.DiscordFlow", "test_listening"}
+
 problems: list[str] = []
+
+
+def voice_missing() -> str:
+    """Why the voice code can't be checked here, or ""."""
+    from app import packages
+
+    return packages.voice_problem()
 
 
 def problem(msg: str) -> None:
@@ -42,7 +53,10 @@ def problem(msg: str) -> None:
 
 
 def check_imports() -> None:
+    skip = VOICE_ONLY if voice_missing() else set()
     for name in APP_MODULES:
+        if name in skip:
+            continue
         try:
             importlib.import_module(name)
         except Exception as e:  # noqa: BLE001 - any import failure is the finding
@@ -1212,6 +1226,8 @@ def check_image() -> None:
         problem("Dockerfile does not copy channels.yaml")
     if "ffmpeg" not in text:
         problem("Dockerfile does not install ffmpeg, so a voice channel cannot play audio")
+    if "-r requirements-cloud.txt" not in text or "verify_setup.py --image" not in text:
+        problem("Dockerfile must install requirements-cloud.txt and run verify_setup.py --image, or Fly can't reach the database")
 
 
 def check_replays() -> None:
@@ -1250,6 +1266,7 @@ def check_replays() -> None:
         "test_discord_flow.DiscordFlow",
         "test_listening",
         "test_supervisor.GatewayTests",
+        "test_setup",
         "test_throttle",
         "test_batch",
         "test_playbooks",
@@ -1257,6 +1274,8 @@ def check_replays() -> None:
     # Linux CI can run the real kernel timeout as well as the restart simulations.
     if os.name == "posix":
         names.append("test_supervisor.SupervisorTests")
+    if voice_missing():
+        names = [name for name in names if name not in VOICE_ONLY]
     declared = skill_tests.declared()
     report, output = skill_tests.run_apart(sorted({*names, *(t for tests in declared.values() for t in tests)}))
     if not report or any(row["outcome"] == "failed" for row in report.values()):
@@ -1362,6 +1381,8 @@ def main() -> int:
         return 1
     print(f"OK: {len(agents)} agents, {sum(len(a.installed_skills()) for a in agents.values())} installed skills, "
           f"{sum(len(a.schedules) for a in agents.values())} schedules")
+    if why := voice_missing():
+        print(f"Not checked here: Discord voice ({why}). It's optional, and GitHub checks it on every push.")
     return 0
 
 

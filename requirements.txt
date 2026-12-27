@@ -1,22 +1,23 @@
+# Everything the team needs on your computer. This is the only file to install to get started:
+#   pip install -r requirements.txt
+#   python scripts/verify_setup.py
+# Later, and only if you want them: requirements-voice.txt (talk out loud in Discord) and
+# requirements-cloud.txt (Fly installs that one for you).
+# constraints.txt holds the exact versions we tested. app/packages.py lists what each part needs.
+-c constraints.txt
+
 fastapi>=0.110
 # 1.46 made LoggerProvider.get_logger keyword-only and breaks FastAPI 0.165 request telemetry.
 opentelemetry-api>=1.44.0,<1.46.0
 uvicorn[standard]>=0.29
-psycopg[binary,pool]>=3.1
 pyyaml>=6.0
 # The comp and rehab report modules import openpyxl during the release check.
 openpyxl==3.1.5
 # Underwrite PDF. Pure Python, so the slim image needs no system libraries.
 fpdf2>=2.8,<3
 httpx>=0.27
-websockets>=13
 python-dotenv>=1.0
-discord.py[voice]>=2.5
-# 0.2 moved the voice-key switch into prepare_transition, which discord.py 2.7 never calls.
-# app/discord_gateway.py applies it. Do not let a future install jump past that wiring.
-davey>=0.2.1
-discord-ext-voice-recv>=0.5.2a179
-PyNaCl>=1.5,<1.6
+discord.py>=2.5
 slack_sdk>=3.33
 # zoneinfo data for the scheduler (Windows and slim images have none)
 tzdata>=2024.1
