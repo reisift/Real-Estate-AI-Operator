@@ -36,7 +36,7 @@ Then the engine's own offers and export phases run unchanged. It sends nothing.
     python skills/sales/mls-offer-engine/scripts/mls_offers.py --source api --county "Knox, TN" --phase all --add --commit
     python skills/sales/mls-offer-engine/scripts/mls_offers.py --source api --zips 37914,37917 --phase all --shortlist 40
 
-Keys: REISIFT_API_KEY (the DataSift Open API key) is required; OPENWEBNINJA_API_KEY is optional
+Keys: DATASIFT_API_KEY (the DataSift Open API key) is required; OPENWEBNINJA_API_KEY is optional
 (the Zillow check: still for sale, remarks, broker phone, rent estimate; paid per call).
 """
 from __future__ import annotations
@@ -181,9 +181,9 @@ def label(addr: dict) -> str:
 
 def make_client(api_key: str = ""):
     from siftmap_standalone import SiftMapClient
-    key = (api_key or os.environ.get("REISIFT_API_KEY") or "").strip()
+    key = (api_key or os.environ.get("DATASIFT_API_KEY") or "").strip()
     if not key:
-        raise RuntimeError("REISIFT_API_KEY is not set. Put your DataSift Open API key in .env or the "
+        raise RuntimeError("DATASIFT_API_KEY is not set. Put your DataSift Open API key in .env or the "
                            "environment (developers.datasift.ai explains how an account admin creates one).")
     # 0.75 s apart is 80 calls a minute: the pace DataSift asks a key-based tool to sustain. The limit itself
     # (120 a minute, 5,000 an hour) is shared by every tool on the account, and a 429 is retried after its wait.
@@ -424,7 +424,7 @@ def add_body(ids: list, list_name: str, tag: str) -> dict:
 
 def key_owner(api_key: str = "") -> str:
     """The email of the user the Open API key belongs to (GET /api/internal/user/, documented)."""
-    key = (api_key or os.environ.get("REISIFT_API_KEY") or "").strip()
+    key = (api_key or os.environ.get("DATASIFT_API_KEY") or "").strip()
     req = urllib.request.Request(DATASIFT_API + "/api/internal/user/",
                                  headers={"Authorization": "Api-Key " + key, "accept": "application/json"})
     try:

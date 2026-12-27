@@ -526,9 +526,9 @@ class _SiftMap:
 
     def __init__(self):
         from siftmap_standalone import SiftMapClient
-        key = (os.environ.get("REISIFT_API_KEY") or "").strip()
+        key = (os.environ.get("DATASIFT_API_KEY") or "").strip()
         if not key:
-            raise Refused("REISIFT_API_KEY is not set, and SiftMap needs the account's Open API key.")
+            raise Refused("DATASIFT_API_KEY is not set, and SiftMap needs the account's Open API key.")
         self.client = SiftMapClient(key, min_interval=0.5)
 
     def search(self, body: dict) -> dict:

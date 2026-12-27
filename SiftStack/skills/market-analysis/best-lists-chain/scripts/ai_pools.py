@@ -397,9 +397,9 @@ def main(argv=None) -> int:
     ap.add_argument("--max-searches", type=int, default=4000, help="stop the run past this many searches")
     args = ap.parse_args(argv)
     import datasift_api_upload as up
-    key = (os.environ.get("REISIFT_API_KEY") or up.env().get("REISIFT_API_KEY") or "").strip()
+    key = (os.environ.get("DATASIFT_API_KEY") or up.env().get("DATASIFT_API_KEY") or "").strip()
     if not key:
-        raise SystemExit("REISIFT_API_KEY is not set: put your DataSift Open API key in .env at the repo root")
+        raise SystemExit("DATASIFT_API_KEY is not set: put your DataSift Open API key in .env at the repo root")
     if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
         raise SystemExit("--since is a day like 2023-01-01")
     counties = resolve_counties(args.county)

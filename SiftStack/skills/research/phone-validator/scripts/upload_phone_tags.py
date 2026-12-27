@@ -17,7 +17,7 @@ stops the run. Reads: the list lookup, the list's records (250 a request, up to 
 read per record. DataSift allows 120 requests a minute per account, shared by every tool on it;
 the script stays near 80.
 
-Your key: REISIFT_API_KEY, your DataSift Open API key (see datasift_core.py). Without a key, upload
+Your key: DATASIFT_API_KEY, your DataSift Open API key (see datasift_core.py). Without a key, upload
 the CSV in the DataSift app instead: Upload, Update Data, "Tag phones by phone number".
 """
 from __future__ import annotations

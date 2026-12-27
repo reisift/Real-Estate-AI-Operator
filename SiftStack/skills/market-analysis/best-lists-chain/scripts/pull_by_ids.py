@@ -13,7 +13,7 @@ skip traces new records on its own on the unlimited plan at $0.
   python skills/market-analysis/best-lists-chain/scripts/pull_by_ids.py --ids <pool.json> --list "<name>" --phase phones   # read DataSift's phones back
 
 Which account
-  default          your own: REISIFT_API_KEY in .env (the account the key belongs to)
+  default          your own: DATASIFT_API_KEY in .env (the account the key belongs to)
   --key-env NAME   another account by its Open API key (.env NAME) plus --expect-email <the key owner's email>; the
                    search and the add route both take the key (verified 2026-11-05)
   --target EMAIL   staff only: an allowlisted account by a pasted bearer token in REISIFT_TARGET_JWT_FILE; the
@@ -427,7 +427,7 @@ def main() -> int:
     ap.add_argument("--list", dest="list_name", required=True, help="DataSift list the records go on")
     ap.add_argument("--tag", default="", help="tag to add (default: the list name)")
     ap.add_argument("--target", default="", help="staff only: an allowlisted account email, token in REISIFT_TARGET_JWT_FILE")
-    ap.add_argument("--key-env", default="", help="env var holding another account's Open API key (default: REISIFT_API_KEY)")
+    ap.add_argument("--key-env", default="", help="env var holding another account's Open API key (default: DATASIFT_API_KEY)")
     ap.add_argument("--expect-email", default="",
                     help="with --key-env: the email of the user the key belongs to; writes refuse otherwise")
     ap.add_argument("--phase", default="pull", choices=["pull", "qa", "skiptrace", "phones"])

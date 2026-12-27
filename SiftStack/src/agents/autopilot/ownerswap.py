@@ -1003,7 +1003,7 @@ def main(argv=None) -> int:
     if not key:
         print("name the environment variable that holds the staging account's Open API key: --key-env STAGING_DATASIFT_KEY")
         return 2
-    prod = os.environ.get("REISIFT_API_KEY") or ""
+    prod = os.environ.get("DATASIFT_API_KEY") or ""
     if prod and key == prod and not (a.allow_prod and os.environ.get("OWNERSWAP_PROOF") == "1"):
         print("that is the production key. The proof runs on staging; on production it needs --allow-prod and "
               "OWNERSWAP_PROOF=1, and only on a record made for it.")

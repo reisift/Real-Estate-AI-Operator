@@ -3,7 +3,7 @@
 Published by DataSift on November 17 and 20, 2026 (developers.datasift.ai,
 guides/properties, section "Visual Distress score", and the changelog). Every
 line below was checked against a live production account on November 30, 2026.
-All calls send `Authorization: Api-Key <REISIFT_API_KEY>` to
+All calls send `Authorization: Api-Key <DATASIFT_API_KEY>` to
 `https://apiv2.reisift.io`.
 
 ## The routes

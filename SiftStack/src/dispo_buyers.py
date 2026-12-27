@@ -118,7 +118,7 @@ class KeyOnlySearch(SearchClient):
     an error that names the key, never a quiet switch to another login."""
 
     def _bearer(self):
-        raise RuntimeError("SiftMap refused the Open API key (REISIFT_API_KEY); this client does not "
+        raise RuntimeError("SiftMap refused the Open API key (DATASIFT_API_KEY); this client does not "
                            "fall back to a password token")
 
 
@@ -701,7 +701,7 @@ def phase_hydrate(args) -> None:
     resolved = sum(1 for d in details.values() if d.get("owner_name"))
     # The buyer_sweep precedent: a run that resolves zero of a non-empty target
     # list is an auth failure wearing an empty-market costume.
-    gate(resolved > 0, "hydrate resolved zero owners; check REISIFT_API_KEY")
+    gate(resolved > 0, "hydrate resolved zero owners; check DATASIFT_API_KEY")
     mark_done("hydrate", details=len(details), resolved=resolved, errors=errors)
     print("hydrate: " + str(len(details)) + " cached, " + str(resolved)
           + " with an owner, " + str(errors) + " errors")

@@ -23,7 +23,7 @@ The first chain, run once before any other: it builds the folders, presets, list
 
 | What | Used for | Cost |
 | --- | --- | --- |
-| Your DataSift Open API key, as `REISIFT_API_KEY` in `.env` | every step | included with DataSift; this chain spends $0 and adds no records |
+| Your DataSift Open API key, as `DATASIFT_API_KEY` in `.env` | every step | included with DataSift; this chain spends $0 and adds no records |
 | The email of the DataSift user the key belongs to | the check that refuses any other account | none |
 | An account admin in DataSift | the key (Settings, then API), statuses, boards, sequences | none |
 | Two test records you add by hand: never marketed, no tags, no status | the sequence tests (step 5) and the readiness check (step 6) | none |
@@ -48,7 +48,7 @@ cd SiftStack
 pip install -r requirements.txt
 ```
 
-Put the line `REISIFT_API_KEY=<your key>` in a `.env` file in that folder and run every command from there. The key goes in the file, never into the chat.
+Put the line `DATASIFT_API_KEY=<your key>` in a `.env` file in that folder and run every command from there. The key goes in the file, never into the chat.
 
 ## Parameters
 
@@ -85,7 +85,7 @@ It reads which key names are set (never a value) and lists what works now, what 
 - **In:** your `.env`. **Out:** the doctor's three groups; Claude saves them to `output/account-setup-chain/doctor.txt`.
 - You MUST NOT open or print `.env`, because a key that lands in the chat stays in the conversation history.
 - If the doctor asks a DataSift skill for anything other than the Open API key, the installed copy is older than the key-only release. Update with `/plugin marketplace update siftstack`, then run the doctor again.
-- **Check:** `REISIFT_API_KEY` reads as set, and the DataSift skills (account-blueprint, sequential-presets, sift-sequences) ask for nothing else.
+- **Check:** `DATASIFT_API_KEY` reads as set, and the DataSift skills (account-blueprint, sequential-presets, sift-sequences) ask for nothing else.
 - **Then:** step 2 saves your county's playbook; step 3 builds the structure on that key.
 
 ### 2. Save your county's playbook (Doors per Deal and first-to-market sources)
@@ -236,8 +236,8 @@ Three checks on the test record. Nothing here reaches a homeowner.
 1. **One record read, one tag written and removed.** The first command reads the record and says what it would do. The second adds the tag `Proof Test`, reads it back, removes it and reads again:
 
    ```
-   python src/agents/autopilot/proofs.py run --key-env REISIFT_API_KEY --allow-production --record <test_record> --only tag_round_trip
-   python src/agents/autopilot/proofs.py run --key-env REISIFT_API_KEY --allow-production --record <test_record> --only tag_round_trip --commit
+   python src/agents/autopilot/proofs.py run --key-env DATASIFT_API_KEY --allow-production --record <test_record> --only tag_round_trip
+   python src/agents/autopilot/proofs.py run --key-env DATASIFT_API_KEY --allow-production --record <test_record> --only tag_round_trip --commit
    ```
 
    `--allow-production` is how this tool lets your own account's key through. Use it only with a record made for the test.

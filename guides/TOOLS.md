@@ -26,7 +26,7 @@ How you build and change it:  an AI coding assistant (Claude Code or Cursor) tha
 ### DataSift
 **What:** your CRM, where your leads, properties, owners, tasks and boards live.
 **Here:** Diggs looks up property records. Roma runs the daily Lead Management KPI and QA report. Both are **read-only**, so nothing in your account gets changed. New skills should use DataSift as the **primary** data source (market, comps, lists, pipelines); other vendor APIs are optional extras.
-**Account:** your DataSift account → create an **Open API key**. That's `DATASIFT_API_KEY` (put the same value in `REISIFT_API_KEY` too).
+**Account:** your DataSift account → create an **Open API key**. That's `DATASIFT_API_KEY`.
 **Docs:** [developers.datasift.ai](https://developers.datasift.ai/)
 
 ### Discord

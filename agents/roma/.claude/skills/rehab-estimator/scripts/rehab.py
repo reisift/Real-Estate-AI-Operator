@@ -1402,7 +1402,7 @@ def run_safely(
     if not address:
         return {"ok": False, "exit_code": 1, "error": "Pass an address."}
 
-    if not (os.environ.get("DATASIFT_API_KEY") or os.environ.get("REISIFT_API_KEY")):
+    if not os.environ.get("DATASIFT_API_KEY"):
         return {"ok": False, "exit_code": 2, "error": "auth", "detail": "DATASIFT_API_KEY missing"}
 
     try:

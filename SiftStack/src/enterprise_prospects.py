@@ -239,7 +239,7 @@ class SearchClient:
     """
 
     def __init__(self, min_interval: float = 0.25):
-        self._key = os.getenv("REISIFT_API_KEY", "")
+        self._key = os.getenv("DATASIFT_API_KEY", "")
         self._mode = "apikey" if self._key else "bearer"
         self._api = None
         self._lock = threading.Lock()

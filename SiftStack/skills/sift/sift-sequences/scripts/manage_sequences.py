@@ -12,7 +12,7 @@ anything a sequence needs that the account is missing (a tag, a status, a list, 
         --lists "Foreclosure,Probate" --boards "Acquisitions" --folders "Transactions"
     python manage_sequences.py --selftest                  # the rules on invented data, no network
 
-Your key: REISIFT_API_KEY, your DataSift Open API key (see datasift_core.py). Every request is a
+Your key: DATASIFT_API_KEY, your DataSift Open API key (see datasift_core.py). Every request is a
 GET, so nothing in your account changes.
 """
 from __future__ import annotations

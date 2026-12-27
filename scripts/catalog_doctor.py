@@ -30,7 +30,6 @@ VOICE_OWN = [
 ]
 SKILL_OPTIONAL = [
     "OPENROUTER_API_KEY",
-    "REISIFT_API_KEY",
     "GOOGLE_PERSONAL_CLIENT_ID",
     "GOOGLE_PERSONAL_CLIENT_SECRET",
     "GOOGLE_PERSONAL_REFRESH_TOKEN",
@@ -90,11 +89,6 @@ def main() -> int:
         missing += report("Communication (Slack)", env, SLACK)
     else:
         missing += report("Communication (Discord)", env, DISCORD)
-    if filled(env, "REISIFT_API_KEY") and not filled(env, "DATASIFT_API_KEY"):
-        print(
-            "  note    REISIFT_API_KEY is set and DATASIFT_API_KEY is not. "
-            "Class skills read DATASIFT_API_KEY. Put the same key in both."
-        )
     report("Voice (optional, text chat works without it)", env, VOICE)
     for key in VOICE_OWN:
         state = "set    " if filled(env, key) else "default"

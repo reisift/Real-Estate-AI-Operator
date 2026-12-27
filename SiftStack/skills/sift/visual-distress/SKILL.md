@@ -24,7 +24,7 @@ from the street. A walkthrough decides the repair number.
 
 ## Before you start
 
-- Put your DataSift Open API key in `.env` as `REISIFT_API_KEY`. An account
+- Put your DataSift Open API key in `.env` as `DATASIFT_API_KEY`. An account
   admin makes the key in DataSift under Settings, Integrations, Open API.
 - Python 3.9 or newer. Nothing to install. With `openpyxl` installed you also get
   an Excel workbook; without it you get the same table as a CSV.

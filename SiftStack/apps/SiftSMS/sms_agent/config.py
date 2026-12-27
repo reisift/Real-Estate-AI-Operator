@@ -137,13 +137,13 @@ NUMBERS_FILE = Path(
 
 # ---------------------------------------------------------------- reisift
 # The Deal Room checkout's CRM client is an opt-in for the team's own workstation (DEALROOM_API_PATH); unset,
-# the app uses the self-contained client on REISIFT_API_KEY, as the production box always has.
+# the app uses the self-contained client on DATASIFT_API_KEY, as the production box always has.
 DEALROOM_API = Path(_env("DEALROOM_API_PATH", "")) if _env("DEALROOM_API_PATH", "") else None
 SIFT_ACCOUNT = _env("SMS_AGENT_SIFT_ACCOUNT", "datasift-apikey")
 SIFT_IMPERSONATE = _env("SMS_AGENT_SIFT_IMPERSONATE", "")  # e.g. you@example.com
 # No-expiry Open API key. This is what lets the agent run on a cloud box with no
 # Deal Room checkout on disk, and it cannot go stale mid-run the way a JWT does.
-REISIFT_API_KEY = _env("REISIFT_API_KEY", "")
+DATASIFT_API_KEY = _env("DATASIFT_API_KEY", "")
 
 # ---------------------------------------------------------------- Slack
 SLACK_WEBHOOK_URL = _env("SMS_AGENT_SLACK_WEBHOOK") or _env("SLACK_WEBHOOK_URL", "")

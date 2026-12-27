@@ -11,7 +11,7 @@ time, on a STAGING account:
     python src/agents/autopilot/proofs.py run --key-env STAGING_DATASIFT_KEY --record <uuid> --commit
 
 The account is named by the ENVIRONMENT VARIABLE that holds its Open API key, never by a key on
-the command line. The production key (REISIFT_API_KEY) is refused unless --allow-production is
+the command line. The production key (DATASIFT_API_KEY) is refused unless --allow-production is
 given, and that switch exists only for a record created for the purpose.
 
 Each proof writes one value, reads it back, restores what was there and reads again. The result
@@ -218,7 +218,7 @@ def main(argv=None) -> int:
     if not a.key_env or not key:
         print("name the environment variable that holds the staging account's Open API key: --key-env STAGING_DATASIFT_KEY")
         return 2
-    if key == os.environ.get("REISIFT_API_KEY") and not a.allow_production:
+    if key == os.environ.get("DATASIFT_API_KEY") and not a.allow_production:
         print("that is the production key. Proofs run on staging; pass --allow-production only for a record made for this.")
         return 3
     if not a.record:

@@ -95,9 +95,9 @@ def crm():
     uploader client logs in with a password when one is configured, and the brain never does that."""
     global CRM
     if CRM is None:
-        key = (os.environ.get("REISIFT_API_KEY") or "").strip()
+        key = (os.environ.get("DATASIFT_API_KEY") or "").strip()
         if not key:
-            raise MissingKey("REISIFT_API_KEY is not set on this box, so DataSift cannot be read")
+            raise MissingKey("DATASIFT_API_KEY is not set on this box, so DataSift cannot be read")
         from datasift_api_upload import Api
         from ..autopilot.crm import CRM as _CRM
         CRM = _CRM(api=Api(api_key=key))
@@ -107,8 +107,8 @@ def crm():
 def siftmap():
     global SIFTMAP
     if SIFTMAP is None:
-        if not (os.environ.get("REISIFT_API_KEY") or "").strip():
-            raise MissingKey("REISIFT_API_KEY is not set on this box, so SiftMap cannot be read")
+        if not (os.environ.get("DATASIFT_API_KEY") or "").strip():
+            raise MissingKey("DATASIFT_API_KEY is not set on this box, so SiftMap cannot be read")
         from siftmap_standalone import SiftMapClient
         SIFTMAP = SiftMapClient()
     return SIFTMAP

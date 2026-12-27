@@ -20,7 +20,7 @@ export type AccountOptions = {
 type Page = { results?: unknown[]; next?: string | null };
 
 function apiKey(): string {
-  return process.env.DATASIFT_API_KEY?.trim() || process.env.REISIFT_API_KEY?.trim() || "";
+  return process.env.DATASIFT_API_KEY?.trim() || "";
 }
 
 function personName(row: { first_name?: unknown; last_name?: unknown }): string {

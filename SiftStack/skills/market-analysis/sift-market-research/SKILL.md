@@ -36,14 +36,14 @@ Automate market research using Sift's Market Finder combined with public data so
 
 ## Your DataSift Open API key
 
-The automated pull runs on your DataSift Open API key, set as `REISIFT_API_KEY` (an environment variable, or a line `REISIFT_API_KEY=<your key>` in a `.env` file in the folder you run from). An account admin creates the key in DataSift (developers.datasift.ai explains it), and it never expires. Never paste the key into skill files, prompts, or shared documents.
+The automated pull runs on your DataSift Open API key, set as `DATASIFT_API_KEY` (an environment variable, or a line `DATASIFT_API_KEY=<your key>` in a `.env` file in the folder you run from). An account admin creates the key in DataSift (developers.datasift.ai explains it), and it never expires. Never paste the key into skill files, prompts, or shared documents.
 
 ## Execution Mode Detection
 
 Before starting, detect the execution environment to determine whether automation is available:
 
 **Check 1:** Does `scripts/extract_market_finder.py` exist in this skill's directory?
-**Check 2:** Is `REISIFT_API_KEY` set in the environment or in a `.env` file?
+**Check 2:** Is `DATASIFT_API_KEY` set in the environment or in a `.env` file?
 
 ### Automated Mode (both checks pass)
 

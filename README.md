@@ -39,7 +39,7 @@ python scripts\catalog_doctor.py
 python -m app.gateway
 ```
 
-Fill `.env`: `ANTHROPIC_API_KEY`, `CHAT_PLATFORM=discord` plus the five `DISCORD_BOT_TOKEN_*`, and `DATASIFT_API_KEY` (put the same key in `REISIFT_API_KEY` if you will use the catalog). Keep `MEMORY_BUS=1` locally. Keys never go in chat — paste them into `.env` yourself. Fly: [`guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md`](guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md) sends `.env` through stdin without printing them.
+Fill `.env`: `ANTHROPIC_API_KEY`, `CHAT_PLATFORM=discord` plus the five `DISCORD_BOT_TOKEN_*`, and `DATASIFT_API_KEY`. Keep `MEMORY_BUS=1` locally. Keys never go in chat — paste them into `.env` yourself. Fly: [`guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md`](guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md) sends `.env` through stdin without printing them.
 
 ---
 
