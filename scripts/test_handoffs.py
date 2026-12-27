@@ -607,7 +607,7 @@ class Handoffs(unittest.TestCase):
             for words, expected in cases:
                 with self.subTest(words, plan=plan):
                     self.assertEqual(self.saved(f"Yes, create {words}.", *plan), expected)
-        for words, expected in (("New to Fresh", "10"), ("New to Stale", "00"), ("the phase New to Fresh", "10"), ("the New phase to Fresh", "00"),  # Its name, or just the new one?
+        for words, expected in (("New to Fresh", "10"), ("New to Stale", "00"), ("the phase New to Fresh", "10"), ("the New phase to Fresh", "10"),  # "New" is its name. Nothing is being made.
                                 ("New to Fresh and Old to Stale", "11"), ("New to Stale and Old to Fresh", "00")):
             with self.subTest(words):
                 self.assertEqual(self.saved(f"Yes, rename {words}.", *moved), expected)
@@ -676,6 +676,182 @@ class Handoffs(unittest.TestCase):
                 self.answer(again, *([commits] if again == "quinn" else []), "Done.")
                 self.assertCountEqual(sent, plan)
 
+    def test_every_verb_fits_only_what_the_preview_does(self):
+        """Each write the nine tools can make, against every verb. "Save" fits all of them."""
+        said = {"create": ("create", "build", "add", "set up"), "rename": ("rename",), "update": ("update", "edit"), "delete": ("delete", "remove"),
+                "on": ("turn on", "switch on", "enable", "activate"), "off": ("turn off", "switch off", "disable", "deactivate"),
+                "any": ("save", "apply", "do", "approve", "go ahead with")}
+        made, renamed = {"create"}, {"rename", "update"}
+        for tool, action, noun, inputs, fits in (
+            ("account_tags", "create", "tag", {"title": "Alpha"}, made), ("account_tags", "ensure", "tag", {"titles": "Alpha"}, made),
+            ("account_tags", "create-folder", "folder", {"title": "Alpha"}, made), ("account_tags", "create-phone-tag", "phone tag", {"title": "Alpha"}, made),
+            ("account_tags", "rename", "tag", {"tag": "Alpha", "new_title": "Bravo"}, renamed), ("account_tags", "delete", "tag", {"tag": "Alpha"}, {"delete"}),
+            ("account_lists", "create", "list", {"title": "Alpha"}, made), ("account_lists", "rename", "list", {"title": "Alpha", "rename": "Bravo"}, renamed),
+            ("account_lists", "delete", "list", {"list": "Alpha"}, {"delete"}),
+            ("account_statuses", "create", "status", {"title": "Alpha"}, made), ("account_statuses", "rename", "status", {"status": "Alpha", "new_title": "Bravo"}, renamed),
+            ("account_statuses", "rename", "status", {"status": "Alpha", "new_title": "Bravo", "color": "red"}, {"update"}),  # More than a rename.
+            ("account_statuses", "turn-on", "status", {"status": "Alpha"}, {"on"}), ("account_statuses", "turn-off", "status", {"status": "Alpha"}, {"off"}),
+            ("account_statuses", "delete", "status", {"status": "Alpha"}, {"delete"}),
+            ("custom_fields", "create-group", "group", {"title": "Alpha"}, made), ("custom_fields", "create-field", "field", {"label": "Alpha", "field_type": "text"}, made),
+            ("custom_fields", "add-option", "option", {"field": "Color", "option": "Alpha"}, made),
+            ("custom_fields", "update-group", "group", {"group": "Alpha", "new_title": "Bravo"}, renamed),
+            ("custom_fields", "update-group", "group", {"group": "Alpha", "is_active": False}, {"update", "off"}),
+            ("custom_fields", "update-field", "field", {"field": "Alpha", "fields": {"label": "Bravo"}}, renamed),
+            ("custom_fields", "update-field", "field", {"field": "Alpha", "fields": '{"help": "x"}'}, {"update"}),
+            ("sequences", "create", "sequence", {"title": "Alpha", "trigger": "t", "folder": "Main"}, made),
+            ("sequences", "update", "sequence", {"sequence": "Alpha", "fields": {"title": "Bravo"}}, renamed),
+            ("sequences", "update", "sequence", {"sequence": "Alpha", "fields": {"actions": []}}, {"update"}),
+            ("sequences", "turn-on", "sequence", {"sequence": "Alpha"}, {"on"}), ("sequences", "turn-off", "sequence", {"title": "Alpha"}, {"off"}),
+            ("sequences", "delete", "sequence", {"sequence": "Alpha"}, {"delete"}),
+            ("siftline", "create-board", "board", {"title": "Alpha"}, made), ("siftline", "rename-board", "board", {"board": "Alpha", "title": "Bravo"}, renamed),
+            ("siftline", "create-column", "phase", {"board": "Sales", "title": "Alpha"}, made),
+            ("siftline", "rename-column", "phase", {"board": "Sales", "column": "Alpha", "new_title": "Bravo"}, renamed),
+            ("siftline", "delete-column", "phase", {"board": "Sales", "column": "Alpha"}, {"delete"}),
+            ("task_presets", "create-preset", "preset", {"title": "Alpha", "group": "Main"}, made), ("task_presets", "create-group", "group", {"title": "Alpha"}, made),
+            ("task_presets", "update-preset", "preset", {"preset": "Alpha", "title": "Bravo"}, renamed),
+            ("task_presets", "rename-group", "group", {"group": "Alpha", "new_title": "Bravo"}, renamed),
+            ("task_presets", "delete-group", "group", {"group": "Alpha"}, {"delete"}),
+            ("records_filter_presets", "create-preset", "preset", {"title": "Alpha", "folder": "Main"}, made),
+            ("records_filter_presets", "update-preset", "preset", {"preset": "Alpha", "title": "Bravo"}, renamed),
+            ("records_filter_presets", "update-preset", "preset", {"preset": "Alpha", "title": "Bravo", "must": {"a": 1}}, {"update"}),
+            ("records_filter_presets", "delete-preset", "preset", {"preset": "Alpha"}, {"delete"}),
+            ("siftmap_filter_presets", "create", "preset", {"name": "Alpha"}, made), ("siftmap_filter_presets", "delete", "preset", {"filter_id": "Alpha"}, {"delete"}),
+            ("siftmap_filter_presets", "update", "preset", {"filter_id": "Alpha", "name": "Bravo"}, renamed),
+        ):
+            item = (tool, {"action": action, **inputs})
+            for ask, verbs in said.items():
+                expected = ask == "any" or ask in fits
+                for verb in verbs:
+                    for words in (f"{verb} it", f"yes, {verb} the {noun}", f"yes, {verb} Alpha", f"yes, {verb} the Alpha {noun}"):
+                        if tool == "sequences" and action == "create" and words == "turn on it":
+                            continue
+                        with self.subTest(words, tool=tool, inputs=inputs):
+                            self.assertEqual(self.approves(words, item), expected)
+            for words, expected in (("yes, turn it on", "on" in fits), ("yes, turn it off", "off" in fits), (f"yes, turn the {noun} off", "off" in fits), ("yes, switch Alpha on", "on" in fits)):
+                if (tool, action) != ("sequences", "create"):
+                    with self.subTest(words, tool=tool, inputs=inputs):
+                        self.assertEqual(self.approves(words, item), expected)
+            if renamed & fits and "Bravo" in str(inputs):  # The two names are never interchangeable.
+                for words, expected in (
+                    ("yes, Alpha to Bravo", True), ("yes, save Alpha as Bravo", True), (f"yes, update the {noun} Alpha to Bravo", True), ("yes, update it to Bravo", True), ("yes, Bravo from Alpha", True),
+                    ("yes, Bravo to Alpha", False), ("yes, save Bravo as Alpha", False), (f"yes, update the {noun} Bravo to Alpha", False), ("yes, update it to Alpha", False), ("yes, Alpha from Bravo", False),
+                    ("yes, update Bravo", False), ("yes, rename Bravo", False), ("yes, Alpha to Charlie", False), ("yes, Alpha to Alpha", False),
+                    ("rename Alpha to Bravo", "rename" in fits), (f"rename the {noun} to Bravo", "rename" in fits), (f"rename the {noun} to Alpha", False), ("rename Bravo to Alpha", False),
+                ):
+                    with self.subTest(words, tool=tool, inputs=inputs):
+                        self.assertEqual(self.approves(words, item), expected)
+        # A new sequence is saved off. "Turn it on" next to a yes doesn't undo the yes, and is never the yes.
+        new = ("sequences", {"action": "create", "title": "Alpha", "trigger": "t", "folder": "Main"})
+        for words, expected in (("yes, and turn it on", True), ("turn it on", False), ("turn it off", False), ("yes, turn it off", False)):
+            with self.subTest(words):
+                self.assertEqual(self.approves(words, new), expected)
+
+    def test_actions_in_a_mixed_plan_follow_the_items(self):
+        kinds = {"tag": "account_tags", "list": "account_lists"}
+        shown = (("rename", "tag", "Alpha", "Bravo"), ("create", "tag", "Charlie", ""), ("rename", "list", "Delta", "Echo"), ("create", "list", "Foxtrot", ""))
+        plan = [(kinds[kind], {"action": "rename", kind: name, "new_title": to} if to else {"action": "create", "title": name}) for _, kind, name, to in shown]
+        names = [name for _, _, name, to in shown for name in (name, to) if name]
+        # Every action, type and name, on its own and in pairs. The expected items come from the table, not the parser.
+        phrases = {(f"{verb} the {kind} {name}", None if not (hit := [i for i, item in enumerate(shown) if item[:3] == (verb, kind, name)]) else hit[0])
+                   for verb in ("rename", "create") for kind in kinds for name in names}
+        phrases |= {(f"rename {a} to {b}", next((i for i, item in enumerate(shown) if item[2:] == (a, b)), None)) for a, b in itertools.permutations(names, 2)}
+        phrases = sorted(phrases, key=str)
+        good = [p for p in phrases if p[1] is not None]
+        for said in [(p,) for p in phrases] + [pair for one in good for other in phrases[::3] + good if one != other for pair in ((one, other), (other, one))]:
+            hits = {hit for _, hit in said}
+            words = "Yes, " + " and ".join(phrase for phrase, _ in said) + "."
+            with self.subTest(words):
+                self.assertEqual(self.saved(words, *plan), "0000" if None in hits else "".join("01"[i in hits] for i in range(4)))
+        for words, expected in (
+            ("yes", "1111"), ("yes, save all 4", "1111"), ("yes, make all the changes", "1111"), ("yes, create them", "0000"), ("yes, rename all four", "0000"), ("yes, create all 4", "0000"),
+            ("yes, create the tag", "0100"), ("yes, rename the tag", "1000"), ("yes, create the tag and the list", "0101"), ("yes, rename the tag and create the list", "1001"),
+            ("yes, create both tags", "0000"), ("yes, rename both tags", "0000"), ("yes, save both tags", "1100"), ("yes, create the tags", "0000"), ("yes, save the new tag", "0100"),
+            ("yes, create the Alpha and Charlie tags", "0000"), ("yes, save the Alpha and Charlie tags", "1100"), ("yes, rename Alpha to Bravo and Delta to Echo", "1010"),
+            ("yes, create the tag Charlie and rename Delta to Echo", "0110"), ("yes, save the tags Alpha and save Delta", "0000"),
+            ("yes, create the tag Charlie and Foxtrot", "0000"), ("yes, create the tag Charlie and rename Echo to Delta", "0000"),
+            ("yes, rename Alpha to Echo", "0000"), ("yes, rename Alpha to Bravo and Echo to Delta", "0000"), ("yes, rename Alpha to Bravo and Charlie", "0000"), ("yes, just Bravo", "1000"),
+        ):
+            with self.subTest(words):
+                self.assertEqual(self.saved(words, *plan), expected)
+        more = [*plan, ("account_tags", {"action": "create", "title": "Golf"})]
+        for words, expected in (("yes, create the tags Charlie and Golf and rename Delta to Echo", "01101"), ("yes, create both tags and rename the list", "01101"),
+                                ("yes, create the tags Charlie and Golf and rename Echo to Delta", "00000"), ("yes, create the tags Charlie, Golf and Foxtrot", "00000")):
+            with self.subTest(words):
+                self.assertEqual(self.saved(words, *more), expected)
+        # One tag's new name is another's old one. "Save Bravo" could be either.
+        chain = [("account_tags", {"action": "rename", "tag": a, "new_title": b}) for a, b in (("Alpha", "Bravo"), ("Bravo", "Charlie"))]
+        for words, expected in (("yes, rename Alpha to Bravo", "10"), ("yes, rename Bravo to Charlie", "01"), ("yes, rename Bravo", "01"), ("yes, save Bravo", "00"), ("yes, rename Bravo to Alpha", "00"), ("yes", "11")):
+            with self.subTest(words):
+                self.assertEqual(self.saved(words, *chain), expected)
+        # What it's called, not what else is true of it.
+        about = [("account_tags", {"action": "create", "title": "Alpha", "color": "Red"}), ("account_tags", {"action": "create", "title": "Red"})]
+        self.assertEqual(self.saved("yes, create Red", *about), "01")
+        self.assertFalse(self.approves("yes, create Red", about[0]))
+
+    def test_the_action_and_direction_hold_all_the_way_to_the_request(self):
+        """The installed tag tool, the real approval check and the client's own write checks. Only the transport is fake."""
+        quinn = Room("agent", "quinn", ("quinn",))
+        ids = {"Warm Leads": "00000000-0000-4000-8000-000000000011", "Cold Leads": "00000000-0000-4000-8000-000000000012"}
+        rename, make = {"action": "rename", "tag": "Warm Leads", "new_title": "Hot Leads"}, {"action": "create", "title": "Past Clients"}
+        renamed, made = ("PATCH", "Hot Leads"), ("POST", "Past Clients")
+        sent = []
+
+        def call(method, path, *, body=None, **kw):
+            if method == "GET":
+                return {"title": "Hot Leads"}
+            sent.append((method, (body or {}).get("title")))
+            return {"ok": True}
+
+        def show(direct, *args):
+            self.channel = f"{int(self.channel) + 1:018d}"
+            sent.clear()
+            if direct:
+                self.say("Quinn, preview these tag changes", quinn)
+            else:
+                self.analyzed()
+                self.say("get this to quinn")
+                self.answer("atlas", use("hand_off", teammate="quinn", request="Preview the tag changes."), "Quinn has it.")
+            self.answer("quinn", tuple(use("account_tags", **a) for a in args), "Here they are. Save them?")
+            self.assertFalse(sent)
+
+        def reply(direct, words, *args, **extra):
+            """They answer, and the model tries every write whatever they said."""
+            target = self.say(words, quinn if direct else PRIVATE)["target_agent"]
+            self.answer(target, *([tuple(use("account_tags", **a, **extra, commit=True) for a in args)] if target == "quinn" else []), "Done.")
+
+        index = [{"title": title, "uuid": uuid} for title, uuid in ids.items()]
+        with patch("datasift_account.Account._index", side_effect=lambda *_: [dict(r) for r in index]), patch("datasift_account.Account._call", side_effect=call):
+            for direct, (args, words, expected) in itertools.product((True, False), (
+                ((rename,), "Rename Hot Leads to Warm Leads.", ()), ((rename,), "Yes, rename Hot Leads to Warm Leads.", ()), ((rename,), "Yes, rename it to Warm Leads.", ()),
+                ((rename,), "Yes, create the tag.", ()), ((rename,), "No, leave it alone.", ()),
+                ((rename,), "Rename Warm Leads to Hot Leads.", (renamed,)), ((rename,), "Yes, rename it.", (renamed,)), ((rename,), "Yes, save it.", (renamed,)),
+                ((rename, make), "Rename Past Clients.", ()), ((rename, make), "Yes, create the Hot Leads tag.", ()), ((rename, make), "Yes, create both tags.", ()),
+                ((rename, make), "Yes, rename both tags.", ()), ((rename, make), "Yes, create Past Clients and rename Hot Leads to Warm Leads.", ()), ((rename, make), "No, leave them alone.", ()),
+                ((rename, make), "Yes, create the Past Clients tag.", (made,)), ((rename, make), "Yes, rename Warm Leads to Hot Leads.", (renamed,)), ((rename, make), "Yes, just Past Clients.", (made,)),
+                ((rename, make), "Yes, rename Warm Leads to Hot Leads and create Past Clients.", (renamed, made)), ((rename, make), "Yes, save both.", (renamed, made)),
+            )):
+                with self.subTest(words, direct=direct, items=len(args)):
+                    show(direct, *args)
+                    reply(direct, words, *args)
+                    self.assertCountEqual(sent, expected)
+                    reply(direct, words, *args)  # The same message delivered again, and a model that tries again.
+                    self.assertCountEqual(sent, expected)
+            for direct in (True, False):
+                with self.subTest("the tag moved after the preview", direct=direct):
+                    show(direct, rename)
+                    index[0]["uuid"] = "00000000-0000-4000-8000-000000000099"
+                    reply(direct, "Yes, rename Warm Leads to Hot Leads.", rename)
+                    self.assertFalse(sent)
+                    index[0]["uuid"] = ids["Warm Leads"]
+                gone = {"action": "delete", "tag": "Cold Leads"}
+                with self.subTest("a delete still needs its code", direct=direct):
+                    show(direct, gone)
+                    entry = next(e for key, items in state._mem.items() if key.startswith("write_preview:") for e in items if e.get("confirm_code") and e["status"] == "previewed")
+                    code = entry["confirm_code"]
+                    for words, saves in (("Yes, delete it.", 0), (f"Yes, rename it, code {code}.", 0), (f"Yes, delete Cold Leads, code {code}.", 1), (f"Yes, delete Cold Leads, code {code}.", 1)):
+                        reply(direct, words, gone, confirm=code)
+                        self.assertEqual([method for method, _ in sent], ["DELETE"] * saves, words)
+
     def test_the_count_is_what_the_preview_showed(self):
         payload = {"operator_id": "op", "conversation_id": "shown", "task_id": "t1"}
         args = {"action": "ensure", "titles": ["Alpha", "Bravo", "Charlie"]}
@@ -701,9 +877,10 @@ class Handoffs(unittest.TestCase):
         args = {"action": "create-folder", "title": "Hot Leads"}
         jobs.record_preview(payload, "account_tags", args, json.dumps({"ok": True, "result": {"commit": False}}))
         entry, = state._mem[jobs._preview_scope(payload)]
-        entry.pop("action"), entry.pop("size")
+        for key in ("action", "size", "does", "old", "new"):
+            entry.pop(key)
         entry["labels"] = list(entry["labels"])
-        for words, expected in (("yes", True), ("yes, create Hot Leads", True), ("yes, create the tag", False), ("yes, create the folder", False), ("yes, both", False)):
+        for words, expected in (("yes", True), ("yes, save Hot Leads", True), ("yes, create Hot Leads", False), ("yes, create the tag", False), ("yes, create the folder", False), ("yes, both", False)):
             with self.subTest(words):
                 self.assertEqual(not jobs.check_write_approval({**payload, "task_id": "t2"}, words, "account_tags", {**args, "commit": True}), expected)
 

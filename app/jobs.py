@@ -202,6 +202,15 @@ _AROUND_YES = (
 # Said back only when it's what the preview does. "Yes, remove it" on a new preset is a different request.
 _ACTION_VERBS = frozenset({"delete", "remove", "rename", "update", "move", "merge", "edit", "set", "reset", "enable",
                            "disable", "archive", "restore", "assign", "post", "replace", "import"})
+# The change each of those asks for. "Save", "do" and "apply" ask for whatever the preview shows; these don't.
+_ASKS = {
+    **{word: word for word in _ACTION_VERBS},
+    "create": "create", "make": "create", "build": "create", "add": "create", "set up": "create",
+    "edit": "update", "remove": "delete",
+    "enable": "on", "activate": "on", "turn on": "on", "switch on": "on",
+    "disable": "off", "deactivate": "off", "turn off": "off", "switch off": "off",
+}
+_ASKED = re.compile(rf"(?:i |let's )?(?P<verb>{'|'.join(sorted(_ASKS, key=len, reverse=True))})\b")
 _COUNTS = {"both": 2, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 _N = r"\d{1,4}|two|three|four|five|six|seven|eight|nine|ten"
 _THESE = r"(?:all|the|these|those|your|my)"
@@ -289,6 +298,7 @@ def record_preview(payload: dict, tool_name: str, args: dict, out: str, *, super
         "labels": _labels(args),
         "action": str((args or {}).get("action") or ""),
         "size": _size(args, parsed),
+        **_change(tool_name, args),
         "status": "previewed",
         "op": hashlib.sha1(f"{scope}|{tool_name}|{fp}|{turn}".encode()).hexdigest()[:20],
         # What the operator saw: resolved targets, before/after bodies and price, frozen at preview.
@@ -404,10 +414,60 @@ def _labels(args: dict) -> dict[str, list[str]]:
     for key, value in (args or {}).items():
         if key in ("commit", "confirm", "action") or not isinstance(value, str):
             continue
-        words = " ".join(re.sub(r"[^a-z0-9]+", " ", value.casefold()).split())
-        if len(words) >= 2:
+        if words := _name(value):
             out.setdefault(words, []).append(key)
     return out
+
+
+def _name(value: Any) -> str:
+    words = " ".join(re.sub(r"[^a-z0-9]+", " ", str(value or "").casefold()).split())
+    return words if len(words) >= 2 else ""
+
+
+def _on(value: Any) -> bool:
+    return value.strip().casefold() in ("1", "true", "yes", "on") if isinstance(value, str) else bool(value)
+
+
+def _change(tool: str, args: dict | None) -> dict:
+    """What one call does, as the verbs that describe it, and the names it changes from and to.
+    The inputs are the ones the write skills read, in the order they read them."""
+    args = {k: v for k, v in (args or {}).items() if v not in (None, "") and k not in ("commit", "confirm")}
+    action = str(args.pop("action", "")).casefold()
+    words, kind = set(re.split(r"[-_ ]", action)), _object(tool, action)[0]
+    fields = args.pop("fields", None) or {}
+    if isinstance(fields, str):
+        try:
+            fields = json.loads(fields)
+        except ValueError:
+            fields = {}
+    fields = fields if isinstance(fields, dict) else {}
+
+    def first(source: dict, *keys: str) -> str:
+        return next((key for key in keys if source.get(key)), "")
+
+    if words & {"create", "ensure", "apply", "add"}:
+        key = first(args, "option", "label", *(("name", "title") if tool == "siftmap_filter_presets" else ("title", "name")), kind)
+        return {"does": ["create"], "old": "", "new": _name(args.get(key))}
+    key = first(args, *(("filter_id", "id") if tool == "siftmap_filter_presets" else (kind, "label", "title") if kind == "field" else (kind, "title")))
+    old, new = _name(args.pop(key, "")), ""
+    does = {_ASKS.get(word, word) for word in words & _ACTION_VERBS}
+    if "turn" in words:
+        does |= words & {"on", "off"}
+    if does & {"rename", "update"}:
+        # A sequence takes its new title inside `fields`. Everywhere else it can be an input of its own.
+        inputs = ("new_title", "rename") if tool == "sequences" else ("new_title", "rename", "title", "name")
+        new = _name(args.get(first(args, *inputs)) or fields.get(first(fields, "title", "label", "name")))
+        changed = {**args, **fields}
+        rest = set(changed) - {"new_title", "rename", "title", "name", "label"}
+        if "rename" in does:
+            does.add("update")
+            if rest - set(dict(_OBJECTS)):  # It also changes a color or an order, so "rename it" is only part of it.
+                does.discard("rename")
+        elif new and not rest:
+            does.add("rename")
+        elif not new and rest == {"is_active"}:
+            does.add("on" if _on(changed["is_active"]) else "off")
+    return {"does": sorted(does), "old": old, "new": new}
 
 
 def _size(args: dict, parsed: Any = None) -> int:
@@ -449,6 +509,7 @@ class _Described:
     leads: bool = False  # the type came first, so it covers the names after it: "the tags Alpha and Bravo"
     many: bool = False  # "tags", not "tag"
     after: bool = False  # straight after a bare name, so it may describe that name: "Bravo, the tag"
+    label: str = ""  # the last name they said for it
     closed: bool = False  # a place came after its names, so the next name starts another one
 
     def items(self) -> set[int]:
@@ -495,29 +556,35 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
     if _NOT_YES.search(batch._HARMLESS.sub(" ", text)):
         return None
     actions = {w for item in [*plan, args] for w in re.split(r"[-_ ]", str(item.get("action") or "").casefold())}
-    verb = rf"(?:i |let's )?(?:{'|'.join([_SAVE, *sorted(actions & _ACTION_VERBS)])}) (?:just |only )?"
+    verb = rf"(?:i |let's )?(?:{'|'.join([_SAVE, *sorted(_ASKS, key=len, reverse=True)])}) (?:just |only )?"
+    # A preview saved before we kept what it does fits no verb but "save", and no "from" or "to".
+    does = [set(item.get("does") or ()) for item in plan]
+    old, new = ([str(item.get(key) or "") for item in plan] for key in ("old", "new"))
+    created = {n for n, verbs in enumerate(does) if "create" in verbs}
     # A preview saved before we kept its size and action could be three tags or a folder, so no count or noun fits it.
     sizes = [float(item.get("size") or "nan") for item in plan]
     objects = [_object(str(item.get("tool") or ""), str(item["action"])) if "action" in item else ("", "") for item in plan]
     kinds = dict.fromkeys(nouns for _, nouns in objects if nouns)
 
-    # (wording, is it a yes, the items it names, where it says they are, only after another described item)
-    rules: list[tuple[str, bool, set[int], set[int], bool]] = []
+    # (wording, is it a yes, the items it names, where it says they are, only after another described item, the name)
+    rules: list[tuple[str, bool, set[int], set[int], bool, str]] = []
 
-    def rule(wording: str, says: bool = False, names=(), inside=(), joined: bool = False) -> None:
-        rules.append((wording, says, set(names), set(inside), joined))
+    def rule(wording: str, says: bool = False, names=(), inside=(), joined: bool = False, label: str = "") -> None:
+        rules.append((wording, says, set(names), set(inside), joined, label))
+
+    def asked(wording: str, names=(), label: str = "") -> None:
+        rule(verb + wording, True, names, label=label)
+        rule(rf"(?:let's )?(?:turn|switch) {wording} (?P<state>on|off)", True, names, label=label)
 
     for wording in (_PLAIN_YES, batch._CONSENT):
         rule(wording, True)
     for wording in (batch._FILLER, _AROUND_YES, rf"(?:to |for )?{_EVERY_ONE}",
                     "@?(?:" + "|".join(re.escape(n.casefold()) for n in load_agents()) + ")"):
         rule(wording)
-    if tool_name == "sequences":  # Turning one on has its own preview and its own yes.
-        rule("turn it on")
     things = list(_ALL_OF_IT) + ([r"(?:this|that) one"] if len(plan) == 1 else [])
     things.append(_HOW_MANY)
     for thing in things:
-        rule(verb + rf"(?:{thing})", True)
+        asked(rf"(?:{thing})")
     rule(rf"(?:to |for )?{_HOW_MANY}")
     if "detail" in " ".join(actions):
         for thing in (*things, r"(?:the |those )?(?:details?|records?|properties)"):
@@ -527,36 +594,37 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
 
     # The kind of thing. "The tag" is one tag, so it can't pick from two, and never stands for a list or a preset.
     for nouns in kinds:
-        noun = rf"(?:new )?(?P<noun>(?:{nouns})(?:e?s)?)"
+        noun = rf"(?P<made>new )?(?P<noun>(?:{nouns})(?:e?s)?)"
         counted = rf"(?:(?P<both>both)|(?:{_THESE} )*(?P<count>{_N}))(?: of)?(?: {_THESE})? "
         thing = rf"(?:{counted}|(?:the |this |that |these |those |your |my |a |all the |all )?){noun}"
-        rule(verb + thing, True)
+        asked(thing)
         rule(rf"(?:to |for )?{counted}{noun}")
         rule(rf"(?:(?P<also>and|plus|&) )?(?:just |only )?{thing}", joined=True)
         if all(called == nouns for _, called in objects):
             rule(rf"as (?:a |the )?(?:new )?(?:{nouns})(?:e?s)?")
 
     # The names in it. A folder or board that only says where the item goes is not the item.
+    # Neither is a color, a trigger or anything else about it, once we know which input holds its name.
     placed: set[int] = set()
-    for label in {label for item in plan for label in item.get("labels") or []}:
+    for label in {label for item in plan for label in item.get("labels") or []} | {*old, *new} - {""}:
         spelled = r"[\"'“‘]?" + r"[\W_]+".join(map(re.escape, label.split())) + r"(?!\w)[\"'”’]?"
         named: set[int] = set()
         places: dict[str, set[int]] = {}
         for n, item in enumerate(plan):
             labels = item.get("labels") or {}
-            if label not in labels:
-                continue
-            for key in (labels[label] if isinstance(labels, dict) else [""]):
+            if label in (old[n], new[n]):
+                named.add(n)
+            for key in (labels.get(label, []) if isinstance(labels, dict) else [""] if label in labels else []):
                 if objects[n][0] and key != objects[n][0] and key in dict(_OBJECTS):
                     places.setdefault(_object(str(item.get("tool") or ""), key)[1], set()).add(n)
                     placed.add(n)
-                else:
+                elif not (old[n] or new[n]):
                     named.add(n)
         lead = r"(?P<lead>(?:(?:just|only|to|as|for|from|called|named|the|(?P<both>both)) )*)"
         for nouns in ("", *kinds) if named else ():
             wording = lead + spelled + (rf" (?P<noun>(?:{nouns})(?:e?s)?)" if nouns else "") + r"(?: only)?"
-            rule(verb + wording, True, named)
-            rule(wording, False, named)
+            asked(wording, named, label)
+            rule(wording, False, named, label=label)
         for nouns, those in places.items():
             rule(rf"(?:just |only )?(?:to|in|into|inside|under|for|from|on) (?:the )?{spelled}(?: (?:{nouns}))?", False, (), those)
 
@@ -571,43 +639,79 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
     where: list[set[int]] = []  # places said before anything they could belong to
     claims: list[tuple[int, bool]] = []  # how many they said they're approving in all, and whether it was about names
     joined_on = in_place = False  # an "and" since the last description; a place was the last thing said
+    ask = ""  # the change their last verb asked for, which covers everything after it until the next one
+    asks: list[str] = []  # the changes they asked for of everything: "create both"
+    seen = False  # something has been said that a "to Hot Leads" could belong to
     while at < len(text):
         listed = joined_on or any(c in gap.group() for c in ",;")
         found = []
-        for wording, says, names, inside, joined in compiled:
+        for wording, says, names, inside, joined, label in compiled:
             m = wording.match(text, at)
             if not m or m.end() == at or joined and not (parts and (listed or m.groupdict()["also"])):
                 continue
             noun = m.groupdict().get("noun")
             pool = called(noun) if noun else None
+            if noun and m.groupdict().get("made"):  # "The new tag" is one being made, not one being renamed.
+                pool &= created
+                if not pool:
+                    continue
             means = (frozenset(names if pool is None else names & pool) if names else None,
                      frozenset(pool) if pool is not None and not names else None, frozenset(inside))
             if not names or means[0]:  # "The Bravo tag" is nothing when Bravo is a list.
-                found.append((m.end(), says, m, pool, means))
+                found.append((m.end(), says, m, pool, means, label))
         if not found:
             return None
-        at, says, m, pool, (names, _, inside) = max(found, key=lambda f: f[:2])
+        at, says, m, pool, (names, _, inside), label = max(found, key=lambda f: f[:2])
         if len(plan) > 1 and len({f[4] for f in found if f[:2] == (at, says)}) > 1:
             return None  # The same words name two different things.
-        agreed = agreed or says
         said = m.groupdict()
+        lead = set((said.get("lead") or "").split())
+        everything = says and pool is None and not names
+        word = _ASKED.match(m.group()) if says else None
+        change = said.get("state") or (_ASKS[word["verb"]] if word and not (everything and word["verb"] == "make") else "")
+        if everything and change == "on" and tool_name == "sequences" and created == set(range(len(plan))):
+            says, change = False, ""  # A new one is saved off. Turning it on has its own preview and its own yes.
+        elif change and everything:
+            asks.append(change)
+        asked_before = ask
+        if change or says and not everything:
+            ask = change
+        agreed = agreed or says
         count = said.get("both") or said.get("count") or said.get("some")
         count = None if count is None else _COUNTS[count] if count in _COUNTS else int(count)
         if count == 0:
             return None  # They said none.
         one = pool is not None and any(re.fullmatch(words, said["noun"]) for _, words in objects if words)
         last = parts[-1] if parts else None
-        lead = (said.get("lead") or "").split()
         if said.get("also") or m.group() in ("and", "then"):
             joined_on = True
         if count is not None and (pool is None or names or one and said.get("both")):
             claims.append((count, bool(names)))  # "Both the folder and the tag" counts everything they name.
             count = None
         if names:
-            names = set(names)
+            names = {n for n in names if not ask or ask in does[n]}
             bare = last is not None and last.leads and not last.names and not joined_on
-            if (last and last.names and not joined_on and not says and {"to", "as", "for", "from", "called", "named"} & set(lead)):
-                last.names[-1] &= names  # "Rename New to Fresh" is one column.
+            again = bool(last and last.names and not joined_on and not says)
+            # "Create the tag Charlie and rename Alpha": the second verb starts over, so Alpha needn't be a tag.
+            fresh = bool(says and last and last.leads and last.names and (not last.many or ask != asked_before))
+            if again and lead & {"to", "as", "called", "named"}:  # "Rename New to Fresh" is one column, that way round.
+                names = {n for n in names if (old[n], new[n]) == (last.label, label)}
+            elif again and "from" in lead:
+                names = {n for n in names if (old[n], new[n]) == (label, last.label)}
+            elif "as" in lead or "to" in lead and (seen or says):
+                names = {n for n in names if new[n] == label}
+            elif "from" in lead or ask == "rename":  # "Rename Hot Leads" isn't a yes to renaming something to it.
+                names = {n for n in names if old[n] == label}
+            elif ask and ask != "create":
+                names = {n for n in names if old[n] in ("", label)}
+            elif len({new[n] == label for n in names if old[n] != new[n]}) > 1:
+                return None  # The old name of one and the new name of another.
+            if not names:
+                return None
+            if again and lead & {"to", "as", "for", "from", "called", "named"}:
+                last.names[-1] &= names
+            elif fresh:
+                parts.append(_Described(pool, [names], count=1 if one else None))
             elif pool is None and last and (bare or last.names and not last.closed and (last.leads or last.kind is None)):
                 last.names.append(names if last.kind is None else names & last.kind)
             elif pool is None and last and last.leads and last.names:  # "the tags Alpha in Marketing and Bravo in Archive"
@@ -619,7 +723,12 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
                 last.kind = pool
             else:
                 parts.append(_Described(pool, [names], count=1 if one else None))
+            parts[-1].label = label
         elif pool is not None:
+            fits = {n for n in pool if not ask or ask in does[n]}
+            if fits != pool and len(fits) == 1 and not one and count is None:
+                return None  # "Create the tags" when only one of them is being created.
+            pool = fits
             after = bool(last and last.names and last.kind is None and not joined_on)
             parts.append(_Described(pool, count=1 if one and count is None else count, leads=True, many=not one, after=after))
         elif inside:
@@ -630,6 +739,7 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
                 spots.append(set(inside))
             if last:
                 last.closed = bool(last.names)
+        seen = seen or says and re.match(rf"(?:i |let's )?(?:{_SAVE}|turn|switch)\b", m.group()) is not None or bool(word or parts)
         if names or pool is not None or inside:
             joined_on = False
             in_place = bool(inside)
@@ -647,7 +757,7 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
         chosen = _described_items(parts, total, placed)
     else:
         chosen = set(range(len(plan))).intersection(*where)
-    if not chosen:
+    if not chosen or any(change not in does[n] for change in asks for n in chosen):
         return None
     by_name = set().union(*(part.items() for part in parts if part.names))
     if any(count != total(chosen) and not (named_too and count == total(by_name)) for count, named_too in claims):
@@ -693,8 +803,9 @@ def check_write_approval(payload: dict, heard: str, tool_name: str, args: dict, 
     picked = _whole_yes(heard, plan, tool_name, args)
     if picked is None:
         return ("The operator's reply is not a plain yes to this exact change. Nothing was written. If they changed "
-                "something, preview the new version. If they named a different kind of thing, a type and a name that don't go "
-                "together, or a different number of things than the preview changes, ask which they want. Either way, wait for a later message that only says yes to it.")
+                "something, preview the new version. If they named a different action, a different kind of thing, a type and a "
+                "name that don't go together, a rename the other way round, or a different number of things than the "
+                "preview changes, ask which they want. Either way, wait for a later message that only says yes to it.")
     if not any(plan[n] is match for n in picked):
         return "The operator approved only part of that plan, and not this item. Nothing was written."
     return ""
