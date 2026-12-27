@@ -172,9 +172,9 @@ def preview_write_tool(tool: skills.Tool | None) -> bool:
 # A yes to a write is read the way a batch yes is: every word has to belong to it. Anything left over
 # ("but make it $150,000", "as a draft", "for the other filter") means they want something else.
 _SAVE = r"(?:save|create|make|apply|commit|do|approve|confirm|ship|submit|build|add|set up|go with|go ahead with|proceed with)"
-_EVERY_ONE = r"(?:all of (?:it|them|these|those)|all|everything)"
-_ALL_OF_IT = (r"(?:the |this |that |these |those |your |my |all the )?(?:changes?|updates?|plan|whole thing)",
-              _EVERY_ONE, r"(?:it|this|that|them|these|those)")
+_EVERY_ONE = r"(?P<every>all of (?:it|them|these|those)|all|everything)"
+_ALL_OF_IT = (r"(?:the |this |that |these |those |your |my |all the )?(?:(?P<every>changes|updates|plan|whole thing)|change|update)",
+              _EVERY_ONE, r"(?:it|this|that|(?P<them>them|these|those))")
 # What a preview changes, by the word in its action or else its tool, and what people call it. "Save the tag"
 # is only a yes to a tag. A new write tool needs its word here before its own noun counts; "yes" always works.
 _FILTER = r"filter preset|preset|filter"
@@ -230,6 +230,7 @@ _NOT_YES = re.compile(
 )
 _LIVE = ("previewed", "in_flight", "done")
 _MAX_PREVIEWS = 30
+_KEPT = 19  # recent questions and answers to keep for each conversation
 APPROVAL_TTL_SECONDS = 6 * 3600
 
 
@@ -244,6 +245,10 @@ def _preview_scope(payload: dict) -> str:
     if conv:
         return f"write_preview:{conv}"
     return f"write_preview:{payload.get('channel_id') or ''}:{payload.get('operator_id') or ''}"
+
+
+def _question_scope(payload: dict) -> str:
+    return _preview_scope(payload).replace("write_preview:", "approval_question:", 1)
 
 
 def _turn_id(payload: dict) -> str:
@@ -277,17 +282,18 @@ def _is_preview_result(data: Any) -> bool:
 
 
 def record_preview(payload: dict, tool_name: str, args: dict, out: str, *, supersede: bool = True,
-                   revision: str = "") -> None:
-    """supersede False = a corrected preview of one item; the rest of its plan stays approvable.
+                   revision: str = "") -> str:
+    """Keep what a preview showed. Returns its ID, or "" when this wasn't a preview.
+    supersede False = a corrected preview of one item; the rest of its plan stays approvable.
     `revision` is the installed skill and assignment the preview ran on (skills.revision)."""
     if not payload.get("operator_id"):
-        return
+        return ""
     try:
         parsed = json.loads(out)
     except ValueError:
-        return
+        return ""
     if not _is_preview_result(parsed):
-        return
+        return ""
     scope = _preview_scope(payload)
     fp = write_fingerprint(tool_name, args)
     turn = _turn_id(payload)
@@ -303,9 +309,12 @@ def record_preview(payload: dict, tool_name: str, args: dict, out: str, *, super
         "labels": _labels(args),
         "action": str((args or {}).get("action") or ""),
         "size": _size(args, parsed),
+        "titles": _titles(args, parsed),
+        "agent": str(payload.get("owner") or ""),
+        "shown": 0,  # when the message that came from this turn was posted
         **_change(tool_name, args),
         "status": "previewed",
-        "op": hashlib.sha1(f"{scope}|{tool_name}|{fp}|{turn}".encode()).hexdigest()[:20],
+        "op": hashlib.sha1(f"{scope}|{tool_name}|{fp}|{turn}|{material['digest']}".encode()).hexdigest()[:20],
         # What the operator saw: resolved targets, before/after bodies and price, frozen at preview.
         "plans": material["plans"],
         "digest": material["digest"],
@@ -325,9 +334,9 @@ def record_preview(payload: dict, tool_name: str, args: dict, out: str, *, super
         while len(items) > _MAX_PREVIEWS:
             drop = next((i for i in items if _status(i) != "in_flight"), items[0])
             items.remove(drop)
-        return items, entry
+        return items, entry["op"]
 
-    state.update(scope, _add)
+    return state.update(scope, _add)
 
 
 def preview_material(parsed: Any) -> dict:
@@ -479,11 +488,22 @@ def _change(tool: str, args: dict | None) -> dict:
 
 
 def _size(args: dict, parsed: Any = None) -> int:
-    """How many things one call changes: what the preview says it would create, else every one it was asked for."""
+    """How many things one call changes."""
+    return len(_several(args, parsed)) or 1
+
+
+def _titles(args: dict, parsed: Any = None) -> list[str]:
+    """The names in a call that changes several things, the way they were written. [] when we can't tell."""
+    names = [v.get("title") or v.get("name") if isinstance(v, dict) else v for v in _several(args, parsed)]
+    return [" ".join(n.split()) for n in names] if all(isinstance(n, str) and n.strip() for n in names) else []
+
+
+def _several(args: dict, parsed: Any = None) -> list:
+    """What the preview says it would create, else every one it was asked for."""
     result = parsed.get("result") if isinstance(parsed, dict) else None
     shown = result.get("would_create") if isinstance(result, dict) else None
     if isinstance(shown, list) and shown:
-        return len(shown)
+        return shown
     args = args or {}
     keys = ("titles", "names", "presets", "updates")
     if args.get("action") == "ensure":  # The tag and list tools take the titles under any of these.
@@ -494,7 +514,7 @@ def _size(args: dict, parsed: Any = None) -> int:
             value = json.loads(value)
         except ValueError:
             value = [v for v in re.split(r"[,\n]", value) if v.strip()]
-    return len(value) if isinstance(value, (list, tuple)) and value else 1
+    return list(value) if isinstance(value, (list, tuple)) else []
 
 
 def _object(tool: str, action: str) -> tuple[str, str]:
@@ -528,6 +548,10 @@ class _Described:
 class _Unclear:
     """The reply fits the plan, but a name in it still means more than one item and they didn't say they want them all."""
     choices: list[set[int]]
+
+
+class _Unasked:
+    """The reply agrees to something but never says what, and no question we asked fills that in."""
 
 
 def _described_items(parts: list[_Described], total: Any, placed: set[int]) -> tuple[set[int], list[set[int]], list[set[int]]] | None:
@@ -571,14 +595,18 @@ def _described_items(parts: list[_Described], total: Any, placed: set[int]) -> t
     return set().union(*(part.items() for part in whole)), shared, plural
 
 
-def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[int] | _Unclear | None:
+def _whole_yes(heard: str, plan: list[dict], about: set[int] | None = None, *, choosing: bool = False) -> set[int] | _Unclear | _Unasked | None:
     """Which items of this plan the reply approves, by position, when the entire reply is a yes to it. Else None,
-    or _Unclear when all that's missing is which of two items a name means. Neither one approves anything."""
+    _Unclear when all that's missing is which of two items a name means, or _Unasked when it names nothing and
+    no question says what it's about. None of those approve anything.
+
+    `about` is what the question they're answering covers. "Yea do that" means exactly those items, and nothing
+    without one. `choosing` means the question was which of them, so only an answer that says which, or all, counts."""
     lines = [line for line in str(heard or "").splitlines() if not line.lstrip().startswith(">")]
     text = " ".join(" ".join(lines).replace("`", " ").replace("’", "'").casefold().split())
     if _NOT_YES.search(batch._HARMLESS.sub(" ", text)):
         return None
-    actions = {w for item in [*plan, args] for w in re.split(r"[-_ ]", str(item.get("action") or "").casefold())}
+    actions = {w for item in plan for w in re.split(r"[-_ ]", str(item.get("action") or "").casefold())}
     verb = rf"(?:i |let's )?(?:{'|'.join([_SAVE, *sorted(_ASKS, key=len, reverse=True)])}) (?:just |only )?"
     # A preview saved before we kept what it does fits no verb but "save", and no "from" or "to".
     does = [set(item.get("does") or ()) for item in plan]
@@ -613,7 +641,7 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
         for thing in (*things, r"(?:the |those )?(?:details?|records?|properties)"):
             rule(rf"(?:open|pull) (?:up )?(?:{thing})", True)
     if codes := "|".join(re.escape(str(i["confirm_code"]).strip().casefold()) for i in plan if str(i.get("confirm_code") or "").strip()):
-        rule(rf"(?:(?:with|use|the|my|here's|confirm|confirmation) )*(?:codes?(?: is)?[ :#]*)?(?:{codes})", True)
+        rule(rf"(?:(?:with|use|the|my|here's|confirm|confirmation) )*(?:codes?(?: is)?[ :#]*)?(?P<code>{codes})", True)
 
     # The kind of thing. "The tag" is one tag, so it can't pick from two, and never stands for a list or a preset.
     for nouns in kinds:
@@ -665,6 +693,8 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
     ask = ""  # the change their last verb asked for, which covers everything after it until the next one
     asks: list[str] = []  # the changes they asked for of everything: "create both"
     seen = False  # something has been said that a "to Hot Leads" could belong to
+    said_codes: set[str] = set()
+    every = them = False  # "all of it", "both"; "them"
     while at < len(text):
         listed = joined_on or any(c in gap.group() for c in ",;")
         found = []
@@ -688,11 +718,15 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
         if len(plan) > 1 and len({f[4] for f in found if f[:2] == (at, says)}) > 1:
             return None  # The same words name two different things.
         said = m.groupdict()
+        tied = [f[2].groupdict() for f in found if f[:2] == (at, says)]
+        every = every or any(t.get("every") for t in tied)
+        them = them or any(t.get("them") for t in tied)
+        said_codes.update(t["code"] for t in tied if t.get("code"))
         lead = set((said.get("lead") or "").split())
         everything = says and pool is None and not names
         word = _ASKED.match(m.group()) if says else None
         change = said.get("state") or (_ASKS[word["verb"]] if word and not (everything and word["verb"] == "make") else "")
-        if everything and change == "on" and tool_name == "sequences" and created == set(range(len(plan))):
+        if everything and change == "on" and all(i.get("tool") == "sequences" for i in plan) and created == set(range(len(plan))):
             says, change = False, ""  # A new one is saved off. Turning it on has its own preview and its own yes.
         elif change and everything:
             asks.append(change)
@@ -772,6 +806,10 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
     def total(those: set[int]) -> float:
         return sum(sizes[n] for n in those)
 
+    # A code belongs to one change. Said on its own, it approves that change and nothing else.
+    codes_of = [str(item.get("confirm_code") or "").strip().casefold() for item in plan]
+    coded = {n for n, code in enumerate(codes_of) if code in said_codes and codes_of.count(code) == 1}
+    twice = [those for code in sorted(said_codes) if len(those := {n for n, c in enumerate(codes_of) if c == code}) > 1]
     shared: list[set[int]] = []
     plural: list[set[int]] = []
     if parts:
@@ -781,15 +819,17 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
         if described is None:
             return None
         chosen, shared, plural = described
+    elif said_codes and not (claims or every or them):
+        if twice:
+            return _Unclear(twice)
+        chosen = coded.intersection(*where)
+    elif about is None or choosing and not ((claims or every) and about == set(range(len(plan)))):
+        return _Unasked()
     else:
-        chosen = set(range(len(plan))).intersection(*where)
+        chosen = about.intersection(*where)
     if not chosen or any(change not in does[n] for change in asks for n in chosen):
         return None
     if shared:
-        # A code belongs to one change, so saying it picks that change.
-        coded = {n: code for n, item in enumerate(plan) if (code := str(item.get("confirm_code") or "").strip().casefold())
-                 and re.search(rf"(?<!\w){re.escape(code)}(?!\w)", text)}
-        coded = {n for n, code in coded.items() if list(coded.values()).count(code) == 1}
         counted = bool(claims) and all(count == total(chosen) for count, _ in claims)
         unclear = []
         for those in shared:
@@ -804,78 +844,294 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
     by_name = set().union(*(part.items() for part in parts if part.names))
     if any(count != total(chosen) and not (named_too and count == total(by_name)) for count, named_too in claims):
         return None  # "Both" with three waiting. We can't tell which two, so nothing is saved.
+    if coded - chosen:
+        return None  # They named one change and gave the code for another.
     return chosen
 
 
-def _which_one(unclear: _Unclear, plan: list[dict], tool_name: str, args: dict) -> str:
-    """The question to ask, with replies they can send. Each reply is a full yes that picks exactly what it says."""
-    def names(n: int) -> tuple[str, str]:
-        item = plan[n]
-        spelled = item.get("spelled") or {}
-        old, new = (spelled.get(name, name) for name in (str(item.get("old") or ""), str(item.get("new") or "")))
-        return old, new
+# ── the question we post, always built from the exact changes it covers ─────────
 
-    def nouns(n: int) -> list[str]:
-        tool, word = str(plan[n].get("tool") or ""), _object(str(plan[n].get("tool") or ""), str(plan[n].get("action") or ""))[0]
-        noun = _SPOKEN.get((tool, word), word.replace("-", " ")) or "change"
-        return [noun, "property tag"] if word == "tag" else [noun]
+def _names(item: dict) -> tuple[str, str]:
+    """The name it has now and the one it's getting, the way the operator wrote them."""
+    spelled = item.get("spelled") or {}
+    old, new = (spelled.get(name, name) for name in (str(item.get("old") or ""), str(item.get("new") or "")))
+    return old, new
 
-    def place(n: int) -> str:
-        item, labels = plan[n], plan[n].get("labels")
-        own = _object(str(item.get("tool") or ""), str(item.get("action") or ""))[0]
-        for name, keys in labels.items() if isinstance(labels, dict) else ():
-            for key in keys:
-                if key != own and key in dict(_OBJECTS):
-                    return f" {'on' if key == 'board' else 'in'} the {(item.get('spelled') or {}).get(name, name)} {key}"
-        return ""
 
-    def action(n: int, noun: str) -> str:
-        (old, new), does = names(n), set(plan[n].get("does") or ())
-        if "rename" in does and new:
-            return f"rename the {noun} {old} to {new}"
-        verb = next((v for v in ("create", "delete", "on", "off", "update", *sorted(does)) if v in does), "")
-        return f"{f'turn {verb}' if verb in ('on', 'off') else verb} the {old or new} {noun}" if verb else ""
+def _nouns(item: dict) -> list[str]:
+    tool = str(item.get("tool") or "")
+    word = _object(tool, str(item.get("action") or ""))[0]
+    noun = _SPOKEN.get((tool, word), word.replace("-", " ")) or "change"
+    return [noun, "property tag"] if word == "tag" else [noun]
 
-    def reply(words: str, those: set[int]) -> str:
-        """The whole message that approves these and nothing else, or "" when this wording doesn't."""
-        codes = [code for n in sorted(those) if (code := str(plan[n].get("confirm_code") or "").strip())]
-        for said in (words, words.removeprefix("save ")):  # "Save the New column" could be the new one or the one called New.
-            text = f"Yes, {said}{f', code {" ".join(codes)}' if codes else ''}."
-            if _whole_yes(text, plan, tool_name, args) == those:
-                return text
-        return ""
 
-    asks = []
+def _place(item: dict) -> str:
+    labels = item.get("labels")
+    own = _object(str(item.get("tool") or ""), str(item.get("action") or ""))[0]
+    for name, keys in labels.items() if isinstance(labels, dict) else ():
+        for key in keys:
+            if key != own and key in dict(_OBJECTS):
+                return f" {'on' if key == 'board' else 'in'} the {(item.get('spelled') or {}).get(name, name)} {key}"
+    return ""
+
+
+def _verb(item: dict) -> str:
+    does = set(item.get("does") or ())
+    if "rename" in does and item.get("new"):
+        return "rename"
+    verb = next((v for v in ("create", "delete", "on", "off", "update", *sorted(does)) if v in does), "")
+    return f"turn {verb}" if verb in ("on", "off") else verb
+
+
+def _action(item: dict, noun: str) -> str:
+    (old, new), verb = _names(item), _verb(item)
+    if verb == "rename":
+        return f"rename the {noun} {old} to {new}"
+    return f"{verb} the {old or new} {noun}" if verb else ""
+
+
+def _full_reply(words: str, those: set[int], plan: list[dict], asked: set[int] | None = None, *, choosing: bool = False) -> str:
+    """The whole message that approves these and nothing else, or "" when this wording doesn't."""
+    codes = [code for n in sorted(those) if (code := str(plan[n].get("confirm_code") or "").strip())]
+    for said in dict.fromkeys((words, words.removeprefix("save "))):  # "Save the New column" could be the new one or the one called New.
+        text = f"Yes, {said}{f', code {" ".join(codes)}' if codes else ''}." if said else f"Yes, code {' '.join(codes)}."
+        if _whole_yes(text, plan, asked, choosing=choosing) == those:
+            return text
+    return ""
+
+
+def _which_one(unclear: _Unclear, plan: list[dict]) -> tuple[str, bool]:
+    """The question to ask, with replies they can send, each a full yes that picks exactly what it says. False when
+    no reply can tell them apart, so the words are for the agent and not a question to post."""
+    asks: dict[str, bool] = {}
+    options = set().union(*unclear.choices)
     for those in unclear.choices:
         ways = [  # The shortest wording that tells them all apart: what it is, where it goes, then what happens to it.
-            ("Do you mean", "save ", lambda n, noun: f"the {names(n)[0] or names(n)[1]} {noun}"),
-            ("Do you mean", "save ", lambda n, noun: f"the {names(n)[0] or names(n)[1]} {noun}{place(n)}"),
-            ("Do you want to", "", action),
+            ("Do you mean", "save ", lambda n, noun: f"the {_names(plan[n])[0] or _names(plan[n])[1]} {noun}"),
+            ("Do you mean", "save ", lambda n, noun: f"the {_names(plan[n])[0] or _names(plan[n])[1]} {noun}{_place(plan[n])}"),
+            ("Do you want to", "", lambda n, noun: _action(plan[n], noun)),
         ]
         if any(plan[n].get("confirm_code") for n in those):
             ways = ways[2:]  # "Yes, save the Alpha tag" would hide that it's a delete.
         for start, verb, way in ways:
-            said = [next(((words, full) for noun in nouns(n) if (words := way(n, noun)) and (full := reply(verb + words, {n}))), None)
+            said = [next(((words, full) for noun in _nouns(plan[n]) if (words := way(n, noun)) and (full := _full_reply(verb + words, {n}, plan))), None)
                     for n in sorted(those)]
             if not all(said):
                 continue
             choices, replies = [words for words, _ in said], [f'"{full}"' for _, full in said]
             every = "both" if len(said) == 2 else f"all {len(said)}"
-            whole = reply(f"save {every}", those)  # Not when other changes are waiting. "Both" could be any two of them.
+            whole = _full_reply(f"save {every}", those, plan, options, choosing=True)  # Not when other changes are waiting. "Both" could be any two of them.
             if whole:
                 choices.append(every)
             comma = "," if len(choices) > 2 else ""
             ask = f"{start} {', '.join(choices[:-1])}{comma} or {choices[-1]}? Reply {' or '.join(replies)}"
-            if full := whole or reply(verb + " and ".join(choices), those):
+            if full := whole or _full_reply(verb + " and ".join(choices), those, plan):
                 ask += f' For {every}, reply "{full}"'
+            asks.setdefault(ask, True)
             break
         else:
-            name = next(filter(None, names(min(those))), "that name")
-            ask = (f"{len(those)} of these changes are for {name}. Which one do you want? (No short reply can tell these apart. "
-                   "Describe each one, then preview the one they pick on its own.)")
-        if ask not in asks:
-            asks.append(ask)
-    return " ".join(asks)
+            name = next(filter(None, _names(plan[min(those)])), "that name")
+            asks.setdefault(f"{len(those)} of these changes are for {name}. Which one do you want? (No short reply can tell these apart. "
+                            "Describe each one, then preview the one they pick on its own.)", False)
+    return " ".join(asks), all(asks.values())
+
+
+def _listed(words: list[str]) -> str:
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+
+
+def _yes_or_no(those: set[int], plan: list[dict], others: bool) -> str:
+    """One question a plain yes can answer: every change it covers, by what happens to it, and nothing else."""
+    said: list[tuple[str, str]] = []
+    for n in sorted(those):
+        item, noun = plan[n], _nouns(plan[n])[0]
+        (old, new), verb, titles = _names(item), _verb(item), item.get("titles") or []
+        if verb == "rename":
+            said.append((verb, f"the {noun} {old} to {new}{_place(item)}"))
+        elif verb and len(titles) > 1:
+            said.append((verb, f"the {len(titles)} {noun}{'es' if noun.endswith('s') else 's'} {_listed(titles)}{_place(item)}"))
+        elif verb and (old or new or titles):
+            said.append((verb, f"the {old or new or titles[0]} {noun}{_place(item)}"))
+        else:
+            said.append(("save", f"the {noun if noun != 'change' else ''} change shown above".replace("  ", " ")))
+    verbs = {verb for verb, _ in said}
+    if len(verbs) == 1:
+        just = "just " if others else "both " if len(said) == 2 else ""
+        ask = f"{verbs.pop()} {just}{_listed([what for _, what in said])}"
+    else:
+        ask = ("just " if others else "") + _listed([f"{verb} {what}" for verb, what in said])
+    ask = f"{ask[0].upper()}{ask[1:]} in DataSift?"
+    if any(plan[n].get("confirm_code") for n in those):
+        ways = ("",) if len(those) == 1 else ("save both" if len(those) == 2 else f"save all {len(those)}", "save them")
+        reply = next(filter(None, (_full_reply(words, those, plan, those) for words in ways)), "")
+        ask += f' Reply "{reply}"' if reply else ""
+    return ask
+
+
+def _shown_plan(items: list, op_id: str, turn: str = "") -> list[dict]:
+    """Every change they were shown along with what's still waiting, so "both" and "all three" keep counting the same
+    things after one is saved or moves. A preview that replaced a stale one stands in for it."""
+    mine = [i for i in items if isinstance(i, dict) and i.get("operator_id") == op_id]
+    turns = {i.get("turn_id") for i in mine if _status(i) == "previewed"} - {turn or None}
+    newest = {(i.get("tool"), i.get("fp")): i for i in mine if i.get("turn_id") in turns and _status(i) in (*_LIVE, "stale", "revoked")}
+    return list(newest.values())
+
+
+def _is_waiting(item: dict) -> bool:
+    return _status(item) == "previewed" and float(item.get("expires_at") or 0) > time.time()
+
+
+def _positions(question: dict | None, plan: list[dict]) -> set[int] | None:
+    """Where a question's changes are in the plan, or None once any of them was replaced, canceled or moved."""
+    where = {item.get("op"): n for n, item in enumerate(plan) if _status(item) in _LIVE}
+    ops = (question or {}).get("ops") or []
+    return {where[op] for op in ops} if ops and all(op in where for op in ops) else None
+
+
+def _question(those: set[int], plan: list[dict], *, choose: bool = False) -> dict | None:
+    """The exact changes and the words we post for them. None when there's nothing to ask."""
+    if not choose:
+        those = {n for n in those if _is_waiting(plan[n])}
+    if not those or not any(_is_waiting(plan[n]) for n in those):
+        return None
+    if choose:
+        text, postable = _which_one(_Unclear([those]), plan)
+        if not postable:
+            return None
+    else:
+        text = _yes_or_no(those, plan, any(_is_waiting(i) for n, i in enumerate(plan) if n not in those))
+    return {"kind": "choose" if choose else "confirm", "ops": [plan[n]["op"] for n in sorted(those)], "text": text}
+
+
+def ask_approval(payload: dict, changes: list | None = None, choose: bool = False) -> dict:
+    """The agent picks what to ask about. We write the question. It means nothing until it's posted and answered."""
+    op_id, turn = str(payload.get("operator_id") or ""), _turn_id(payload)
+    items = state.get(_preview_scope(payload))
+    plan = _shown_plan(items if isinstance(items, list) else [], op_id)
+    waiting = {i["op"]: n for n, i in enumerate(plan) if _is_waiting(i) and i.get("agent", "") in ("", str(payload.get("owner") or ""))
+               and (i.get("shown") or i.get("turn_id") == turn)}
+    if not waiting:
+        return {"ok": False, "error": "No previewed change of yours is waiting. Preview it first, then ask."}
+    if isinstance(changes, str):
+        changes = [changes]
+    wanted = [str(c).strip() for c in changes or waiting]
+    if any(c not in waiting for c in wanted):
+        return {"ok": False, "error": "Use the approval_id of a waiting preview.",
+                "waiting": {op: _action(plan[n], _nouns(plan[n])[0]) or plan[n].get("action") for op, n in waiting.items()}}
+    those = {waiting[c] for c in wanted}
+    question = _question(those, plan, choose=choose and len(those) > 1)
+    if question is None:
+        return {"ok": False, "error": "No short reply can tell these apart. Describe each one, then preview the one they pick on its own."}
+
+    def _keep(old):
+        saved = dict(old) if isinstance(old, dict) else {}
+        saved["drafts"] = {**dict(list((saved.get("drafts") or {}).items())[-_KEPT:]), turn: question}
+        return saved, None
+
+    state.update(_question_scope(payload), _keep)
+    return {"ok": True, "question": question["text"],
+            "note": "This is added to the end of your reply. Don't write it yourself or ask anything else. Nothing saves until they answer it."}
+
+
+def question_for(payload: dict) -> dict | None:
+    """What this turn's reply has to ask: what the agent picked, else what their unclear reply left open."""
+    saved = state.get(_question_scope(payload))
+    if not payload.get("operator_id") or not isinstance(saved, dict):
+        return None
+    turn = _turn_id(payload)
+    question = (saved.get("drafts") or {}).get(turn) or ((saved.get("answers") or {}).get(turn) or {}).get("ask")
+    items = state.get(_preview_scope(payload))
+    plan = _shown_plan(items if isinstance(items, list) else [], str(payload.get("operator_id")))
+    those = _positions(question, plan)
+    if those is None or not any(_is_waiting(plan[n]) for n in those):
+        return None  # Saved or replaced since. There's nothing left to ask.
+    if question["kind"] == "confirm" and not all(_is_waiting(plan[n]) for n in those):
+        return _question(those, plan)
+    return question
+
+
+def _row_scope(row: dict) -> dict:
+    data = row["payload"]
+    return {"conversation_id": row.get("conversation_id"), "channel_id": data.get("channel_id"), "operator_id": data.get("operator_id")}
+
+
+def previewed(tx, row: dict) -> bool:
+    """This answer shows a change they could approve, so it has to be in writing."""
+    items = tx.get(_preview_scope(_row_scope(row))) if row.get("conversation_id") else None
+    turns = _family(tx, row["id"]) if items else set()
+    return any(isinstance(i, dict) and i.get("turn_id") in turns and _status(i) == "previewed" for i in items or [])
+
+
+def _family(tx, task_id) -> set[str]:
+    found = {str(task_id)}
+    for child in tx.children(task_id):
+        found |= _family(tx, child["id"])
+    return found
+
+
+def close_question(tx, row: dict) -> None:
+    """Something else is being posted to them, so the last question isn't the last thing they read."""
+    scope = _row_scope(row)
+    if scope["operator_id"] and row.get("conversation_id"):
+        key = _question_scope(scope)
+        saved = tx.get(key, lock=True)
+        if isinstance(saved, dict) and saved.get("open"):
+            tx.put(key, {**saved, "open": None})
+
+
+def delivered(tx, row: dict) -> None:
+    """The whole message is posted. Only now were its previews shown, and only now can its question be answered.
+    A pending, partial, failed or unconfirmed post never gets here."""
+    scope, result = _row_scope(row), row.get("result") or {}
+    if not scope["operator_id"] or not row.get("conversation_id"):
+        return
+    close_question(tx, row)
+    if result.get("failed") or result.get("text_only"):
+        return
+    key = _preview_scope(scope)
+    items = tx.get(key, lock=True)
+    if not isinstance(items, list):
+        return
+    turns, changed = _family(tx, row["id"]), False
+    for item in items:
+        if isinstance(item, dict) and item.get("turn_id") in turns and not item.get("shown"):
+            item["shown"] = changed = time.time()
+    if changed:
+        tx.put(key, items)
+    question = result.get("question")
+    plan = _shown_plan(items, str(scope["operator_id"]))
+    if not question or not result.get("last_post") or _positions(question, plan) is None:
+        return  # A newer preview replaced it while it was waiting to post.
+    question = {**question, "agent": row["target_agent"], "operator_id": str(scope["operator_id"]),
+                "turn": str(row["id"]), "message": str(result["last_post"])}
+    key = _question_scope(scope)
+    saved = tx.get(key, lock=True)
+    saved = dict(saved) if isinstance(saved, dict) else {}
+    saved.update(open=question, posted=[*(saved.get("posted") or [])[-_KEPT:], question])
+    tx.put(key, saved)
+
+
+def _sent_before(message: str, question: str) -> bool:
+    """Both platforms number messages in order. A reconnect can hand us an old one late."""
+    ids = [tuple(int(part) for part in m.split(".")) if m.replace(".", "", 1).isdigit() else () for m in (message, question)]
+    return all(ids) and ids[0] < ids[1]
+
+
+def take_question(tx, payload: dict, reply_ref: str = "", message_id: str = "") -> dict | None:
+    """The question this message answers, fixed when it arrives. A question gets one answer: whatever they say next
+    closes it. Replying to a certain message picks the question in that message, or none."""
+    key = _question_scope(payload)
+    saved = tx.get(key, lock=True)
+    if not isinstance(saved, dict):
+        return None
+    question = saved.get("open")
+    if question and _sent_before(message_id, str(question.get("message") or "")):
+        return None
+    if question:
+        tx.put(key, {**saved, "open": None})
+    if reply_ref:
+        question = next((q for q in reversed(saved.get("posted") or []) if q.get("message") == str(reply_ref)), None)
+    return question if question and question.get("operator_id") == str(payload.get("operator_id") or "") else None
 
 
 def _entry(items: list, tool_name: str, fp: str, op_id: str) -> dict | None:
@@ -905,29 +1161,87 @@ def check_write_approval(payload: dict, heard: str, tool_name: str, args: dict, 
         return "No matching preview from an earlier turn. Preview first, then commit after the operator approves."
     if match.get("expires_at") is not None and float(match["expires_at"]) < time.time():
         return "That preview expired. Preview it again and ask the operator to approve the new one."
+    answer = _answer(payload, heard, items)
+    if match.get("op") not in answer.get("ops", ()):
+        return answer.get("why") or "The operator approved only part of that plan, and not this item. Nothing was written."
     code = str(match.get("confirm_code") or "").strip()
-    if code and (not re.search(rf"(?<!\w){re.escape(code.casefold())}(?!\w)", text)
-                 or str(args.get("confirm") or "").strip() != code):
-        return f"This change requires the operator to reply with confirm code {code} on a later turn."
-    # Every item they were shown, so "yes" still reads the same after the first one has been saved.
-    # One that moved since still counts as shown, or "both" could come to mean the two that are left of three.
-    plan = [i for i in items if i.get("turn_id") == match.get("turn_id") and i.get("operator_id") == op_id
-            and _status(i) in (*_LIVE, "stale", "revoked")]
-    picked = _whole_yes(heard, plan, tool_name, args)
-    if isinstance(picked, _Unclear):
-        return ("Nothing was written, and the preview is still waiting. A name in the operator's reply fits more than one change. "
-                f"Ask them: {_which_one(picked, plan, tool_name, args)} Don't pick for them, and save nothing until a later "
-                "message says yes to it by name. A short answer like \"the tag\" isn't a yes. That message approves only what it "
-                "names, so if this reply also named something else, tell them to name it again.")
-    if picked is None:
-        return ("The operator's reply is not a plain yes to this exact change. Nothing was written. If they changed "
-                "something, preview the new version. If they named a different action, a different kind of thing, a type and a "
-                "name that don't go together, a rename the other way round, or a different number of things than the "
-                "preview changes, ask which they want. If they only named something, like \"the tag\", ask for the whole reply: "
-                "\"Yes, save the tag.\" with its name in it. Either way, wait for a later message that only says yes to it.")
-    if not any(plan[n] is match for n in picked):
-        return "The operator approved only part of that plan, and not this item. Nothing was written."
+    if code and str(args.get("confirm") or "").strip() != code:
+        return f"They gave the code for this change. Send it again with confirm set to {code}."
     return ""
+
+
+def _answer(payload: dict, heard: str, items: list) -> dict:
+    """What this one message approves, worked out once before the first write. Every tool on the turn gets the same
+    answer, so a write can't change what the rest of the message meant."""
+    turn = _turn_id(payload)
+    said = hashlib.sha1(str(heard or "").encode()).hexdigest()[:20]
+
+    def _once(old):
+        saved = dict(old) if isinstance(old, dict) else {}
+        answers = dict(saved.get("answers") or {})
+        if turn and (answers.get(turn) or {}).get("said") == said:
+            return saved, answers[turn]
+        answer = {"said": said, **_read_answer(payload, heard, items)}
+        if turn:
+            answers.pop(turn, None)
+            saved["answers"] = {**dict(list(answers.items())[-_KEPT:]), turn: answer}
+        return saved, answer
+
+    return state.update(_question_scope(payload), _once)
+
+
+def _read_answer(payload: dict, heard: str, items: list) -> dict:
+    """{"ops": the exact changes approved}, or {"why": what to tell the agent, "ask": the question to post}."""
+    plan = _shown_plan(items, str(payload.get("operator_id") or ""), _turn_id(payload))
+    question = payload.get("answering")
+    if question and payload.get("owner") and question.get("agent") != payload["owner"]:
+        question = None  # A teammate asked it.
+    asked = _positions(question, plan)
+    question = question if asked is not None else None
+    choosing = bool(question) and question.get("kind") == "choose"
+
+    def hold(why: str, ask: dict | None) -> dict:
+        if ask and any(not i.get("shown") for i in plan if i["op"] in ask["ops"]):
+            return {"why": why + " That preview never reached them. Preview it again, then call ask_approval.", "ask": None}
+        added = (" That question is added to the end of your reply for you, so don't repeat it or ask another."
+                 if ask else " To ask for a yes, call ask_approval.")
+        return {"why": why + added, "ask": ask}
+
+    # What's still open: the choice or the changes we last asked about, else everything that's waiting.
+    again = {k: question[k] for k in ("kind", "ops", "text")} if choosing else _question(asked or set(range(len(plan))), plan)
+    picked = _whole_yes(heard, plan, asked, choosing=choosing)
+    if isinstance(picked, _Unclear):
+        text, postable = _which_one(picked, plan)
+        ops = [plan[n]["op"] for n in sorted(set().union(*picked.choices))]
+        return hold("Nothing was written, and the preview is still waiting. A name in the operator's reply fits more than one change. "
+                    f"Ask them: {text} Don't pick for them, and save nothing until a later "
+                    "message says yes to it by name. A short answer like \"the tag\" isn't a yes. That message approves only what it "
+                    "names, so if this reply also named something else, tell them to name it again.",
+                    {"kind": "choose", "ops": ops, "text": text} if postable else None)
+    if isinstance(picked, _Unasked):
+        return hold("Nothing was written. They agreed, but didn't say which change, and "
+                    + ("you had asked which one they want." if choosing else
+                       "no question about saving this was the last thing they were sent. Answer whatever they did agree to."), again)
+    if picked is None:
+        refused = _NOT_YES.search(batch._HARMLESS.sub(" ", " ".join(str(heard or "").replace("’", "'").casefold().split())))
+        return hold("The operator's reply is not a plain yes to this exact change. Nothing was written. If they changed "
+                    "something, preview the new version. If they named a different action, a different kind of thing, a type and a "
+                    "name that don't go together, a rename the other way round, a code for something else, or a different number of "
+                    "things than the preview changes, ask which they want. If they only named something, like \"the tag\", call "
+                    "ask_approval with just that one. Either way, wait for a later message that only says yes to it.",
+                    None if refused else again)
+    left = {n for n in picked if _status(plan[n]) == "previewed"}
+    if any(not plan[n].get("shown") or plan[n]["shown"] > payload.get("arrived", plan[n]["shown"]) for n in left):
+        return hold("Nothing was written. They hadn't been sent that preview when they wrote this.", _question(picked, plan))
+    if any(not _is_waiting(plan[n]) for n in left):
+        return hold("Nothing was written. Part of that preview expired. Preview it again and ask the operator to approve the new one.", None)
+    text = " ".join(str(heard or "").casefold().split())
+    codes = [code for n in sorted(left) if (code := str(plan[n].get("confirm_code") or "").strip())
+             and not re.search(rf"(?<!\w){re.escape(code.casefold())}(?!\w)", text)]
+    if codes:  # Half of what they said yes to isn't what they said yes to.
+        return hold(f"This change requires the operator to reply with confirm code {' and '.join(codes)} on a later turn. Nothing in "
+                    "that reply was written, including anything that needs no code.", _question(picked, plan))
+    return {"ops": [plan[n]["op"] for n in sorted(picked)]}
 
 
 def reserve_write(payload: dict, tool_name: str, args: dict) -> dict:

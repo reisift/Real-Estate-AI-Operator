@@ -32,6 +32,28 @@ AUDIT = ("New Lead matches its phase. The call task has been overdue since Decem
          "Nobody has logged a call. Call it today.")
 
 
+# These scripts were written when the agent typed its own question. The model now decides to ask by calling
+# ask_approval and the app writes the question, so a scripted line that asks to save makes that call first.
+# "Do you want me to explain how tags work?" isn't one, and neither is "Do you mean the tag or the list?".
+ASKS_TO_SAVE = re.compile(r"(?:^|[.!:] )(?:Save (?:it|them)|(?:Create|Delete) [^?]+)\?$")
+
+
+def scripted(*replies):
+    """What the model says each round, with the call it has to make before a line that asks to save."""
+    *before, last = replies
+    if isinstance(last, str) and ASKS_TO_SAVE.search(last):
+        before.append(use("ask_approval"))
+    return [response(*(r if isinstance(r, tuple) else (r,))) for r in (*before, last)]
+
+
+def shown(payload):
+    """Mark a preview recorded directly, with no turn behind it, as posted. Returns the question that would go with it."""
+    for item in state._mem[jobs._preview_scope(payload)]:
+        item["shown"] = True
+    asked = jobs.ask_approval(payload)
+    return {**jobs.question_for(payload), "agent": ""} if asked["ok"] else None
+
+
 def preset(**extra):
     return {**use("siftmap_filter_presets"), "input": {**PRESET, **extra}}
 
@@ -68,7 +90,7 @@ class Handoffs(unittest.TestCase):
         return task
 
     def answer(self, name, *replies):
-        self.complete.side_effect = [response(*(r if isinstance(r, tuple) else (r,))) for r in replies]
+        self.complete.side_effect = scripted(*replies)
         row = self.handle(name)
         self.assertEqual(row["status"], "ready", row)
         self.assertTrue(dispatcher.deliver(row))
@@ -297,17 +319,20 @@ class Handoffs(unittest.TestCase):
                     self.answer("quinn", preset(commit=True), "Done.")  # The model tries either way.
                     self.assertEqual(len(self.sent_changes), saves)
                     # One yes is one save, even when it's said again. After a mix-up the preview still takes a real yes.
-                    again = self.say(words if saves else "Yes, save it.", room)["target_agent"]
-                    if not saves:
-                        self.assertEqual(again, "quinn")
-                    self.answer(again, *([preset(commit=True)] if again == "quinn" else []), "Done.")
+                    self.keep_saying(words if saves else "Yes, save it.", room, preset(commit=True))
                     self.assertEqual(len(self.sent_changes), 1)
+
+    def keep_saying(self, words, room, *commits):
+        """Twice. A yes with no question behind it saves nothing and gets the question. The next one answers it."""
+        for _ in range(2):
+            target = self.say(words, room)["target_agent"]
+            self.answer(target, *([commits] if target == "quinn" else []), "Done.")
 
     def test_a_change_needs_a_new_preview_and_a_later_yes(self):
         self.preview_from_quinn("get this to quinn")
         self.say("Perfect, but change the minimum to $150,000 first.")
         changed = {"filter_data": {"addresses": [], "filters": {**FILTERS, "value_min": 150000}}}
-        self.answer("quinn", (preset(**changed), preset(commit=True, **changed)), preset(commit=True), "Here's the new one.")
+        self.answer("quinn", (preset(**changed), preset(commit=True, **changed)), preset(commit=True), use("ask_approval"), "Here's the new one.")
         self.assertFalse(self.sent_changes)
         self.say("Yes, save it.")
         self.answer("quinn", preset(commit=True), preset(commit=True, **changed), "Saved.")  # The old one is gone.
@@ -318,11 +343,12 @@ class Handoffs(unittest.TestCase):
         plan = [item if isinstance(item, tuple) else ("account_tags", item) for item in plan]
         payload = {"operator_id": "op", "conversation_id": f"{words} {plan}", "task_id": "t1"}
         for tool, args in plan:
-            shown = {"commit": False, **({"confirm_code": extra["code"]} if extra.get("code") else {})}
-            jobs.record_preview(payload, tool, args, json.dumps({"ok": True, "result": shown}))
+            result = {"commit": False, **({"confirm_code": extra["code"]} if extra.get("code") else {})}
+            jobs.record_preview(payload, tool, args, json.dumps({"ok": True, "result": result}))
+        question = shown(payload)
         tool, args = plan[pick]
         args = {**args, "commit": True, **({"confirm": extra["code"]} if extra.get("code") else {})}
-        return not jobs.check_write_approval({**payload, "task_id": "t2"}, words, tool, args)
+        return not jobs.check_write_approval({**payload, "task_id": "t2", "answering": question}, words, tool, args)
 
     def test_a_plain_yes_works_however_it_is_said(self):
         one = {"action": "create", "title": "Hot Leads"}
@@ -476,8 +502,7 @@ class Handoffs(unittest.TestCase):
                     self.answer("quinn", commits, "Done.")
                     self.assertEqual("".join(c["name"][0] for c in self.sent_changes), saved)
                     # Said again, a yes never saves the same one twice. A plain yes still saves whatever is left.
-                    again = self.say("Yes, save them.", room)["target_agent"]
-                    self.answer(again, *([commits] if again == "quinn" else []), "Done.")
+                    self.keep_saying("Yes, save them.", room, *commits)
                     sent = [c["name"] for c in self.sent_changes]
                     self.assertEqual(len(sent), len(set(sent)))
                     if not saved:
@@ -694,32 +719,34 @@ class Handoffs(unittest.TestCase):
             plan = [{"tool": tool, "action": action, "size": 1, "labels": jobs._labels(args), **jobs._change(tool, args)}
                     for tool, action, key in pair for args in ({"action": action, key: "Hot Leads"},)]
             with self.subTest(pair):
-                unclear = jobs._whole_yes("Yes, save Hot Leads.", plan, pair[0][0], {})
+                unclear = jobs._whole_yes("Yes, save Hot Leads.", plan)
                 self.assertIsInstance(unclear, jobs._Unclear)
-                ask = jobs._which_one(unclear, plan, pair[0][0], {})
+                ask, postable = jobs._which_one(unclear, plan)
                 if {"create-folder", "create-group"} == {pair[0][1], pair[1][1]} and pair[0][0] == "task_presets":
                     self.assertIn("preview the one they pick on its own", ask)  # A preset group is a "folder" too.
+                    self.assertFalse(postable)
                     continue
                 self.assertRegex(ask, r"^Do you .*Hot Leads.*, or both\?")
                 replies = re.findall(r'"([^"]+)"', ask)
-                self.assertEqual([jobs._whole_yes(words, plan, pair[0][0], {}) for words in replies], [{0}, {1}, {0, 1}], replies)
+                self.assertEqual([jobs._whole_yes(words, plan, {0, 1}, choosing=True) for words in replies], [{0}, {1}, {0, 1}], replies)
                 for words in replies:  # The same words without the yes or the verb aren't approval.
-                    self.assertIsNone(jobs._whole_yes(re.sub(r"^Yes, (?:save |\w+ (?:on |off )?(?=the ))", "", words), plan, pair[0][0], {}), words)
+                    self.assertIsNone(jobs._whole_yes(re.sub(r"^Yes, (?:save |\w+ (?:on |off )?(?=the ))", "", words), plan, {0, 1}, choosing=True), words)
 
     def test_a_delete_is_offered_as_a_delete_with_its_code(self):
         plan = [{"tool": tool, "action": args["action"], "size": 1, "labels": jobs._labels(args), "confirm_code": code, **jobs._change(tool, args)}
                 for tool, args, code in (("account_tags", {"action": "delete", "tag": "Alpha"}, "AB12"), ("account_lists", {"action": "create", "title": "Alpha"}, ""))]
-        ask = jobs._which_one(jobs._whole_yes("Yes, save Alpha.", plan, "account_lists", {}), plan, "account_lists", {})
+        ask, _ = jobs._which_one(jobs._whole_yes("Yes, save Alpha.", plan), plan)
         self.assertEqual(ask, 'Do you want to delete the Alpha tag, create the Alpha list, or both? Reply "Yes, delete the Alpha tag, code AB12." or '
                               '"Yes, create the Alpha list." For both, reply "Yes, save both, code AB12."')
 
     def test_a_code_picks_the_change_it_belongs_to(self):
         plan = [{"tool": tool, "action": "delete", "size": 1, "labels": jobs._labels(args), "confirm_code": code, **jobs._change(tool, args)}
                 for tool, key, code in (("account_tags", "tag", "AB12"), ("account_lists", "list", "CD34")) for args in ({"action": "delete", key: "Alpha"},)]
-        for words, expected in (("yes, delete Alpha, code AB12", {0}), ("yes, delete Alpha, code CD34", {1}), ("yes, delete Alpha, codes AB12 CD34", {0, 1}), ("yes, delete the tag Alpha, code CD34", {0})):
+        for words, expected in (("yes, delete Alpha, code AB12", {0}), ("yes, delete Alpha, code CD34", {1}), ("yes, delete Alpha, codes AB12 CD34", {0, 1}), ("yes, delete the tag Alpha, code CD34", None),
+                                ("CD34", {1}), ("yes, code AB12", {0}), ("yes, codes AB12 and CD34", {0, 1}), ("yes, both, codes AB12 and CD34", {0, 1})):
             with self.subTest(words):
-                self.assertEqual(jobs._whole_yes(words, plan, "account_tags", {}), expected)
-        self.assertIsInstance(jobs._whole_yes("yes, delete Alpha", plan, "account_tags", {}), jobs._Unclear)
+                self.assertEqual(jobs._whole_yes(words, plan, {0, 1}), expected)
+        self.assertIsInstance(jobs._whole_yes("yes, delete Alpha", plan), jobs._Unclear)
         for tool, key in (("account_tags", "tag"), ("account_lists", "list")):  # One code on both picks neither.
             self.assertFalse(self.approves("yes, delete Alpha, 4821", ("account_tags", {"action": "delete", "tag": "Alpha"}), ("account_lists", {"action": "delete", "list": "Alpha"}),
                                            pick=int(key == "list"), code="4821"), tool)
@@ -785,6 +812,8 @@ class Handoffs(unittest.TestCase):
                     reply(direct, answer, plan)
                     self.assertCountEqual(sent, expected)
                     if expected:  # What's left can still be saved, and nothing twice.
+                        reply(direct, "Yes, save them.", plan)  # Nothing asked about the rest yet, so this gets the question.
+                        self.assertCountEqual(sent, expected)
                         reply(direct, "Yes, save them.", plan)
                         self.assertCountEqual(sent, [(kinds[tool], title) for tool, title in plan])
 
@@ -877,8 +906,7 @@ class Handoffs(unittest.TestCase):
                 self.answer("quinn", commits, "Done.")
                 self.assertCountEqual(sent, expected)
                 # After a mix-up nothing is used up: a plain yes saves whatever is left, and nothing twice.
-                again = self.say("Yes, save them.", room)["target_agent"]
-                self.answer(again, *([commits] if again == "quinn" else []), "Done.")
+                self.keep_saying("Yes, save them.", room, *commits)
                 self.assertCountEqual(sent, plan)
 
     def test_every_verb_fits_only_what_the_preview_does(self):
@@ -1060,22 +1088,25 @@ class Handoffs(unittest.TestCase):
     def test_the_count_is_what_the_preview_showed(self):
         payload = {"operator_id": "op", "conversation_id": "shown", "task_id": "t1"}
         args = {"action": "ensure", "titles": ["Alpha", "Bravo", "Charlie"]}
-        shown = {"commit": False, "would_create": ["Bravo", "Charlie"], "already_there": ["Alpha"]}
-        jobs.record_preview(payload, "account_tags", args, json.dumps({"ok": True, "result": shown}))
+        would = {"commit": False, "would_create": ["Bravo", "Charlie"], "already_there": ["Alpha"]}
+        jobs.record_preview(payload, "account_tags", args, json.dumps({"ok": True, "result": would}))
+        question = shown(payload)
+        self.assertEqual(question["text"], "Create the 2 tags Bravo and Charlie in DataSift?")
         for words, expected in (("yes, create both", True), ("yes, create all three", False), ("yes", True)):
             with self.subTest(words):
-                self.assertEqual(not jobs.check_write_approval({**payload, "task_id": "t2"}, words, "account_tags", {**args, "commit": True}), expected)
+                self.assertEqual(not jobs.check_write_approval({**payload, "task_id": "t2", "answering": question}, words, "account_tags", {**args, "commit": True}), expected)
         # One of three moved after the yes, so it's off the table. "Both" still can't stand for the two that are left.
         payload["conversation_id"] = "moved"
         three = [{"action": "create", "title": t} for t in ("Alpha", "Bravo", "Charlie")]
         for args in three:
             jobs.record_preview(payload, "account_tags", args, json.dumps({"ok": True, "result": {"commit": False}}))
+        question = shown(payload)
         jobs.retire_write(payload, "account_tags", three[0], "stale", "moved")
         for words, expected in (("yes, both", False), ("yes, both Bravo and Charlie", True)):
             for args in three[1:]:
                 with self.subTest(words, title=args["title"]):
-                    self.assertEqual(not jobs.check_write_approval({**payload, "task_id": "t2"}, words, "account_tags", {**args, "commit": True}), expected)
-            self.assertTrue(jobs.check_write_approval({**payload, "task_id": "t2"}, words, "account_tags", {**three[0], "commit": True}))
+                    self.assertEqual(not jobs.check_write_approval({**payload, "task_id": "t2", "answering": question}, words, "account_tags", {**args, "commit": True}), expected)
+            self.assertTrue(jobs.check_write_approval({**payload, "task_id": "t2", "answering": question}, words, "account_tags", {**three[0], "commit": True}))
 
     def test_a_preview_saved_by_the_old_version_takes_only_a_plain_yes(self):
         payload = {"operator_id": "op", "conversation_id": "old", "task_id": "t1"}
@@ -1085,9 +1116,10 @@ class Handoffs(unittest.TestCase):
         for key in ("action", "size", "does", "old", "new"):
             entry.pop(key)
         entry["labels"] = list(entry["labels"])
+        question = shown(payload)
         for words, expected in (("yes", True), ("yes, save Hot Leads", True), ("yes, create Hot Leads", False), ("yes, create the tag", False), ("yes, create the folder", False), ("yes, both", False)):
             with self.subTest(words):
-                self.assertEqual(not jobs.check_write_approval({**payload, "task_id": "t2"}, words, "account_tags", {**args, "commit": True}), expected)
+                self.assertEqual(not jobs.check_write_approval({**payload, "task_id": "t2", "answering": question}, words, "account_tags", {**args, "commit": True}), expected)
 
     # ── a no to handing it off ───────────────────────────────────────────────
     def quinns(self, words, *replies):

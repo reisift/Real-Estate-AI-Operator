@@ -35,6 +35,7 @@ class RunResult:
     objective: dict = field(default_factory=dict)
     dataset: dict | None = None  # private child result, never serialized into a tool continuation
     text_only: bool = False  # a stop explanation: written in chat, only pointed to in voice
+    question: dict | None = None  # {kind, ops, text}: the approval question posted after the reply
 
 
 def _complete(agent: Agent, models: list[str], calls: list[dict], *, skill: str = "", **request) -> llm.LLMResponse:
@@ -325,6 +326,9 @@ def _chat_system(
         "Execution policy overrides skill examples, defaults and older instructions. "
         "Shared account access is read/preview only, even with a code. Never promise a CRM change. "
         "A skill that previews writes runs those reads and previews on this turn. "
+        "To ask the operator to approve a preview, describe it, then call ask_approval with the approval_ids they should "
+        "decide on. The question is written for you and added to the end of your reply. A question you write yourself is never "
+        "an approval question, so a yes to it saves nothing. When they pick one in passing (\"the tag\"), call ask_approval for just that one. "
         "After the operator says yes to a previewed plan, commit every approved write in that plan. "
         "Do not ask again for each item, and do not stop to ask them to keep going while approved writes remain. "
         "Deletes, spend, and anything that cannot be undone still need the confirm code on a later turn. "
@@ -599,6 +603,8 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
         if tool.name == "start_batch":
             return batch.approval_problem(heard, str(args.get("plan_id") or ""), payload)
         return ""
+    if tool.name == "ask_approval":
+        return "Only the agent talking to the operator can ask for a yes." if managed else ""
     if payload.get("feedback_only") and tool.name != "update_brain":
         return "This is feedback, not another assignment."
     managed = managed or bool((payload.get("objective") or {}).get("required_data"))
@@ -727,13 +733,14 @@ def _run_commit(tool, inp: dict, payload: dict, attachments=None, agent: Agent |
             fresh = {}
         if jobs.preview_material(fresh)["digest"] != entry.get("digest"):
             jobs.retire_write(payload, tool.name, inp, "stale", "target or details changed after approval")
-            jobs.record_preview(payload, tool.name, recheck, fresh_out, supersede=False,
-                                revision=entry.get("revision") or "")
+            op = jobs.record_preview(payload, tool.name, recheck, fresh_out, supersede=False,
+                                     revision=entry.get("revision") or "")
             return json.dumps({
                 "ok": False,
                 "error": ("This change no longer matches what the operator approved (a name now points to a "
                           "different item, or a count or value changed). Nothing was sent. Show the new "
-                          "preview below and ask again."),
+                          "preview below and call ask_approval for it."),
+                "approval_id": op,
                 "new_preview": fresh.get("result", fresh) if isinstance(fresh, dict) else fresh,
             }), True
     claim = jobs.reserve_write(payload, tool.name, inp)
@@ -796,6 +803,8 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
         if not (assignment.private or assignment.managed
                 or _not_operator(payload) and not payload.get("handed_off_by")):
             tools += batch.tools(agent.name, payload, {t.skill for t in installed})
+            if any(jobs.preview_write_tool(t) for t in installed):
+                tools.append(skills.approval_tool(lambda changes, choose: jobs.ask_approval(payload, changes, choose)))
         if not assignment.private:
             tools.append(spend.tool(agent.name))
         if not assignment.private and payload.get("hop", 0) < config.MAX_HOPS:
@@ -1000,7 +1009,10 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                 ])
                 models, current_skill = [agent.model_spec], ""
                 continue
-            return finish(text, gaps)
+            done = finish(text, gaps)
+            if "ask_approval" in by_name:
+                done.question = jobs.question_for(payload)
+            return done
 
         if rounds >= limit:
             stopped = finish(f"I stopped because I used all {limit} of my tool steps for one answer.",
@@ -1039,6 +1051,9 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                 held += 1
                 opening.add(tool.skill)
                 out, is_error = skills.open_skill(agent, tool.skill, tool.name), False
+            elif tool.name == "ask_approval":
+                asked = tool.run(inp)
+                out, is_error = json.dumps(asked), not asked["ok"]
             elif tool.name in {"delegate", "read_dataset"}:
                 out, is_error = skills.run_tool(tool, inp)
                 if not is_error:
@@ -1059,15 +1074,18 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                         children.append(job)
                     out, is_error = "", False
             else:
+                op = ""
                 if jobs.preview_write_tool(tool) and inp.get("commit") is True:
                     out, is_error = _run_commit(tool, inp, payload, attachments, agent=agent)
                 else:
                     out, is_error = skills.run_tool(tool, inp, attachments)
                     if jobs.preview_write_tool(tool) and not is_error and not inp.get("commit"):
-                        jobs.record_preview(payload, tool.name, inp, out, revision=_revision(agent, tool))
+                        op = jobs.record_preview(payload, tool.name, inp, out, revision=_revision(agent, tool))
                 assignment.record(tool, inp, out, is_error)
                 if tool.name == "update_brain" and not is_error:
                     saved_feedback = json.loads(out).get("persisted") == "kv_state"
+                if op and "ask_approval" in by_name:
+                    out = json.dumps({**json.loads(out), "approval_id": op}, default=str)
             if assignment.managed:
                 combined = True
                 models, current_skill = [agent.model_spec], ""

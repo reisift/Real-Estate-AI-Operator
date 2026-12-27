@@ -1480,6 +1480,37 @@ def revision(agent: Agent, skill: str) -> str:
     return fingerprint.revision(agent, skill)
 
 
+def approval_tool(ask: Callable[[list | None, bool], dict]) -> Tool:
+    """The agent says which previews to ask about. The app writes and posts the question (app/jobs.py)."""
+    def run(args: dict) -> dict:
+        out = ask(args.get("changes") or None, args.get("choose") is True)
+        return {**out, "exit_code": 0 if out.get("ok") else 1}
+
+    return Tool(
+        name="ask_approval",
+        skill="",
+        schema={
+            "name": "ask_approval",
+            "description": (
+                "Ask the operator to approve changes you previewed. Call it after the previews, as the last tool before "
+                "your reply. The app writes the exact question and adds it to the end of your reply, so describe the "
+                "changes and don't write a question yourself. This asks. It never approves or saves anything: only "
+                "the operator's next message can. Skip it when you're explaining, or need something else from them first."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "changes": {"type": "array", "items": {"type": "string"},
+                                "description": "approval_id of each preview to ask about. Leave out for all that are waiting."},
+                    "choose": {"type": "boolean",
+                               "description": "True to ask which of them they want. Otherwise one yes covers every one listed."},
+                },
+            },
+        },
+        run=run,
+    )
+
+
 def handoff_tool(agent: Agent, sink: dict) -> Tool:
     """Every agent can pass a request to a teammate. The runner turns `sink` into a handoff task."""
     teammates = {name: a for name, a in load_agents().items() if name != agent.name}

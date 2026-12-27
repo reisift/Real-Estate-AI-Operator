@@ -4,8 +4,8 @@ Every write and every paid pull needs the operator's yes. This page says what co
 
 | Action | What counts as approval | Checked in |
 |---|---|---|
-| Change a tag, list, preset, board, field, status or sequence | A later message that is nothing but a yes to the preview, in any wording, or a yes to named parts of it. Anything else in it ("but make it $150,000", "as a draft", "for the other filter") saves nothing and needs a new preview and a new yes. The kind of thing they name has to match too: "save the tag" never saves a preset, and with a folder and a tag waiting it saves only the tag. A type and a name said together have to be the same thing: "the tag Bravo" saves nothing when Bravo is a list, and one mismatch holds the whole reply. So do the action and its direction: with a rename from Warm Leads to Hot Leads waiting, "create it", "rename Past Clients" and "rename Hot Leads to Warm Leads" save nothing, while "save it" approves whatever the preview shows. The number has to match as well: "both" with three waiting saves nothing, and so does "save 0 tags". So does a name that fits two of the changes: with a tag Alpha and a list Alpha waiting, "save Alpha" saves nothing, not even other things named with it, and the agent asks "Do you mean the Alpha tag, the Alpha list, or both?" The answer has to be a full yes too: "Yes, save the Alpha tag." or "Yes, save the Alpha list." A short answer like "the tag", "Bravo" or "all three" saves nothing, even right after the question. "Yes, save both." works when those two are all that's waiting; otherwise they name each one. Each time, the agent asks which ones, and the preview keeps waiting. The change sent has to be the one previewed | `app/jobs.py` `check_write_approval`, `clients/datasift_account.py` `_write` |
-| Delete, or anything that can't be undone | The confirm code from its own preview, on a later message | `Account.run` |
+| Change a tag, list, preset, board, field, status or sequence | A yes to the exact question we posted (below), or a yes that names the previewed change. Anything else in the message ("but make it $150,000") saves nothing and needs a new preview and a new yes. The change sent has to be the one previewed | `app/jobs.py` `ask_approval`, `check_write_approval`, `clients/datasift_account.py` `_write` |
+| Delete, or anything that can't be undone | The confirm code from its own preview, on a later message. A code approves its own change and nothing else | `app/jobs.py` `_whole_yes`, `Account.run` |
 | Paid property detail over the employee's limit | The confirm code, or the operator approving usage | `Account.detail_budget`, `Account.run` |
 | A batch | A later message that is nothing but a yes to the whole plan, or its code. Anything else in it ("just the first ten", "run it by the team") starts nothing. One message starts one plan; with two waiting, only a code picks one. A different amount is a new plan and a new yes | `app/batch.py` `_consents`, `approval_problem`, `start` |
 | Turn a sequence on | Its own preview and yes. A new one is always saved off | `clients/datasift_account.py` |
@@ -13,6 +13,27 @@ Every write and every paid pull needs the operator's yes. This page says what co
 | **Underwrite, buyer list** | **The request itself** (below) | `app/jobs.py` `direct_grants` |
 | Anything on a schedule | Nothing does. Scheduled runs can't write or spend | `app/runner.py` |
 | A teammate's request or handoff | Nothing does. It carries no permission | `app/jobs.py` `scoped_args`, `direct_grants` |
+
+## A yes to an account change
+
+**The question decides what a yes means.** After a preview, the agent calls `ask_approval` with the changes to ask about. The app writes the question from those exact changes and puts it last in the message: "Create the Alpha tag in DataSift?" Then "yes", "yea do that" or "go for it" approves those changes and no others. A question the agent types itself isn't an approval question, so a yes to it saves nothing. Neither does a tool call, a handoff or an agent saying "they approved it".
+
+**It counts only once it's posted.** The question opens when the whole message has gone out. A post that's waiting, failed or cut off opens nothing, and a preview that never arrived has to be previewed again.
+
+**It gets one answer, from the person who was asked.** Their next message closes it, whatever it says. So does another answer posted after it, a newer preview, or a cancel. A yes sent before the question was posted doesn't answer it, even if it arrives late. Replying to an older message answers the question in that message, if its changes are still waiting. In a call the question is also posted in text, and the yes has to be typed.
+
+**A choice isn't a yes/no question.** "Do you mean the Alpha tag, the Alpha list, or both?" needs a full yes with a name, like "Yes, save the Alpha tag." A plain "yes" saves nothing. "The tag" saves nothing either: the agent asks "Create just the Alpha tag in DataSift?", and a plain yes answers that. "Yes, save both." works when those two are all that's waiting.
+
+**They can also name it.** "Yes, create the Alpha tag." approves that one with no question open, once its preview was posted. What they say has to match the preview:
+
+- **Type:** "the tag Bravo" saves nothing when Bravo is a list, and one mismatch holds the whole reply.
+- **Action and direction:** with a rename from Warm Leads to Hot Leads waiting, "create it" and "rename Hot Leads to Warm Leads" save nothing.
+- **Number:** "both" with three waiting saves nothing.
+- **Name:** with a tag Alpha and a list Alpha waiting, "save Alpha" saves nothing, not even other things named with it.
+
+**A code belongs to one change.** With a delete and a new list waiting, "Yes, code 4f2a1c" deletes and doesn't create the list. "Yes, create the list, code 4f2a1c" saves nothing, because the code is for the other one. "Yes, save both" without the code also saves nothing, not even the list. "Yes, save both, code 4f2a1c" does both.
+
+The reply is read once, before the first write, and every write on that turn gets that answer. When a reply isn't clear, nothing is saved, the preview keeps waiting, and the app posts the question that's still open.
 
 ## The one that's different: underwrite
 

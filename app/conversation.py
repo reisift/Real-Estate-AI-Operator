@@ -400,6 +400,11 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             if not rooms.valid(tx, voice, operator, channel):
                 return None
             voice = payload["voice"] = {k: v for k, v in voice.items() if k != "listener"}
+        asked = jobs.take_question(tx, {"conversation_id": scope, "operator_id": operator}, str(payload.get("reply_ref") or ""),
+                                   str(message_id or ""))
+        payload["arrived"] = time.time()
+        if asked and not voice:  # Account changes take a typed yes. We can't tell how much of a call was heard.
+            payload["answering"] = asked
         key = f"practice:{voice['session']}:{operator}" if voice else f"practice:text:{scope}"
         current = tx.get(key)
         training, mode = conversation_mode(text, bool(current), operator_place=True)
@@ -459,6 +464,9 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                 and recent["target_agent"] in jobs.awaiting_yes(
                     tx, {"conversation_id": scope, "operator_id": operator})):
             target = recent["target_agent"]
+        if (task_type == "operator_message" and asked and not called and not payload.get("speaker")
+                and asked["agent"] in room.members and _APPROVES.search(text) and len(line.split()) <= 15):
+            target = asked["agent"]  # A yes goes to whoever asked, even when they reply to an older message.
         if (replay or rerun) and not called and not payload.get("speaker"):
             last = next((r for r in history if r["target_agent"] in room.members
                          and (replay or r["payload"].get("assignment"))), None)
@@ -600,6 +608,8 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                     and last["task_type"] == task_type == "operator_message" and not last["payload"].get("resume")
                     and not bus.is_available(last["available_at"]) and not payload.get("direct_reply")):
                 last["payload"]["text"] += "\n" + text
+                if asked:  # Posted between the two, so the first half can't have been answering it.
+                    last["payload"].pop("answering", None)
                 if last["payload"].get("assignment"):
                     last["payload"]["objective"] = objectives.contract(last["payload"]["text"])
                 last["payload"]["intents"].append(fingerprint)

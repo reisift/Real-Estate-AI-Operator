@@ -15,7 +15,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from . import bus, chat, config, conversation, llm, objectives, rooms, scheduler, timings, work
+from . import bus, chat, config, conversation, jobs, llm, objectives, rooms, scheduler, timings, work
 from .registry import Agent, load_agents
 from .runner import run_agent
 
@@ -182,7 +182,7 @@ def _voice_only(tx, row):
     # Never switch transport partway through a post or an uncertain retry.
     reply = result.get("reply") or result["text"]
     if (data.get("resume") or result.get("files") or result.get("posts") or result.get("failed")
-            or result.get("text_only") or reply.strip() != result["text"].strip() or result.get("sent")
+            or result.get("text_only") or result.get("question") or jobs.previewed(tx, row) or reply.strip() != result["text"].strip() or result.get("sent")
             or row["attempts"]):
         return False
     return rooms.enqueue(tx, row, reply, only_if_unmirrored=True)
@@ -192,6 +192,7 @@ def _finish_delivery(tx, row):
     result = row["result"]
     if result.get("handoff"):
         _handoff(tx, row, result["handoff"])
+    jobs.delivered(tx, row)
     elapsed = time.time() - (row["payload"].get("asked_at") or bus.timestamp(row["created_at"]))
     tx.event(row["id"], row["target_agent"], "delivered", {"seconds": elapsed})
     bus.finish(tx, row, result["text"] if result.get("failed") else "")
@@ -214,6 +215,7 @@ def deliver(task):
             return True
         row.update(status="sending", claimed_by=str(uuid.uuid4()), claimed_at=bus._now(), attempts=row["attempts"] + 1)
         tx.save(row)
+        jobs.close_question(tx, row)
     result = row["result"]
     last = result.get("last_post")
     try:

@@ -129,6 +129,7 @@ def _publish_brief(tx, row) -> None:
         return
     if data.get("voice"):
         rooms.enqueue(tx, row, brief, brief=True)
+    jobs.close_question(tx, row)
     posted = chat.post_message(
         row["slack_channel"], brief, agent=row["target_agent"], reply_to=row["slack_thread"],
         nonce=str(uuid.uuid5(uuid.UUID(str(row["id"])), "brief")),
@@ -265,6 +266,12 @@ def save(task, started, run):
                         "updates while it's waiting).")
                 result["text"] = (result.get("text") or "") + note
                 result["reply"] = (result.get("reply") or result["text"])
+            if question := getattr(run, "question", None):
+                # Last, so it's what they read last. An agent that already ended on the same words doesn't say it twice.
+                question = result["question"] = privacy.mask_phones(question)
+                for field in ("text", "reply"):
+                    if not result[field].rstrip().endswith(question["text"]):
+                        result[field] = f"{result[field].rstrip()}\n\n{question['text']}"
         _stage(tx, row)
         return True
 
@@ -285,6 +292,7 @@ def _missing(tx, row, message):
                         "updates while it's waiting).")
     # A failure is a written explanation. Voice only says to look at the text chat.
     result = row["result"] = {**(row.get("result") or {}), "text": message, "reply": message, "text_only": True}
+    result.pop("question", None)  # That one was in an answer this replaces.
     children = conversation.dependencies(tx, row) if data.get("resume") else []
     if (goal or {}).get("required_data") or any(c["task_type"] in {"read_objective", "dataset_read"} for c in children):
         # The investigation failed, but the blocker and its source facts are a deliverable.
