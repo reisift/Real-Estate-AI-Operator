@@ -189,6 +189,11 @@ _CALLED = {  # The same word means something narrower in these tools.
     ("records_filter_presets", "preset"): rf"(?:records? )?(?:{_FILTER})",
     ("task_presets", "preset"): r"(?:task )?preset", ("task_presets", "group"): r"(?:preset )?group|folder",
 }
+# What we call it when we ask which one they mean, where its own word isn't enough to tell two tools apart.
+_SPOKEN = {
+    ("siftmap_filter_presets", "preset"): "SiftMap preset", ("records_filter_presets", "preset"): "Records preset",
+    ("task_presets", "preset"): "task preset", ("task_presets", "group"): "preset group", ("custom_fields", "group"): "field group",
+}
 _PLAIN_YES = (
     r"perfect|lgtm|correct|exactly|good to go|all good|i confirm|make it (?:so|happen)|fine|"
     r"(?:that's|that is|that|it|this|they|these|those)(?: all)? (?:looks?|sounds?|is|are) (?:good|great|right|correct|fine|perfect)(?: to me)?|"
@@ -432,6 +437,7 @@ def _change(tool: str, args: dict | None) -> dict:
     """What one call does, as the verbs that describe it, and the names it changes from and to.
     The inputs are the ones the write skills read, in the order they read them."""
     args = {k: v for k, v in (args or {}).items() if v not in (None, "") and k not in ("commit", "confirm")}
+    given = dict(args)
     action = str(args.pop("action", "")).casefold()
     words, kind = set(re.split(r"[-_ ]", action)), _object(tool, action)[0]
     fields = args.pop("fields", None) or {}
@@ -441,13 +447,15 @@ def _change(tool: str, args: dict | None) -> dict:
         except ValueError:
             fields = {}
     fields = fields if isinstance(fields, dict) else {}
+    # Each name the way they wrote it, for asking about it. Everything else here is lower case.
+    spelled = {_name(v): v.strip() for v in (*given.values(), *fields.values()) if isinstance(v, str) and _name(v) and len(v) <= 200}
 
     def first(source: dict, *keys: str) -> str:
         return next((key for key in keys if source.get(key)), "")
 
     if words & {"create", "ensure", "apply", "add"}:
         key = first(args, "option", "label", *(("name", "title") if tool == "siftmap_filter_presets" else ("title", "name")), kind)
-        return {"does": ["create"], "old": "", "new": _name(args.get(key))}
+        return {"does": ["create"], "old": "", "new": _name(args.get(key)), "spelled": spelled}
     key = first(args, *(("filter_id", "id") if tool == "siftmap_filter_presets" else (kind, "label", "title") if kind == "field" else (kind, "title")))
     old, new = _name(args.pop(key, "")), ""
     does = {_ASKS.get(word, word) for word in words & _ACTION_VERBS}
@@ -467,7 +475,7 @@ def _change(tool: str, args: dict | None) -> dict:
             does.add("rename")
         elif not new and rest == {"is_active"}:
             does.add("on" if _on(changed["is_active"]) else "off")
-    return {"does": sorted(does), "old": old, "new": new}
+    return {"does": sorted(does), "old": old, "new": new, "spelled": spelled}
 
 
 def _size(args: dict, parsed: Any = None) -> int:
@@ -516,14 +524,21 @@ class _Described:
         return set().union(*self.names) if self.names else set(self.kind or ())
 
 
-def _described_items(parts: list[_Described], total: Any, placed: set[int]) -> set[int] | None:
-    """Every item the descriptions pick, or None when any one of them doesn't fit a single set of items."""
+@dataclasses.dataclass
+class _Unclear:
+    """The reply fits the plan, but a name in it still means more than one item and they didn't say they want them all."""
+    choices: list[set[int]]
+
+
+def _described_items(parts: list[_Described], total: Any, placed: set[int]) -> tuple[set[int], list[set[int]], list[set[int]]] | None:
+    """Every item the descriptions pick, or None when any one of them doesn't fit a single set of items. Then the
+    names that still mean more than one item, and which of those they asked for in the plural ("both Alpha tags")."""
     whole: list[_Described] = []
     for part in parts:
         if part.after and not part.names and whole:  # "Bravo, the tag" is one thing, so Bravo has to be a tag.
             last = whole[-1]
             last.names = [name & (part.kind or set()) for name in last.names]
-            last.kind, last.count, last.places = part.kind, part.count, last.places + part.places
+            last.kind, last.count, last.many, last.places = part.kind, part.count, part.many, last.places + part.places
         else:
             whole.append(part)
     for i, part in enumerate(whole):
@@ -533,24 +548,33 @@ def _described_items(parts: list[_Described], total: Any, placed: set[int]) -> s
                 if before.places:
                     break
                 if before.names:
-                    before.names = [name & inside or name - placed for name in before.names]
+                    before.names = [name & inside | name - placed for name in before.names]
                 elif before.items() & placed - inside:
                     return None
             if part.names:
-                part.names = [*(name & inside or name - placed for name in part.names[:-1]), part.names[-1] & inside]
+                part.names = [*(name & inside | name - placed for name in part.names[:-1]), part.names[-1] & inside]
             else:
                 part.kind = (part.kind or set()) & inside
+    shared: list[set[int]] = []
+    plural: list[set[int]] = []
     for part in whole:
-        if not part.items() or not all(part.names) or part.count is not None and part.count != total(part.items()):
+        fits = part.count is None or part.count == total(part.items())
+        several = [name for name in part.names if len(name) > 1]
+        if not part.items() or not all(part.names) or not fits and not several:
             return None
         # "The tag Alpha and the tags" could mean the other tags, or all of them.
         if part.count == 1 and any(part.items() < other.items() for other in whole):
             return None
-    return set().union(*(part.items() for part in whole))
+        shared += several
+        if fits and (part.count is not None or part.many and len(part.names) == 1):
+            plural += several
+    return set().union(*(part.items() for part in whole)), shared, plural
 
 
-def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[int] | None:
-    """Which items of this plan the reply approves, by position, when the entire reply is a yes to it. Else None."""
+def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict, *, answering: bool = False) -> set[int] | _Unclear | None:
+    """Which items of this plan the reply approves, by position, when the entire reply is a yes to it. Else None,
+    or _Unclear when all that's missing is which of two items a name means. Neither one approves anything.
+    `answering` = we just asked which one, after a yes. "The tag" is then a whole answer without another yes."""
     lines = [line for line in str(heard or "").splitlines() if not line.lstrip().startswith(">")]
     text = " ".join(" ".join(lines).replace("`", " ").replace("’", "'").casefold().split())
     if _NOT_YES.search(batch._HARMLESS.sub(" ", text)):
@@ -647,7 +671,7 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
         found = []
         for wording, says, names, inside, joined, label in compiled:
             m = wording.match(text, at)
-            if not m or m.end() == at or joined and not (parts and (listed or m.groupdict()["also"])):
+            if not m or m.end() == at or joined and not (answering or parts and (listed or m.groupdict()["also"])):
                 continue
             noun = m.groupdict().get("noun")
             pool = called(noun) if noun else None
@@ -704,14 +728,12 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
                 names = {n for n in names if old[n] == label}
             elif ask and ask != "create":
                 names = {n for n in names if old[n] in ("", label)}
-            elif len({new[n] == label for n in names if old[n] != new[n]}) > 1:
-                return None  # The old name of one and the new name of another.
             if not names:
                 return None
             if again and lead & {"to", "as", "for", "from", "called", "named"}:
                 last.names[-1] &= names
             elif fresh:
-                parts.append(_Described(pool, [names], count=1 if one else None))
+                parts.append(_Described(pool, [names], count=1 if one else None, many=pool is not None and not one))
             elif pool is None and last and (bare or last.names and not last.closed and (last.leads or last.kind is None)):
                 last.names.append(names if last.kind is None else names & last.kind)
             elif pool is None and last and last.leads and last.names:  # "the tags Alpha in Marketing and Bravo in Archive"
@@ -722,7 +744,7 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
                 last.names = [*(name & pool for name in last.names), names]  # "the Alpha and Bravo tags"
                 last.kind = pool
             else:
-                parts.append(_Described(pool, [names], count=1 if one else None))
+                parts.append(_Described(pool, [names], count=1 if one else None, many=pool is not None and not one))
             parts[-1].label = label
         elif pool is not None:
             fits = {n for n in pool if not ask or ask in does[n]}
@@ -745,24 +767,101 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[
             in_place = bool(inside)
         gap = batch._GAP.match(text, at)
         at = gap.end()
-    if not agreed:
+    if not agreed and not (answering and (parts or claims)):
         return None
 
     def total(those: set[int]) -> float:
         return sum(sizes[n] for n in those)
 
+    shared: list[set[int]] = []
+    plural: list[set[int]] = []
     if parts:
         for part in parts:
             part.places = where + part.places
-        chosen = _described_items(parts, total, placed)
+        described = _described_items(parts, total, placed)
+        if described is None:
+            return None
+        chosen, shared, plural = described
     else:
         chosen = set(range(len(plan))).intersection(*where)
     if not chosen or any(change not in does[n] for change in asks for n in chosen):
         return None
+    if shared:
+        # A code belongs to one change, so saying it picks that change.
+        coded = {n: code for n, item in enumerate(plan) if (code := str(item.get("confirm_code") or "").strip().casefold())
+                 and re.search(rf"(?<!\w){re.escape(code)}(?!\w)", text)}
+        coded = {n for n, code in coded.items() if list(coded.values()).count(code) == 1}
+        counted = bool(claims) and all(count == total(chosen) for count, _ in claims)
+        unclear = []
+        for those in shared:
+            # "Save Bravo" when one becomes Bravo and another stops being Bravo. No number clears that up.
+            swapped = len({old[n] for n in those}) > 1 and len({new[n] for n in those}) > 1
+            if those & coded:
+                chosen -= those - coded
+            elif swapped or not counted and those not in plural:
+                unclear.append(those)
+        if unclear:
+            return _Unclear(unclear)
     by_name = set().union(*(part.items() for part in parts if part.names))
     if any(count != total(chosen) and not (named_too and count == total(by_name)) for count, named_too in claims):
         return None  # "Both" with three waiting. We can't tell which two, so nothing is saved.
     return chosen
+
+
+def _which_one(unclear: _Unclear, plan: list[dict], tool_name: str, args: dict) -> str:
+    """The question to ask. Every choice in it is wording that picks exactly that item when they say it back."""
+    def names(n: int) -> tuple[str, str]:
+        item = plan[n]
+        spelled = item.get("spelled") or {}
+        old, new = (spelled.get(name, name) for name in (str(item.get("old") or ""), str(item.get("new") or "")))
+        return old, new
+
+    def nouns(n: int) -> list[str]:
+        tool, word = str(plan[n].get("tool") or ""), _object(str(plan[n].get("tool") or ""), str(plan[n].get("action") or ""))[0]
+        noun = _SPOKEN.get((tool, word), word.replace("-", " ")) or "change"
+        return [noun, "property tag"] if word == "tag" else [noun]
+
+    def place(n: int) -> str:
+        item, labels = plan[n], plan[n].get("labels")
+        own = _object(str(item.get("tool") or ""), str(item.get("action") or ""))[0]
+        for name, keys in labels.items() if isinstance(labels, dict) else ():
+            for key in keys:
+                if key != own and key in dict(_OBJECTS):
+                    return f" {'on' if key == 'board' else 'in'} the {(item.get('spelled') or {}).get(name, name)} {key}"
+        return ""
+
+    def action(n: int, noun: str) -> str:
+        (old, new), does = names(n), set(plan[n].get("does") or ())
+        if "rename" in does and new:
+            return f"rename the {noun} {old} to {new}"
+        verb = next((v for v in ("create", "delete", "on", "off", "update", *sorted(does)) if v in does), "")
+        return f"{f'turn {verb}' if verb in ('on', 'off') else verb} the {old or new} {noun}" if verb else ""
+
+    def picks(words: str, those: set[int]) -> bool:
+        return _whole_yes(f"Yes, {words}.", plan, tool_name, args) == those
+
+    asks = []
+    for those in unclear.choices:
+        ways = (  # The shortest wording that tells them all apart: what it is, where it goes, then what happens to it.
+            ("Do you mean ", lambda n, noun: f"the {names(n)[0] or names(n)[1]} {noun}"),
+            ("Do you mean ", lambda n, noun: f"the {names(n)[0] or names(n)[1]} {noun}{place(n)}"),
+            ("Do you want to ", action),
+        )
+        for start, way in ways:
+            said = [next((words for noun in nouns(n) if (words := way(n, noun)) and picks(words, {n})), "") for n in sorted(those)]
+            if all(said):
+                every = "both" if len(said) == 2 else f"all {len(said)}"
+                ask = f"{start}{', '.join(said)}, or {every}?"
+                if not picks(every, those):  # Other changes are waiting, so "both" could be any two of them.
+                    ask += f' For {every}, please say "{", ".join(said[:-1])} and {said[-1]}".'
+                break
+        else:
+            name = next(filter(None, names(min(those))), "that name")
+            ask = (f"{len(those)} of these changes are for {name}. Which one do you want? (No short reply can tell these apart. "
+                   "Describe each one, then preview the one they pick on its own.)")
+        if ask not in asks:
+            asks.append(ask)
+    return " ".join(asks)
 
 
 def _entry(items: list, tool_name: str, fp: str, op_id: str) -> dict | None:
@@ -800,7 +899,21 @@ def check_write_approval(payload: dict, heard: str, tool_name: str, args: dict, 
     # One that moved since still counts as shown, or "both" could come to mean the two that are left of three.
     plan = [i for i in items if i.get("turn_id") == match.get("turn_id") and i.get("operator_id") == op_id
             and _status(i) in (*_LIVE, "stale", "revoked")]
-    picked = _whole_yes(heard, plan, tool_name, args)
+    follows = str(payload.get("follows") or "")
+    picked = _whole_yes(heard, plan, tool_name, args, answering=bool(follows) and any(i.get("asked") == follows for i in plan))
+    if isinstance(picked, _Unclear):
+        def _asked(old):
+            now = [i for i in (old if isinstance(old, list) else []) if isinstance(i, dict)]
+            for item in now:
+                if item.get("turn_id") == match.get("turn_id") and item.get("operator_id") == op_id:
+                    item["asked"] = turn
+            return now, None
+
+        state.update(_preview_scope(payload), _asked)
+        return ("Nothing was written, and the preview is still waiting. A name in the operator's reply fits more than one change. "
+                f"Ask them: {_which_one(picked, plan, tool_name, args)} Don't pick for them, and save nothing until a later "
+                "message answers. That message approves only what it names, so if this reply also named something else, "
+                "tell them to name it again.")
     if picked is None:
         return ("The operator's reply is not a plain yes to this exact change. Nothing was written. If they changed "
                 "something, preview the new version. If they named a different action, a different kind of thing, a type and a "

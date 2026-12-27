@@ -4,6 +4,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -403,8 +404,8 @@ class Handoffs(unittest.TestCase):
             ("yes, create the folder", "1000"), ("yes, create the list", "0010"), ("yes, create the tags", "0101"),
             ("yes, create both tags", "0101"), ("yes, create the 2 tags", "0101"), ("yes, create all two of the tags", "0101"),
             ("yes, create the folder and the tags", "1101"), ("yes, create the folder and the list", "1010"),
-            ("yes, create the Hot Leads tag", "0100"), ("yes, create the Hot Leads list", "0010"), ("yes, just Hot Leads", "0110"),
-            ("yes, create the Marketing folder", "1000"), ("yes, create Hot Leads and Cold Leads", "0111"),
+            ("yes, create the Hot Leads tag", "0100"), ("yes, create the Hot Leads list", "0010"), ("yes, just Hot Leads", "0000"),  # The tag or the list? Ask.
+            ("yes, create the Marketing folder", "1000"), ("yes, create Hot Leads and Cold Leads", "0000"), ("yes, create the Hot Leads tag and Cold Leads", "0101"),
             ("yes, create the tags in the Marketing folder", "0100"), ("yes, only the ones in Marketing", "0000"),
             ("yes, create the tag", "0000"), ("yes, create all 3 tags", "0000"), ("yes, create both lists", "0000"),
             ("yes, create the 4 tags", "0000"), ("yes, create the Hot Leads folder", "0000"), ("yes, create the Marketing tag", "0000"),
@@ -584,7 +585,7 @@ class Handoffs(unittest.TestCase):
                 ("both the tag and Bravo", "110"), ("both the tag Alpha and the list Bravo", "110"), ("both the tag Alpha and the list Charlie", "000"),
             )),
             ((tag, item("account_tags", "Bravo"), item("account_lists", "Alpha")), (
-                ("the Alpha and Bravo tags", "110"), ("the tags Alpha and Bravo", "110"), ("Alpha", "101"), ("the tag Bravo and the list", "011"),
+                ("the Alpha and Bravo tags", "110"), ("the tags Alpha and Bravo", "110"), ("Alpha", "000"), ("both Alpha", "101"), ("Alpha and Bravo", "000"), ("the tag Bravo and the list", "011"),
                 ("both tags, Alpha and Bravo", "110"), ("Alpha and Bravo, both tags", "110"), ("the list Bravo", "000"),
             )),
             # Two presets with one name, from two tools: "the preset" can't pick, the full name of the type can.
@@ -611,6 +612,178 @@ class Handoffs(unittest.TestCase):
                                 ("New to Fresh and Old to Stale", "11"), ("New to Stale and Old to Fresh", "00")):
             with self.subTest(words):
                 self.assertEqual(self.saved(f"Yes, rename {words}.", *moved), expected)
+
+    def test_a_name_on_two_changes_is_a_question(self):
+        """A name saves something only once everything they said leaves it one change, or they asked for them all."""
+        def item(tool, action="create", **args):
+            return tool, {"action": action, **args}
+
+        def folder(tool, title):
+            return item(tool, "create-folder", title=title)
+
+        tag, listed, status = (item(tool, title="Alpha") for tool in ("account_tags", "account_lists", "account_statuses"))
+        bravo, charlie = item("account_lists", title="Bravo"), item("account_tags", title="Charlie")
+        market, rei = (item("account_tags", title="Alpha", folder=f) for f in ("Marketing", "REI Leads"))
+        to_bravo, to_charlie = (item("account_tags", "rename", tag=a, new_title=b) for a, b in (("Alpha", "Bravo"), ("Bravo", "Charlie")))
+        list_to_bravo, gone = item("account_lists", "rename", list="Alpha", new_title="Bravo"), item("account_tags", "delete", tag="Alpha")
+        which = "Do you mean the Alpha tag, the Alpha list, or both?"
+        for plan, asks, cases in (
+            ((tag, listed), {which: ("yes, save Alpha", "yes, only Alpha", "yes, just Alpha", "yes, Alpha", "save Alpha", "yes, create Alpha", "yes, Alpha and Alpha", "yes, all three, Alpha")}, (
+                ("yes", "11"), ("yes, save it", "11"), ("yes, save both", "11"), ("yes, both Alpha", "11"), ("yes, save both. Alpha", "11"), ("yes, save the tag Alpha and the list Alpha", "11"),
+                ("yes, save the tag Alpha", "10"), ("yes, save the Alpha list", "01"), ("yes, Alpha, the tag", "10"), ("yes, save the Alpha preset", "00"), ("yes, rename Alpha", "00"), ("yes, save Alpha in red", "00"),
+            )),
+            # One unclear name holds the clear ones too, whichever comes first.
+            ((tag, listed, bravo, charlie), {which: ("yes, save Alpha and Bravo", "yes, save Bravo and Alpha", "yes, save the tag Charlie and save Alpha", "yes, both Alpha and Bravo", "yes, both Alpha and the list Bravo")}, (
+                ("yes", "1111"), ("yes, save the Alpha tag and Bravo", "1010"), ("yes, save the Alpha and Charlie tags", "1001"), ("yes, both Alpha", "1100"), ("yes, all three, Alpha and Bravo", "1110"),
+                ("yes, both", "0000"), ("yes, save Bravo", "0010"), ("yes, save Alpha and Delta", "0000"),
+            )),
+            # The action or the direction can leave one.
+            ((to_bravo, listed), {which: ("yes, save Alpha", "yes, just Alpha", "yes, both Alpha")}, (("yes, create Alpha", "01"), ("yes, rename Alpha", "10"), ("yes, save Alpha to Bravo", "10"), ("yes, save both", "11"))),
+            ((to_bravo, list_to_bravo), {which: ("yes, rename Alpha to Bravo", "yes, rename Alpha", "yes, save Bravo")}, (
+                ("yes, rename the tag Alpha to Bravo", "10"), ("yes, rename both", "11"), ("yes, rename Bravo to Alpha", "00"),
+            )),
+            ((to_bravo, to_charlie), {"Do you want to rename the tag Alpha to Bravo, rename the tag Bravo to Charlie, or both?": ("yes, save Bravo", "yes, both Bravo")}, (
+                ("yes, save Bravo to Charlie", "01"), ("yes, save Alpha to Bravo", "10"),
+            )),
+            ((to_bravo, gone), {"Do you want to rename the tag Alpha to Bravo, delete the Alpha tag, or both?": ("yes, save Alpha", "yes, save the Alpha tag")}, (("yes, delete Alpha", "01"),)),
+            # So can the place, and a plural.
+            ((market, rei), {"Do you mean the Alpha tag in the Marketing folder, the Alpha tag in the REI Leads folder, or both?": ("yes, Alpha", "yes, save the Alpha tag")}, (
+                ("yes, save Alpha in the Marketing folder", "10"), ("yes, save the Alpha tag in REI Leads", "01"), ("yes, save the Alpha tags", "11"), ("yes, save both Alpha tags", "11"),
+            )),
+            ((market, listed, item("account_tags", title="Bravo", folder="Marketing")), {which: ("yes, save Alpha and Bravo in Marketing",)}, (("yes, save Alpha in Marketing", "100"),)),
+            ((tag, listed, status), {"Do you mean the Alpha tag, the Alpha list, the Alpha status, or all 3?": ("yes, Alpha", "yes, both Alpha")}, (("yes, all three, Alpha", "111"), ("yes, save the Alpha status", "001"))),
+            ((item("siftmap_filter_presets", name="Alpha"), item("records_filter_presets", "create-preset", title="Alpha")), {
+                "Do you mean the Alpha SiftMap preset, the Alpha Records preset, or both?": ("yes, Alpha", "yes, save the Alpha preset")}, (("yes, save the Alpha presets", "11"),)),
+            # Nothing they could say in a word or two tells these apart, so the agent previews one alone.
+            ((folder("account_tags", "Alpha"), folder("account_lists", "Alpha")), {"preview the one they pick on its own": ("yes, Alpha", "yes, save the Alpha folder")}, (("yes, save both", "11"), ("yes, save the Alpha folders", "11"))),
+        ):
+            for ask, unclear in asks.items():
+                for words in unclear:
+                    with self.subTest(words, plan=plan):
+                        payload = {"operator_id": "op", "conversation_id": f"asks {words} {plan}", "task_id": "t1"}
+                        for tool, args in plan:
+                            jobs.record_preview(payload, tool, args, json.dumps({"ok": True, "result": {"commit": False}}))
+                        for tool, args in plan:  # Whichever write the model tries, it gets the question.
+                            denied = jobs.check_write_approval({**payload, "task_id": "t2"}, words, tool, {**args, "commit": True})
+                            self.assertIn(ask, denied)
+                            self.assertIn("still waiting", denied)
+                    # Each choice, said back, saves that one and nothing else.
+                    if ask.startswith("Do you"):
+                        said = ask.removeprefix("Do you mean ").removeprefix("Do you want to ").split(", ")[:-1]
+                        for n, choice in enumerate(said):
+                            with self.subTest("said back", choice=choice, plan=plan):
+                                self.assertEqual(self.saved(f"Yes, {choice}.", *plan), "".join("01"[i == n] for i in range(len(plan))))
+            for words, expected in cases:
+                with self.subTest(words, plan=plan):
+                    self.assertEqual(self.saved(words, *plan), expected)
+
+    def test_every_pair_with_one_name_can_be_told_apart(self):
+        """Any two kinds of change with the same name: the bare name saves nothing, and every choice we offer works."""
+        kinds = (("account_tags", "create", "title"), ("account_tags", "create-phone-tag", "title"), ("account_lists", "create", "title"), ("account_statuses", "create", "title"),
+                 ("custom_fields", "create-group", "title"), ("custom_fields", "create-field", "label"), ("custom_fields", "add-option", "option"), ("siftline", "create-board", "title"),
+                 ("siftline", "create-column", "title"), ("sequences", "create", "title"), ("sequences", "turn-on", "sequence"), ("task_presets", "create-preset", "title"),
+                 ("task_presets", "create-group", "title"), ("records_filter_presets", "create-preset", "title"), ("siftmap_filter_presets", "create", "name"),
+                 ("account_tags", "delete", "tag"), ("account_lists", "delete", "list"), ("account_tags", "create-folder", "title"))
+        for pair in itertools.combinations(kinds, 2):
+            plan = [{"tool": tool, "action": action, "size": 1, "labels": jobs._labels(args), **jobs._change(tool, args)}
+                    for tool, action, key in pair for args in ({"action": action, key: "Hot Leads"},)]
+            with self.subTest(pair):
+                unclear = jobs._whole_yes("Yes, save Hot Leads.", plan, pair[0][0], {})
+                self.assertIsInstance(unclear, jobs._Unclear)
+                ask = jobs._which_one(unclear, plan, pair[0][0], {})
+                if {"create-folder", "create-group"} == {pair[0][1], pair[1][1]} and pair[0][0] == "task_presets":
+                    self.assertIn("preview the one they pick on its own", ask)  # A preset group is a "folder" too.
+                    continue
+                self.assertRegex(ask, r"^Do you .*Hot Leads.*, or both\?$")
+                said = re.sub(r"^Do you (?:mean|want to) ", "", ask).split(", ")[:2]
+                for n, choice in enumerate(said):
+                    self.assertEqual(jobs._whole_yes(f"Yes, {choice}.", plan, pair[0][0], {}), {n}, choice)
+                    self.assertEqual(jobs._whole_yes(choice, plan, pair[0][0], {}, answering=True), {n}, choice)
+                self.assertEqual(jobs._whole_yes("Yes, save both.", plan, pair[0][0], {}), {0, 1})
+
+    def test_a_code_picks_the_change_it_belongs_to(self):
+        plan = [{"tool": tool, "action": "delete", "size": 1, "labels": jobs._labels(args), "confirm_code": code, **jobs._change(tool, args)}
+                for tool, key, code in (("account_tags", "tag", "AB12"), ("account_lists", "list", "CD34")) for args in ({"action": "delete", key: "Alpha"},)]
+        for words, expected in (("yes, delete Alpha, code AB12", {0}), ("yes, delete Alpha, code CD34", {1}), ("yes, delete Alpha, codes AB12 CD34", {0, 1}), ("yes, delete the tag Alpha, code CD34", {0})):
+            with self.subTest(words):
+                self.assertEqual(jobs._whole_yes(words, plan, "account_tags", {}), expected)
+        self.assertIsInstance(jobs._whole_yes("yes, delete Alpha", plan, "account_tags", {}), jobs._Unclear)
+        for tool, key in (("account_tags", "tag"), ("account_lists", "list")):  # One code on both picks neither.
+            self.assertFalse(self.approves("yes, delete Alpha, 4821", ("account_tags", {"action": "delete", "tag": "Alpha"}), ("account_lists", {"action": "delete", "list": "Alpha"}),
+                                           pick=int(key == "list"), code="4821"), tool)
+
+    def test_a_shared_name_gets_a_question_and_the_next_answer_saves(self):
+        """The installed tag and list tools, direct and after a handoff. Only the transport is fake."""
+        quinn = Room("agent", "quinn", ("quinn",))
+        sent = []
+
+        def call(method, path, *, body=None, **kw):
+            if method == "GET":
+                return {}
+            self.assertEqual(method, "POST")
+            sent.append((path.rstrip("/").split("/")[-1], body["title"]))
+            return {"ok": True}
+
+        def reply(direct, words, plan):
+            """They answer, and the model tries every write. Returns what it was told."""
+            target = self.say(words, quinn if direct else PRIVATE)["target_agent"]
+            told = []
+            run = jobs.check_write_approval
+            with patch.object(jobs, "check_write_approval", side_effect=lambda *a, **kw: told.append(run(*a, **kw)) or told[-1]):
+                self.answer(target, *([tuple(use(tool, action="create", title=title, commit=True) for tool, title in plan)] if target == "quinn" else []), "Okay.")
+            return target, told
+
+        kinds = {"account_tags": "tag", "account_lists": "list"}
+        alphas = (("account_tags", "Alpha"), ("account_lists", "Alpha"))
+        four = (*alphas, ("account_lists", "Bravo"), ("account_tags", "Charlie"))
+        tag, listed, bravo, charlie = ((kinds[tool], title) for tool, title in four)
+        which = "Do you mean the Alpha tag, the Alpha list, or both?"
+        with patch("datasift_account.Account._index", return_value=[]), patch("datasift_account.Account.lists", return_value=[]), patch("datasift_account.Account._call", side_effect=call):
+            for direct, (plan, unclear, answer, expected) in itertools.product((True, False), (
+                (alphas, "Yes, save Alpha.", "Yes, save the tag Alpha.", (tag,)), (alphas, "Yes, only Alpha.", "The list.", (listed,)), (alphas, "Yes, just Alpha.", "the Alpha tag", (tag,)),
+                (alphas, "Yes, save Alpha.", "Both.", (tag, listed)), (alphas, "Yes, save Alpha.", "Yes, save both.", (tag, listed)), (alphas, "Yes, save Alpha.", "No, leave it alone.", ()),
+                (four, "Yes, save Alpha and Bravo.", "Yes, save the Alpha list and Bravo.", (listed, bravo)), (four, "Yes, save Charlie and Alpha.", "The Alpha tag and Charlie.", (tag, charlie)),
+                (four, "Yes, save Alpha.", "Both.", ()), (four, "Yes, save Alpha.", "The Alpha tag and the Alpha list.", (tag, listed)),
+            )):
+                with self.subTest(unclear, answer=answer, direct=direct, items=len(plan)):
+                    self.channel = f"{int(self.channel) + 1:018d}"
+                    sent.clear()
+                    if direct:
+                        self.say("Quinn, preview these for me", quinn)
+                    else:
+                        self.analyzed()
+                        self.say("get this to quinn")
+                        self.answer("atlas", use("hand_off", teammate="quinn", request="Preview these."), "Quinn has it.")
+                    self.answer("quinn", tuple(use(tool, action="create", title=title) for tool, title in plan), "Here they are. Save them?")
+                    target, told = reply(direct, unclear, plan)
+                    self.assertEqual((target, sent), ("quinn", []))
+                    self.assertEqual(len(told), len(plan))
+                    for denied in told:
+                        self.assertIn(which, denied)
+                    # The preview is still there. Their answer saves what it names, once.
+                    target, told = reply(direct, answer, plan)
+                    self.assertEqual(target, "quinn")
+                    self.assertCountEqual(sent, expected)
+                    reply(direct, answer, plan)
+                    self.assertCountEqual(sent, expected)
+                    if expected:  # What's left can still be saved, and nothing twice.
+                        reply(direct, "Yes, save them.", plan)
+                        self.assertCountEqual(sent, [(kinds[tool], title) for tool, title in plan])
+            # Only the message right after the question can leave out the yes.
+            for between, expected in ((None, [tag]), ("What's the Alpha list for?", [])):
+                with self.subTest("a bare answer", between=between):
+                    self.channel = f"{int(self.channel) + 1:018d}"
+                    sent.clear()
+                    self.say("Quinn, preview these for me", quinn)
+                    self.answer("quinn", tuple(use(tool, action="create", title=title) for tool, title in alphas), "Here they are. Save them?")
+                    reply(True, "The Alpha tag.", alphas)  # No question yet, so this isn't a yes.
+                    self.assertFalse(sent)
+                    reply(True, "Yes, save Alpha.", alphas)
+                    if between:
+                        self.say(between, quinn)
+                        self.answer("quinn", "It's for absentee owners.")
+                    reply(True, "The Alpha tag.", alphas)
+                    self.assertEqual(sent, expected)
 
     def test_zero_is_a_count(self):
         def tags(*titles):
