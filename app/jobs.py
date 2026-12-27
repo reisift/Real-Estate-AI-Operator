@@ -1,6 +1,7 @@
 """Written, scoped assignments. Jobs return findings; only the owner can publish."""
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -9,8 +10,8 @@ from typing import Any
 
 from clients import address_match
 
-from . import privacy, skills, state, usage
-from .registry import Agent
+from . import batch, privacy, skills, state, usage
+from .registry import Agent, load_agents
 
 from datasift_account import plan_digest, write_plans  # noqa: E402 — skills puts clients/ on sys.path
 
@@ -168,10 +169,45 @@ def preview_write_tool(tool: skills.Tool | None) -> bool:
     return "commit" in props
 
 
-_WRITE_APPROVAL = re.compile(
-    r"\b(?:yes|yep|yeah|yup|ok|okay|sure|go ahead|do it|approve|approved|create|save|apply|commit|confirm|proceed|looks good|ship it|make it|make them|run it)\b",
-    re.I,
+# A yes to a write is read the way a batch yes is: every word has to belong to it. Anything left over
+# ("but make it $150,000", "as a draft", "for the other filter") means they want something else.
+_SAVE = r"(?:save|create|make|apply|commit|do|approve|confirm|ship|submit|build|add|set up|go with|go ahead with|proceed with)"
+_EVERY_ONE = r"(?:all of (?:it|them|these|those)|all|everything)"
+_ALL_OF_IT = (r"(?:the |this |that |these |those |your |my |all the )?(?:changes?|updates?|plan|whole thing)",
+              _EVERY_ONE, r"(?:it|this|that|them|these|those)")
+# What a preview changes, by the word in its action or else its tool, and what people call it. "Save the tag"
+# is only a yes to a tag. A new write tool needs its word here before its own noun counts; "yes" always works.
+_FILTER = r"filter preset|preset|filter"
+_OBJECTS = (
+    ("phone-tag", r"phone tag|tag"), ("tag", r"(?:property )?tag"), ("list", r"(?:custom )?list"),
+    ("status", r"(?:property )?status"), ("option", r"option"), ("field", r"(?:custom )?field"), ("group", r"(?:field )?group"),
+    ("folder", r"folder"), ("board", r"(?:siftline )?board"), ("column", r"column|phase"), ("card", r"card"),
+    ("sequence", r"sequence|automation"), ("preset", r"preset"), ("price", r"price book|price|rate|tier"),
 )
+_CALLED = {  # The same word means something narrower in these tools.
+    ("siftmap_filter_presets", "preset"): rf"(?:siftmap |map )?(?:{_FILTER})",
+    ("records_filter_presets", "preset"): rf"(?:records? )?(?:{_FILTER})",
+    ("task_presets", "preset"): r"(?:task )?preset", ("task_presets", "group"): r"(?:preset )?group|folder",
+}
+_PLAIN_YES = (
+    r"perfect|lgtm|correct|exactly|good to go|all good|i confirm|make it (?:so|happen)|fine|"
+    r"(?:that's|that is|that|it|this|they|these|those)(?: all)? (?:looks?|sounds?|is|are) (?:good|great|right|correct|fine|perfect)(?: to me)?|"
+    r"(?:that's|it's|they're) (?:good|great|right|correct|fine|perfect)|(?:looks|sounds) (?:right|correct|perfect|fine)(?: to me)?|"
+    r"i'?m (?:good|happy|fine|ok(?:ay)?) with (?:it|this|that|them|those)"
+)
+_AROUND_YES = (
+    r"love it|as[ -]is|as shown|as previewed|just like that|exactly like that|like that|the way it is|"
+    r"(?:to|in|on) (?:datasift|siftmap|(?:my|the|our) account)"
+)
+# Said back only when it's what the preview does. "Yes, remove it" on a new preset is a different request.
+_ACTION_VERBS = frozenset({"delete", "remove", "rename", "update", "move", "merge", "edit", "set", "reset", "enable",
+                           "disable", "archive", "restore", "assign", "post", "replace", "import"})
+_COUNTS = {"both": 2, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+_N = r"\d{1,4}|two|three|four|five|six|seven|eight|nine|ten"
+_THESE = r"(?:all|the|these|those|your|my)"
+# How many they think they're approving. A bare "go with 2" could mean the second one, so it isn't a count.
+_HOW_MANY = (rf"(?:(?P<both>both)|(?:{_THESE} )+(?P<count>{_N})|(?P<some>{_N})(?= (?:of (?:them|these|those)|changes|updates)\b))"
+             rf"(?: of (?:them|these|those))?(?:(?: of)?(?: {_THESE})? (?:changes|updates|ones))?")
 _NOT_YES = re.compile(
     r"\?|\b(?:no|nope|nah|not|don't|dont|do not|never|cancel|stop|hold off|hold on|wait|later|tomorrow|tonight"
     r"|next (?:week|month|time)|someday|eventually|if|unless|maybe|perhaps|might|once|whether|in case"
@@ -251,6 +287,8 @@ def record_preview(payload: dict, tool_name: str, args: dict, out: str, *, super
         "conversation_id": str(payload.get("conversation_id") or ""),
         "confirm_code": _extract_confirm_code(parsed),
         "labels": _labels(args),
+        "action": str((args or {}).get("action") or ""),
+        "size": _size(args, parsed),
         "status": "previewed",
         "op": hashlib.sha1(f"{scope}|{tool_name}|{fp}|{turn}".encode()).hexdigest()[:20],
         # What the operator saw: resolved targets, before/after bodies and price, frozen at preview.
@@ -341,27 +379,280 @@ def withdraw_previews(payload: dict, reason: str = "canceled", *, tx=None) -> in
     return n
 
 
+def awaiting_yes(tx, payload: dict) -> set[str]:
+    """Agents whose preview this operator can still approve in this conversation."""
+    items = tx.get(_preview_scope(payload))
+    waiting = set()
+    for item in items if isinstance(items, list) else []:
+        if (isinstance(item, dict) and _status(item) == "previewed" and item.get("turn_id")
+                and item.get("operator_id") == str(payload.get("operator_id") or "")
+                and float(item.get("expires_at") or 0) > time.time()):
+            if turn := tx.task(item["turn_id"], lock=False):
+                waiting.add(turn["target_agent"])
+    return waiting
+
+
 def _status(item: dict) -> str:
     if item.get("used"):
         return "done"
     return str(item.get("status") or "previewed")
 
 
-def _labels(args: dict) -> list[str]:
-    """Names the operator can use to pick one item out of a plan ('only the Hot tag')."""
-    out = []
+def _labels(args: dict) -> dict[str, list[str]]:
+    """Names the operator can use to pick one item out of a plan ('only the Hot tag'), and which input each came from."""
+    out: dict[str, list[str]] = {}
     for key, value in (args or {}).items():
         if key in ("commit", "confirm", "action") or not isinstance(value, str):
             continue
         words = " ".join(re.sub(r"[^a-z0-9]+", " ", value.casefold()).split())
         if len(words) >= 2:
-            out.append(words)
+            out.setdefault(words, []).append(key)
     return out
 
 
-def _named(item: dict, text: str) -> bool:
-    plain = " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
-    return any(re.search(rf"\b{re.escape(label)}\b", plain) for label in item.get("labels") or [])
+def _size(args: dict, parsed: Any = None) -> int:
+    """How many things one call changes: what the preview says it would create, else every one it was asked for."""
+    result = parsed.get("result") if isinstance(parsed, dict) else None
+    shown = result.get("would_create") if isinstance(result, dict) else None
+    if isinstance(shown, list) and shown:
+        return len(shown)
+    args = args or {}
+    keys = ("titles", "names", "presets", "updates")
+    if args.get("action") == "ensure":  # The tag and list tools take the titles under any of these.
+        keys = ("titles", "tags", "lists", "title")
+    value = next((args[key] for key in keys if args.get(key)), None)
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            value = [v for v in re.split(r"[,\n]", value) if v.strip()]
+    return len(value) if isinstance(value, (list, tuple)) and value else 1
+
+
+def _object(tool: str, action: str) -> tuple[str, str]:
+    """(word, what people call it) for the thing a preview changes, or ("", "") when we can't tell."""
+    for text in (action, tool):
+        for word, nouns in _OBJECTS:
+            if re.search(rf"(?:^|-){word}(?:e?s)?(?:$|-)", re.sub(r"[_ ]", "-", text.casefold())):
+                return word, _CALLED.get((tool, word), nouns)
+    return "", ""
+
+
+@dataclasses.dataclass
+class _Described:
+    """One description in a reply. "The tag Alpha" is one, and its type and name have to fit the same item.
+    "The tag and the list" is two."""
+    kind: set[int] | None = None  # the items its type could mean; None when they gave only a name
+    names: list[set[int]] = dataclasses.field(default_factory=list)  # the items each name could mean
+    count: int | None = None  # how many they said; None when they didn't, which is not the same as 0
+    places: list[set[int]] = dataclasses.field(default_factory=list)  # the items in each folder or board they said
+    leads: bool = False  # the type came first, so it covers the names after it: "the tags Alpha and Bravo"
+    many: bool = False  # "tags", not "tag"
+    after: bool = False  # straight after a bare name, so it may describe that name: "Bravo, the tag"
+    closed: bool = False  # a place came after its names, so the next name starts another one
+
+    def items(self) -> set[int]:
+        return set().union(*self.names) if self.names else set(self.kind or ())
+
+
+def _described_items(parts: list[_Described], total: Any, placed: set[int]) -> set[int] | None:
+    """Every item the descriptions pick, or None when any one of them doesn't fit a single set of items."""
+    whole: list[_Described] = []
+    for part in parts:
+        if part.after and not part.names and whole:  # "Bravo, the tag" is one thing, so Bravo has to be a tag.
+            last = whole[-1]
+            last.names = [name & (part.kind or set()) for name in last.names]
+            last.kind, last.count, last.places = part.kind, part.count, last.places + part.places
+        else:
+            whole.append(part)
+    for i, part in enumerate(whole):
+        for inside in part.places:
+            # The place belongs to what was said last. Anything said before it can't be known to sit somewhere else.
+            for before in reversed(whole[:i]):
+                if before.places:
+                    break
+                if before.names:
+                    before.names = [name & inside or name - placed for name in before.names]
+                elif before.items() & placed - inside:
+                    return None
+            if part.names:
+                part.names = [*(name & inside or name - placed for name in part.names[:-1]), part.names[-1] & inside]
+            else:
+                part.kind = (part.kind or set()) & inside
+    for part in whole:
+        if not part.items() or not all(part.names) or part.count is not None and part.count != total(part.items()):
+            return None
+        # "The tag Alpha and the tags" could mean the other tags, or all of them.
+        if part.count == 1 and any(part.items() < other.items() for other in whole):
+            return None
+    return set().union(*(part.items() for part in whole))
+
+
+def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[int] | None:
+    """Which items of this plan the reply approves, by position, when the entire reply is a yes to it. Else None."""
+    lines = [line for line in str(heard or "").splitlines() if not line.lstrip().startswith(">")]
+    text = " ".join(" ".join(lines).replace("`", " ").replace("’", "'").casefold().split())
+    if _NOT_YES.search(batch._HARMLESS.sub(" ", text)):
+        return None
+    actions = {w for item in [*plan, args] for w in re.split(r"[-_ ]", str(item.get("action") or "").casefold())}
+    verb = rf"(?:i |let's )?(?:{'|'.join([_SAVE, *sorted(actions & _ACTION_VERBS)])}) (?:just |only )?"
+    # A preview saved before we kept its size and action could be three tags or a folder, so no count or noun fits it.
+    sizes = [float(item.get("size") or "nan") for item in plan]
+    objects = [_object(str(item.get("tool") or ""), str(item["action"])) if "action" in item else ("", "") for item in plan]
+    kinds = dict.fromkeys(nouns for _, nouns in objects if nouns)
+
+    # (wording, is it a yes, the items it names, where it says they are, only after another described item)
+    rules: list[tuple[str, bool, set[int], set[int], bool]] = []
+
+    def rule(wording: str, says: bool = False, names=(), inside=(), joined: bool = False) -> None:
+        rules.append((wording, says, set(names), set(inside), joined))
+
+    for wording in (_PLAIN_YES, batch._CONSENT):
+        rule(wording, True)
+    for wording in (batch._FILLER, _AROUND_YES, rf"(?:to |for )?{_EVERY_ONE}",
+                    "@?(?:" + "|".join(re.escape(n.casefold()) for n in load_agents()) + ")"):
+        rule(wording)
+    if tool_name == "sequences":  # Turning one on has its own preview and its own yes.
+        rule("turn it on")
+    things = list(_ALL_OF_IT) + ([r"(?:this|that) one"] if len(plan) == 1 else [])
+    things.append(_HOW_MANY)
+    for thing in things:
+        rule(verb + rf"(?:{thing})", True)
+    rule(rf"(?:to |for )?{_HOW_MANY}")
+    if "detail" in " ".join(actions):
+        for thing in (*things, r"(?:the |those )?(?:details?|records?|properties)"):
+            rule(rf"(?:open|pull) (?:up )?(?:{thing})", True)
+    if codes := "|".join(re.escape(str(i["confirm_code"]).strip().casefold()) for i in plan if str(i.get("confirm_code") or "").strip()):
+        rule(rf"(?:(?:with|use|the|my|here's|confirm|confirmation) )*(?:codes?(?: is)?[ :#]*)?(?:{codes})", True)
+
+    # The kind of thing. "The tag" is one tag, so it can't pick from two, and never stands for a list or a preset.
+    for nouns in kinds:
+        noun = rf"(?:new )?(?P<noun>(?:{nouns})(?:e?s)?)"
+        counted = rf"(?:(?P<both>both)|(?:{_THESE} )*(?P<count>{_N}))(?: of)?(?: {_THESE})? "
+        thing = rf"(?:{counted}|(?:the |this |that |these |those |your |my |a |all the |all )?){noun}"
+        rule(verb + thing, True)
+        rule(rf"(?:to |for )?{counted}{noun}")
+        rule(rf"(?:(?P<also>and|plus|&) )?(?:just |only )?{thing}", joined=True)
+        if all(called == nouns for _, called in objects):
+            rule(rf"as (?:a |the )?(?:new )?(?:{nouns})(?:e?s)?")
+
+    # The names in it. A folder or board that only says where the item goes is not the item.
+    placed: set[int] = set()
+    for label in {label for item in plan for label in item.get("labels") or []}:
+        spelled = r"[\"'“‘]?" + r"[\W_]+".join(map(re.escape, label.split())) + r"(?!\w)[\"'”’]?"
+        named: set[int] = set()
+        places: dict[str, set[int]] = {}
+        for n, item in enumerate(plan):
+            labels = item.get("labels") or {}
+            if label not in labels:
+                continue
+            for key in (labels[label] if isinstance(labels, dict) else [""]):
+                if objects[n][0] and key != objects[n][0] and key in dict(_OBJECTS):
+                    places.setdefault(_object(str(item.get("tool") or ""), key)[1], set()).add(n)
+                    placed.add(n)
+                else:
+                    named.add(n)
+        lead = r"(?P<lead>(?:(?:just|only|to|as|for|from|called|named|the|(?P<both>both)) )*)"
+        for nouns in ("", *kinds) if named else ():
+            wording = lead + spelled + (rf" (?P<noun>(?:{nouns})(?:e?s)?)" if nouns else "") + r"(?: only)?"
+            rule(verb + wording, True, named)
+            rule(wording, False, named)
+        for nouns, those in places.items():
+            rule(rf"(?:just |only )?(?:to|in|into|inside|under|for|from|on) (?:the )?{spelled}(?: (?:{nouns}))?", False, (), those)
+
+    def called(noun: str) -> set[int]:  # "The preset" can be a SiftMap one or a Records one, so every item it could mean.
+        return {n for n, (_, words) in enumerate(objects) if words and re.fullmatch(rf"(?:{words})(?:e?s)?", noun)}
+
+    # The longest wording wins, so "save this change" never stops at "save this".
+    compiled = [(re.compile(rf"(?:{wording})(?!\w)"), *rest) for wording, *rest in rules]
+    gap = batch._GAP.match(text)
+    at, agreed = gap.end(), False
+    parts: list[_Described] = []
+    where: list[set[int]] = []  # places said before anything they could belong to
+    claims: list[tuple[int, bool]] = []  # how many they said they're approving in all, and whether it was about names
+    joined_on = in_place = False  # an "and" since the last description; a place was the last thing said
+    while at < len(text):
+        listed = joined_on or any(c in gap.group() for c in ",;")
+        found = []
+        for wording, says, names, inside, joined in compiled:
+            m = wording.match(text, at)
+            if not m or m.end() == at or joined and not (parts and (listed or m.groupdict()["also"])):
+                continue
+            noun = m.groupdict().get("noun")
+            pool = called(noun) if noun else None
+            means = (frozenset(names if pool is None else names & pool) if names else None,
+                     frozenset(pool) if pool is not None and not names else None, frozenset(inside))
+            if not names or means[0]:  # "The Bravo tag" is nothing when Bravo is a list.
+                found.append((m.end(), says, m, pool, means))
+        if not found:
+            return None
+        at, says, m, pool, (names, _, inside) = max(found, key=lambda f: f[:2])
+        if len(plan) > 1 and len({f[4] for f in found if f[:2] == (at, says)}) > 1:
+            return None  # The same words name two different things.
+        agreed = agreed or says
+        said = m.groupdict()
+        count = said.get("both") or said.get("count") or said.get("some")
+        count = None if count is None else _COUNTS[count] if count in _COUNTS else int(count)
+        if count == 0:
+            return None  # They said none.
+        one = pool is not None and any(re.fullmatch(words, said["noun"]) for _, words in objects if words)
+        last = parts[-1] if parts else None
+        lead = (said.get("lead") or "").split()
+        if said.get("also") or m.group() in ("and", "then"):
+            joined_on = True
+        if count is not None and (pool is None or names or one and said.get("both")):
+            claims.append((count, bool(names)))  # "Both the folder and the tag" counts everything they name.
+            count = None
+        if names:
+            names = set(names)
+            bare = last is not None and last.leads and not last.names and not joined_on
+            if (last and last.names and not joined_on and not says and {"to", "as", "for", "from", "called", "named"} & set(lead)):
+                last.names[-1] &= names  # "Rename New to Fresh" is one column.
+            elif pool is None and last and (bare or last.names and not last.closed and (last.leads or last.kind is None)):
+                last.names.append(names if last.kind is None else names & last.kind)
+            elif pool is None and last and last.leads and last.names:  # "the tags Alpha in Marketing and Bravo in Archive"
+                parts.append(_Described(last.kind, [names & (last.kind or set())], leads=True, many=last.many))
+            elif pool is not None and last and last.leads and names <= (last.kind or set()) and (bare or last.names and last.many and not last.closed):
+                last.names.append(names)
+            elif pool is not None and last and last.kind is None and not last.closed and not says and not lead:
+                last.names = [*(name & pool for name in last.names), names]  # "the Alpha and Bravo tags"
+                last.kind = pool
+            else:
+                parts.append(_Described(pool, [names], count=1 if one else None))
+        elif pool is not None:
+            after = bool(last and last.names and last.kind is None and not joined_on)
+            parts.append(_Described(pool, count=1 if one and count is None else count, leads=True, many=not one, after=after))
+        elif inside:
+            spots = last.places if last else where
+            if in_place and joined_on:
+                spots[-1] = spots[-1] | inside
+            else:
+                spots.append(set(inside))
+            if last:
+                last.closed = bool(last.names)
+        if names or pool is not None or inside:
+            joined_on = False
+            in_place = bool(inside)
+        gap = batch._GAP.match(text, at)
+        at = gap.end()
+    if not agreed:
+        return None
+
+    def total(those: set[int]) -> float:
+        return sum(sizes[n] for n in those)
+
+    if parts:
+        for part in parts:
+            part.places = where + part.places
+        chosen = _described_items(parts, total, placed)
+    else:
+        chosen = set(range(len(plan))).intersection(*where)
+    if not chosen:
+        return None
+    by_name = set().union(*(part.items() for part in parts if part.names))
+    if any(count != total(chosen) and not (named_too and count == total(by_name)) for count, named_too in claims):
+        return None  # "Both" with three waiting. We can't tell which two, so nothing is saved.
+    return chosen
 
 
 def _entry(items: list, tool_name: str, fp: str, op_id: str) -> dict | None:
@@ -391,18 +682,20 @@ def check_write_approval(payload: dict, heard: str, tool_name: str, args: dict, 
         return "No matching preview from an earlier turn. Preview first, then commit after the operator approves."
     if match.get("expires_at") is not None and float(match["expires_at"]) < time.time():
         return "That preview expired. Preview it again and ask the operator to approve the new one."
-    if _NOT_YES.search(text):
-        return "The operator's reply is not a clear yes to this change. Nothing was written."
     code = str(match.get("confirm_code") or "").strip()
-    if code:
-        if code.casefold() not in text or str(args.get("confirm") or "").strip() != code:
-            return f"This change requires the operator to reply with confirm code {code} on a later turn."
-    elif not _WRITE_APPROVAL.search(text):
-        return "The operator has not approved committing this previewed change yet."
+    if code and (not re.search(rf"(?<!\w){re.escape(code.casefold())}(?!\w)", text)
+                 or str(args.get("confirm") or "").strip() != code):
+        return f"This change requires the operator to reply with confirm code {code} on a later turn."
+    # Every item they were shown, so "yes" still reads the same after the first one has been saved.
+    # One that moved since still counts as shown, or "both" could come to mean the two that are left of three.
     plan = [i for i in items if i.get("turn_id") == match.get("turn_id") and i.get("operator_id") == op_id
-            and _status(i) == "previewed"]
-    named = [i for i in plan if _named(i, text)]
-    if len(plan) > 1 and named and match not in named:
+            and _status(i) in (*_LIVE, "stale", "revoked")]
+    picked = _whole_yes(heard, plan, tool_name, args)
+    if picked is None:
+        return ("The operator's reply is not a plain yes to this exact change. Nothing was written. If they changed "
+                "something, preview the new version. If they named a different kind of thing, a type and a name that don't go "
+                "together, or a different number of things than the preview changes, ask which they want. Either way, wait for a later message that only says yes to it.")
+    if not any(plan[n] is match for n in picked):
         return "The operator approved only part of that plan, and not this item. Nothing was written."
     return ""
 

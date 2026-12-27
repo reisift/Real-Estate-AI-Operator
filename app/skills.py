@@ -1502,16 +1502,22 @@ def handoff_tool(agent: Agent, sink: dict) -> Tool:
                     "short line that you passed it along. Don't answer the request yourself.",
         }
 
-    roster = "; ".join(f"{n}: {a.role} — {a.job_for_operator.strip()}" for n, a in sorted(teammates.items()))
+    roster = "; ".join(
+        f"{n} ({a.role}): " + ", ".join(s for s in active_skills(a) if s in _ADAPTERS and s != "datasift-account")
+        for n, a in sorted(teammates.items()))
     return Tool(
         name="hand_off",
         skill="",
         schema={
             "name": "hand_off",
             "description": (
-                "Pass the operator's request to the teammate who owns it. They answer in this same "
-                "channel. Only for a direct transfer requested by the operator. For a result that "
-                f"must come back to you, use delegate instead. Teammates: {roster}"
+                "Give a teammate the job. They answer the operator in this same channel and can take the "
+                "operator's yes there. Use it when the operator wants a teammate to take something, however "
+                "they word it (send Quinn a task, have Quinn build it, get this to Roma), and when the next "
+                "step is a change only a teammate's skill can make. Pick the teammate whose skills cover the "
+                "job, even if the operator named someone else, and say so. The teammate gets your saved "
+                "results from this conversation with it. For a finding you need for your own answer, use "
+                f"delegate. Teammates and their skills: {roster}"
             ),
             "input_schema": {
                 "type": "object",
@@ -1519,8 +1525,10 @@ def handoff_tool(agent: Agent, sink: dict) -> Tool:
                     "teammate": {"type": "string", "enum": sorted(teammates)},
                     "request": {
                         "type": "string",
-                        "description": "Everything the teammate needs: the operator's ask plus any "
-                                       "addresses, ids, or details from the conversation.",
+                        "description": "What the operator wants done, and which result it is about: the "
+                                       "address, the county, the exact niche or list, the name to use. Point "
+                                       "to your saved results; don't retype their numbers. Don't add steps "
+                                       "the operator didn't ask for.",
                     },
                 },
                 "required": ["teammate", "request"],
@@ -1530,11 +1538,14 @@ def handoff_tool(agent: Agent, sink: dict) -> Tool:
     )
 
 
+_CHANGE = re.compile(r"(?:create|update|delete|ensure|apply|add|remove|rename|move|save|set|turn|enable|disable)", re.I)
+
+
 def delegate_tool(agent: Agent, sink: list[dict], *, ancestors=()) -> Tool:
     """Collect written branches. Dispatcher commits the whole set with the owner's checkpoint."""
     roster = {}
     for name, other in load_agents().items():
-        if name != agent.name and name not in ancestors:
+        if name != agent.name:
             roster[name] = [s.replace("-", "_") for s in active_skills(other) if s in _ADAPTERS]
 
     def run(args: dict) -> dict:
@@ -1545,6 +1556,9 @@ def delegate_tool(agent: Agent, sink: list[dict], *, ancestors=()) -> Tool:
         expected = str(args.get("expected") or "").strip()
         tool = str(args.get("tool") or "analysis")
         inputs = args.get("inputs") or {}
+        # The list stays the same on every turn so the cached prompt still matches.
+        if name in ancestors:
+            raise ValueError(f"{name} gave you this request. Answer it, or ask the operator.")
         if name not in roster or not request or not expected or not isinstance(inputs, dict):
             raise ValueError("Choose a listed teammate and give the request, resolved inputs and expected finding.")
         if tool == "analysis":
@@ -1560,6 +1574,9 @@ def delegate_tool(agent: Agent, sink: list[dict], *, ancestors=()) -> Tool:
             active = next((t for t in tools_for(other) if t.name == tool), None)
             if active is None:
                 raise ValueError(f"{name} does not have {tool} installed and routed.")
+            if jobs.preview_write_tool(active) and _CHANGE.match(str(inputs.get("action") or "")):
+                raise ValueError(f"That changes the account, so {name} has to show the operator the preview and get "
+                                 "their yes. Use hand_off.")
             job = jobs.branch(other, active, inputs, request, delegated=True, expected=expected)
         if not any(j["retry_key"] == job["retry_key"] for j in sink):
             if len(sink) >= jobs.MAX_BRANCHES:

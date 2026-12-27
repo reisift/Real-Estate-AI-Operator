@@ -15,7 +15,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from . import bus, chat, config, llm, rooms, scheduler, timings, work
+from . import bus, chat, config, conversation, llm, objectives, rooms, scheduler, timings, work
 from .registry import Agent, load_agents
 from .runner import run_agent
 
@@ -96,7 +96,8 @@ def _post(agent: str, task: dict, text: str, reply_to: str | None, nonce: str) -
     msg_id = chat.post_message(channel, text, agent=agent, reply_to=reply_to, nonce=nonce)
     if msg_id:
         return msg_id
-    relay = (task.get("payload") or {}).get("handed_off_by")
+    data = task.get("payload") or {}
+    relay = data.get("handed_off_by") or data.get("guest_of")
     if relay and relay != agent:
         return chat.post_message(channel, f"**{agent.title()}:** {text}", agent=relay, reply_to=reply_to, nonce=nonce)
     return None
@@ -160,7 +161,9 @@ def _handoff(tx, row, nxt):
     data = dict(nxt.get("payload") or {})
     if nxt["task_type"] == "operator_message":
         data.update(delegated=True, assignment=True, operator_id=row["payload"].get("operator_id"),
-                    voice=rooms.transfer(tx, row, target), also_typed=row["payload"].get("also_typed", False))
+                    voice=rooms.transfer(tx, row, target), also_typed=row["payload"].get("also_typed", False),
+                    asked=conversation.operator_words(row["payload"]),
+                    objective=objectives.open_goal(data.get("text") or ""), carried=conversation.carry(tx, row))
     child = tx.insert(
         target, nxt["task_type"], data, f"agent:{row['target_agent']}",
         conversation_id=row.get("conversation_id"), thread_id=row["thread_id"],

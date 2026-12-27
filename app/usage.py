@@ -42,7 +42,8 @@ def policy(payload: dict) -> dict:
     inherited = dict(payload.get("usage") or {}) if isinstance(payload.get("usage"), dict) else {}
     refused = bool(inherited.get("refused"))
     reason = str(inherited.get("reason") or "")
-    if not refused and payload.get("operator_id") and refuses(payload.get("text") or ""):
+    if not refused and payload.get("operator_id") and any(
+            refuses(payload.get(k) or "") for k in ("text", "asked")):
         refused, reason = True, "the operator said not to spend property usage or credits"
     cap = inherited.get("cap")
     cap = 0 if refused else (int(cap) if isinstance(cap, int) and cap >= 0 else None)

@@ -87,6 +87,15 @@ def setUpModule():
     starter_team.use()
 
 
+def plain(messages):
+    """What the model reads, without the cache marks."""
+    out = []
+    for m in messages:
+        blocks = [{"type": "text", "text": m["content"]}] if isinstance(m["content"], str) else m["content"]
+        out.append({**m, "content": [{k: v for k, v in b.items() if k != "cache_control"} for b in blocks]})
+    return out
+
+
 class ModelTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.sent: list[dict] = []
@@ -250,7 +259,11 @@ class ModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(final.reply, ANSWER["text"])
         original, resumed, last, denied = self.sent
         self.assertEqual(last["tools"], original["tools"])
-        self.assertEqual(last["messages"][:-2], resumed["messages"])
+        # The cache mark moves to the newest turn. Everything before it is byte for byte the same.
+        self.assertEqual(plain(last["messages"][:-2]), plain(resumed["messages"]))
+        for body in (original, resumed, last):
+            self.assertEqual(str(body["messages"]).count("cache_control"), 1)
+            self.assertIn("cache_control", body["messages"][-1]["content"][-1])
         self.assertEqual(resumed["messages"][-2]["content"], [THINKING, REDACTED, LOOKUP])
         for text in ("Wake result", "Durham result", "Record result", "Check the record too.", "What was the total?"):
             self.assertEqual(str(last["messages"]).count(text), 1)
@@ -323,6 +336,8 @@ class ModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent[0]["tool_choice"], {"type": "auto"})
         self.assertEqual(self.sent[1]["tool_choice"], NONE)
         self.assertEqual(self.sent[1]["messages"], after_tool(blocks))
+        self.assertEqual(self.sent[0]["messages"][-1]["content"][-1]["cache_control"], {"type": "ephemeral"})
+        self.assertNotIn("cache_control", str(self.sent[1]["messages"]))  # No tool round follows this one.
         for request, body in zip(self.requests, self.sent, strict=True):
             self.assertEqual(request.headers["anthropic-version"], "2026-10-21")
             self.assertEqual(body["model"], config.AGENT_MODEL)
@@ -511,7 +526,7 @@ class ModelTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.replies.extend([failure, claude()])
             response = llm.complete_with_fallback([ROUTER, OLD, SONNET], system="", messages=history, tools=TOOLS)
-            self.assertEqual(self.sent[-1]["messages"], history)
+            self.assertEqual(plain(self.sent[-1]["messages"]), plain(history))
             self.assertEqual(response.model, SONNET)
             self.assertEqual(response.text, "Five sales.")
             self.assertNotIn("private details", str(response.failed))
