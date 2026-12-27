@@ -422,8 +422,6 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
         history = [r for r in rows if r["status"] == "done"]
         relevant = [r for r in rows if r["task_type"] == "operator_message" and r["target_agent"] in room.members]
         recent = max(relevant, key=lambda r: bus.timestamp(r["created_at"]), default=None)
-        if recent:
-            payload["follows"] = str(recent["id"])  # What they said just before this, so an answer can be tied to its question.
         target = called[0] if called else payload.get("speaker") or room.lead
         line = words(text, target)
         active = [r for r in opened if r["payload"].get("assignment") and r["target_agent"] in room.members

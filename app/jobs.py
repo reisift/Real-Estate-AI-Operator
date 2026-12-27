@@ -571,10 +571,9 @@ def _described_items(parts: list[_Described], total: Any, placed: set[int]) -> t
     return set().union(*(part.items() for part in whole)), shared, plural
 
 
-def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict, *, answering: bool = False) -> set[int] | _Unclear | None:
+def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict) -> set[int] | _Unclear | None:
     """Which items of this plan the reply approves, by position, when the entire reply is a yes to it. Else None,
-    or _Unclear when all that's missing is which of two items a name means. Neither one approves anything.
-    `answering` = we just asked which one, after a yes. "The tag" is then a whole answer without another yes."""
+    or _Unclear when all that's missing is which of two items a name means. Neither one approves anything."""
     lines = [line for line in str(heard or "").splitlines() if not line.lstrip().startswith(">")]
     text = " ".join(" ".join(lines).replace("`", " ").replace("’", "'").casefold().split())
     if _NOT_YES.search(batch._HARMLESS.sub(" ", text)):
@@ -671,7 +670,7 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict, *, answ
         found = []
         for wording, says, names, inside, joined, label in compiled:
             m = wording.match(text, at)
-            if not m or m.end() == at or joined and not (answering or parts and (listed or m.groupdict()["also"])):
+            if not m or m.end() == at or joined and not (parts and (listed or m.groupdict()["also"])):
                 continue
             noun = m.groupdict().get("noun")
             pool = called(noun) if noun else None
@@ -767,7 +766,7 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict, *, answ
             in_place = bool(inside)
         gap = batch._GAP.match(text, at)
         at = gap.end()
-    if not agreed and not (answering and (parts or claims)):
+    if not agreed:
         return None
 
     def total(those: set[int]) -> float:
@@ -809,7 +808,7 @@ def _whole_yes(heard: str, plan: list[dict], tool_name: str, args: dict, *, answ
 
 
 def _which_one(unclear: _Unclear, plan: list[dict], tool_name: str, args: dict) -> str:
-    """The question to ask. Every choice in it is wording that picks exactly that item when they say it back."""
+    """The question to ask, with replies they can send. Each reply is a full yes that picks exactly what it says."""
     def names(n: int) -> tuple[str, str]:
         item = plan[n]
         spelled = item.get("spelled") or {}
@@ -837,24 +836,39 @@ def _which_one(unclear: _Unclear, plan: list[dict], tool_name: str, args: dict) 
         verb = next((v for v in ("create", "delete", "on", "off", "update", *sorted(does)) if v in does), "")
         return f"{f'turn {verb}' if verb in ('on', 'off') else verb} the {old or new} {noun}" if verb else ""
 
-    def picks(words: str, those: set[int]) -> bool:
-        return _whole_yes(f"Yes, {words}.", plan, tool_name, args) == those
+    def reply(words: str, those: set[int]) -> str:
+        """The whole message that approves these and nothing else, or "" when this wording doesn't."""
+        codes = [code for n in sorted(those) if (code := str(plan[n].get("confirm_code") or "").strip())]
+        for said in (words, words.removeprefix("save ")):  # "Save the New column" could be the new one or the one called New.
+            text = f"Yes, {said}{f', code {" ".join(codes)}' if codes else ''}."
+            if _whole_yes(text, plan, tool_name, args) == those:
+                return text
+        return ""
 
     asks = []
     for those in unclear.choices:
-        ways = (  # The shortest wording that tells them all apart: what it is, where it goes, then what happens to it.
-            ("Do you mean ", lambda n, noun: f"the {names(n)[0] or names(n)[1]} {noun}"),
-            ("Do you mean ", lambda n, noun: f"the {names(n)[0] or names(n)[1]} {noun}{place(n)}"),
-            ("Do you want to ", action),
-        )
-        for start, way in ways:
-            said = [next((words for noun in nouns(n) if (words := way(n, noun)) and picks(words, {n})), "") for n in sorted(those)]
-            if all(said):
-                every = "both" if len(said) == 2 else f"all {len(said)}"
-                ask = f"{start}{', '.join(said)}, or {every}?"
-                if not picks(every, those):  # Other changes are waiting, so "both" could be any two of them.
-                    ask += f' For {every}, please say "{", ".join(said[:-1])} and {said[-1]}".'
-                break
+        ways = [  # The shortest wording that tells them all apart: what it is, where it goes, then what happens to it.
+            ("Do you mean", "save ", lambda n, noun: f"the {names(n)[0] or names(n)[1]} {noun}"),
+            ("Do you mean", "save ", lambda n, noun: f"the {names(n)[0] or names(n)[1]} {noun}{place(n)}"),
+            ("Do you want to", "", action),
+        ]
+        if any(plan[n].get("confirm_code") for n in those):
+            ways = ways[2:]  # "Yes, save the Alpha tag" would hide that it's a delete.
+        for start, verb, way in ways:
+            said = [next(((words, full) for noun in nouns(n) if (words := way(n, noun)) and (full := reply(verb + words, {n}))), None)
+                    for n in sorted(those)]
+            if not all(said):
+                continue
+            choices, replies = [words for words, _ in said], [f'"{full}"' for _, full in said]
+            every = "both" if len(said) == 2 else f"all {len(said)}"
+            whole = reply(f"save {every}", those)  # Not when other changes are waiting. "Both" could be any two of them.
+            if whole:
+                choices.append(every)
+            comma = "," if len(choices) > 2 else ""
+            ask = f"{start} {', '.join(choices[:-1])}{comma} or {choices[-1]}? Reply {' or '.join(replies)}"
+            if full := whole or reply(verb + " and ".join(choices), those):
+                ask += f' For {every}, reply "{full}"'
+            break
         else:
             name = next(filter(None, names(min(those))), "that name")
             ask = (f"{len(those)} of these changes are for {name}. Which one do you want? (No short reply can tell these apart. "
@@ -899,26 +913,18 @@ def check_write_approval(payload: dict, heard: str, tool_name: str, args: dict, 
     # One that moved since still counts as shown, or "both" could come to mean the two that are left of three.
     plan = [i for i in items if i.get("turn_id") == match.get("turn_id") and i.get("operator_id") == op_id
             and _status(i) in (*_LIVE, "stale", "revoked")]
-    follows = str(payload.get("follows") or "")
-    picked = _whole_yes(heard, plan, tool_name, args, answering=bool(follows) and any(i.get("asked") == follows for i in plan))
+    picked = _whole_yes(heard, plan, tool_name, args)
     if isinstance(picked, _Unclear):
-        def _asked(old):
-            now = [i for i in (old if isinstance(old, list) else []) if isinstance(i, dict)]
-            for item in now:
-                if item.get("turn_id") == match.get("turn_id") and item.get("operator_id") == op_id:
-                    item["asked"] = turn
-            return now, None
-
-        state.update(_preview_scope(payload), _asked)
         return ("Nothing was written, and the preview is still waiting. A name in the operator's reply fits more than one change. "
                 f"Ask them: {_which_one(picked, plan, tool_name, args)} Don't pick for them, and save nothing until a later "
-                "message answers. That message approves only what it names, so if this reply also named something else, "
-                "tell them to name it again.")
+                "message says yes to it by name. A short answer like \"the tag\" isn't a yes. That message approves only what it "
+                "names, so if this reply also named something else, tell them to name it again.")
     if picked is None:
         return ("The operator's reply is not a plain yes to this exact change. Nothing was written. If they changed "
                 "something, preview the new version. If they named a different action, a different kind of thing, a type and a "
                 "name that don't go together, a rename the other way round, or a different number of things than the "
-                "preview changes, ask which they want. Either way, wait for a later message that only says yes to it.")
+                "preview changes, ask which they want. If they only named something, like \"the tag\", ask for the whole reply: "
+                "\"Yes, save the tag.\" with its name in it. Either way, wait for a later message that only says yes to it.")
     if not any(plan[n] is match for n in picked):
         return "The operator approved only part of that plan, and not this item. Nothing was written."
     return ""

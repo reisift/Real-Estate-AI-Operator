@@ -626,14 +626,14 @@ class Handoffs(unittest.TestCase):
         market, rei = (item("account_tags", title="Alpha", folder=f) for f in ("Marketing", "REI Leads"))
         to_bravo, to_charlie = (item("account_tags", "rename", tag=a, new_title=b) for a, b in (("Alpha", "Bravo"), ("Bravo", "Charlie")))
         list_to_bravo, gone = item("account_lists", "rename", list="Alpha", new_title="Bravo"), item("account_tags", "delete", tag="Alpha")
-        which = "Do you mean the Alpha tag, the Alpha list, or both?"
+        which, either = "Do you mean the Alpha tag, the Alpha list, or both?", "Do you mean the Alpha tag or the Alpha list?"
         for plan, asks, cases in (
             ((tag, listed), {which: ("yes, save Alpha", "yes, only Alpha", "yes, just Alpha", "yes, Alpha", "save Alpha", "yes, create Alpha", "yes, Alpha and Alpha", "yes, all three, Alpha")}, (
                 ("yes", "11"), ("yes, save it", "11"), ("yes, save both", "11"), ("yes, both Alpha", "11"), ("yes, save both. Alpha", "11"), ("yes, save the tag Alpha and the list Alpha", "11"),
                 ("yes, save the tag Alpha", "10"), ("yes, save the Alpha list", "01"), ("yes, Alpha, the tag", "10"), ("yes, save the Alpha preset", "00"), ("yes, rename Alpha", "00"), ("yes, save Alpha in red", "00"),
             )),
             # One unclear name holds the clear ones too, whichever comes first.
-            ((tag, listed, bravo, charlie), {which: ("yes, save Alpha and Bravo", "yes, save Bravo and Alpha", "yes, save the tag Charlie and save Alpha", "yes, both Alpha and Bravo", "yes, both Alpha and the list Bravo")}, (
+            ((tag, listed, bravo, charlie), {either: ("yes, save Alpha and Bravo", "yes, save Bravo and Alpha", "yes, save the tag Charlie and save Alpha", "yes, both Alpha and Bravo", "yes, both Alpha and the list Bravo")}, (
                 ("yes", "1111"), ("yes, save the Alpha tag and Bravo", "1010"), ("yes, save the Alpha and Charlie tags", "1001"), ("yes, both Alpha", "1100"), ("yes, all three, Alpha and Bravo", "1110"),
                 ("yes, both", "0000"), ("yes, save Bravo", "0010"), ("yes, save Alpha and Delta", "0000"),
             )),
@@ -650,10 +650,12 @@ class Handoffs(unittest.TestCase):
             ((market, rei), {"Do you mean the Alpha tag in the Marketing folder, the Alpha tag in the REI Leads folder, or both?": ("yes, Alpha", "yes, save the Alpha tag")}, (
                 ("yes, save Alpha in the Marketing folder", "10"), ("yes, save the Alpha tag in REI Leads", "01"), ("yes, save the Alpha tags", "11"), ("yes, save both Alpha tags", "11"),
             )),
-            ((market, listed, item("account_tags", title="Bravo", folder="Marketing")), {which: ("yes, save Alpha and Bravo in Marketing",)}, (("yes, save Alpha in Marketing", "100"),)),
+            ((market, listed, item("account_tags", title="Bravo", folder="Marketing")), {either: ("yes, save Alpha and Bravo in Marketing",)}, (("yes, save Alpha in Marketing", "100"),)),
             ((tag, listed, status), {"Do you mean the Alpha tag, the Alpha list, the Alpha status, or all 3?": ("yes, Alpha", "yes, both Alpha")}, (("yes, all three, Alpha", "111"), ("yes, save the Alpha status", "001"))),
             ((item("siftmap_filter_presets", name="Alpha"), item("records_filter_presets", "create-preset", title="Alpha")), {
                 "Do you mean the Alpha SiftMap preset, the Alpha Records preset, or both?": ("yes, Alpha", "yes, save the Alpha preset")}, (("yes, save the Alpha presets", "11"),)),
+            (tuple(item("siftline", "create-column", board=b, title="New") for b in ("Sales", "Buyers")), {
+                "Do you mean the New column on the Sales board, the New column on the Buyers board, or both?": ("yes, New", "yes, the New phase")}, (("yes, save both", "11"),)),
             # Nothing they could say in a word or two tells these apart, so the agent previews one alone.
             ((folder("account_tags", "Alpha"), folder("account_lists", "Alpha")), {"preview the one they pick on its own": ("yes, Alpha", "yes, save the Alpha folder")}, (("yes, save both", "11"), ("yes, save the Alpha folders", "11"))),
         ):
@@ -667,12 +669,16 @@ class Handoffs(unittest.TestCase):
                             denied = jobs.check_write_approval({**payload, "task_id": "t2"}, words, tool, {**args, "commit": True})
                             self.assertIn(ask, denied)
                             self.assertIn("still waiting", denied)
-                    # Each choice, said back, saves that one and nothing else.
-                    if ask.startswith("Do you"):
-                        said = ask.removeprefix("Do you mean ").removeprefix("Do you want to ").split(", ")[:-1]
-                        for n, choice in enumerate(said):
-                            with self.subTest("said back", choice=choice, plan=plan):
-                                self.assertEqual(self.saved(f"Yes, {choice}.", *plan), "".join("01"[i == n] for i in range(len(plan))))
+                # Each reply it offers saves one of them, and the last saves them all.
+                replies = re.findall(r'"(Yes, [^"]+)"', denied.partition("Don't pick")[0])
+                self.assertEqual(bool(replies), ask.startswith("Do you"))
+                if replies:
+                    with self.subTest("said back", replies=replies, plan=plan):
+                        *ones, every = [self.saved(words, *plan) for words in replies]
+                        self.assertEqual([one.count("1") for one in ones], [1] * len(ones))
+                        self.assertEqual(len(set(ones)), len(ones))
+                        self.assertEqual(every, "".join(max(marks) for marks in zip(*ones, strict=True)))
+                        self.assertEqual(replies[-1] in ("Yes, save both.", "Yes, save all 3."), "0" not in every)
             for words, expected in cases:
                 with self.subTest(words, plan=plan):
                     self.assertEqual(self.saved(words, *plan), expected)
@@ -694,12 +700,18 @@ class Handoffs(unittest.TestCase):
                 if {"create-folder", "create-group"} == {pair[0][1], pair[1][1]} and pair[0][0] == "task_presets":
                     self.assertIn("preview the one they pick on its own", ask)  # A preset group is a "folder" too.
                     continue
-                self.assertRegex(ask, r"^Do you .*Hot Leads.*, or both\?$")
-                said = re.sub(r"^Do you (?:mean|want to) ", "", ask).split(", ")[:2]
-                for n, choice in enumerate(said):
-                    self.assertEqual(jobs._whole_yes(f"Yes, {choice}.", plan, pair[0][0], {}), {n}, choice)
-                    self.assertEqual(jobs._whole_yes(choice, plan, pair[0][0], {}, answering=True), {n}, choice)
-                self.assertEqual(jobs._whole_yes("Yes, save both.", plan, pair[0][0], {}), {0, 1})
+                self.assertRegex(ask, r"^Do you .*Hot Leads.*, or both\?")
+                replies = re.findall(r'"([^"]+)"', ask)
+                self.assertEqual([jobs._whole_yes(words, plan, pair[0][0], {}) for words in replies], [{0}, {1}, {0, 1}], replies)
+                for words in replies:  # The same words without the yes or the verb aren't approval.
+                    self.assertIsNone(jobs._whole_yes(re.sub(r"^Yes, (?:save |\w+ (?:on |off )?(?=the ))", "", words), plan, pair[0][0], {}), words)
+
+    def test_a_delete_is_offered_as_a_delete_with_its_code(self):
+        plan = [{"tool": tool, "action": args["action"], "size": 1, "labels": jobs._labels(args), "confirm_code": code, **jobs._change(tool, args)}
+                for tool, args, code in (("account_tags", {"action": "delete", "tag": "Alpha"}, "AB12"), ("account_lists", {"action": "create", "title": "Alpha"}, ""))]
+        ask = jobs._which_one(jobs._whole_yes("Yes, save Alpha.", plan, "account_lists", {}), plan, "account_lists", {})
+        self.assertEqual(ask, 'Do you want to delete the Alpha tag, create the Alpha list, or both? Reply "Yes, delete the Alpha tag, code AB12." or '
+                              '"Yes, create the Alpha list." For both, reply "Yes, save both, code AB12."')
 
     def test_a_code_picks_the_change_it_belongs_to(self):
         plan = [{"tool": tool, "action": "delete", "size": 1, "labels": jobs._labels(args), "confirm_code": code, **jobs._change(tool, args)}
@@ -712,7 +724,7 @@ class Handoffs(unittest.TestCase):
             self.assertFalse(self.approves("yes, delete Alpha, 4821", ("account_tags", {"action": "delete", "tag": "Alpha"}), ("account_lists", {"action": "delete", "list": "Alpha"}),
                                            pick=int(key == "list"), code="4821"), tool)
 
-    def test_a_shared_name_gets_a_question_and_the_next_answer_saves(self):
+    def test_a_shared_name_gets_a_question_and_only_a_full_yes_saves(self):
         """The installed tag and list tools, direct and after a handoff. Only the transport is fake."""
         quinn = Room("agent", "quinn", ("quinn",))
         sent = []
@@ -736,30 +748,36 @@ class Handoffs(unittest.TestCase):
         kinds = {"account_tags": "tag", "account_lists": "list"}
         alphas = (("account_tags", "Alpha"), ("account_lists", "Alpha"))
         four = (*alphas, ("account_lists", "Bravo"), ("account_tags", "Charlie"))
+        three = four[:3]
         tag, listed, bravo, charlie = ((kinds[tool], title) for tool, title in four)
-        which = "Do you mean the Alpha tag, the Alpha list, or both?"
         with patch("datasift_account.Account._index", return_value=[]), patch("datasift_account.Account.lists", return_value=[]), patch("datasift_account.Account._call", side_effect=call):
+            def start(direct, plan):
+                self.channel = f"{int(self.channel) + 1:018d}"
+                sent.clear()
+                if direct:
+                    self.say("Quinn, preview these for me", quinn)
+                else:
+                    self.analyzed()
+                    self.say("get this to quinn")
+                    self.answer("atlas", use("hand_off", teammate="quinn", request="Preview these."), "Quinn has it.")
+                self.answer("quinn", tuple(use(tool, action="create", title=title) for tool, title in plan), "Here they are. Save them?")
+
             for direct, (plan, unclear, answer, expected) in itertools.product((True, False), (
-                (alphas, "Yes, save Alpha.", "Yes, save the tag Alpha.", (tag,)), (alphas, "Yes, only Alpha.", "The list.", (listed,)), (alphas, "Yes, just Alpha.", "the Alpha tag", (tag,)),
-                (alphas, "Yes, save Alpha.", "Both.", (tag, listed)), (alphas, "Yes, save Alpha.", "Yes, save both.", (tag, listed)), (alphas, "Yes, save Alpha.", "No, leave it alone.", ()),
-                (four, "Yes, save Alpha and Bravo.", "Yes, save the Alpha list and Bravo.", (listed, bravo)), (four, "Yes, save Charlie and Alpha.", "The Alpha tag and Charlie.", (tag, charlie)),
-                (four, "Yes, save Alpha.", "Both.", ()), (four, "Yes, save Alpha.", "The Alpha tag and the Alpha list.", (tag, listed)),
+                (alphas, "Yes, save Alpha.", "Yes, save the Alpha tag.", (tag,)), (alphas, "Yes, only Alpha.", "Yes, save the Alpha list.", (listed,)),
+                (alphas, "Yes, just Alpha.", "Yes, save both.", (tag, listed)), (alphas, "Yes, save Alpha.", "No, leave it alone.", ()),
+                (three, "Yes, save Alpha.", "Yes, save the Bravo list.", (bravo,)), (three, "Yes, save Alpha.", "Yes, save both.", ()),
+                (three, "Yes, save Alpha.", "Yes, save the Alpha tag and the Alpha list.", (tag, listed)),
+                (four, "Yes, save Alpha and Bravo.", "Yes, save the Alpha list and Bravo.", (listed, bravo)), (four, "Yes, save Charlie and Alpha.", "Yes, save the Alpha tag and Charlie.", (tag, charlie)),
             )):
                 with self.subTest(unclear, answer=answer, direct=direct, items=len(plan)):
-                    self.channel = f"{int(self.channel) + 1:018d}"
-                    sent.clear()
-                    if direct:
-                        self.say("Quinn, preview these for me", quinn)
-                    else:
-                        self.analyzed()
-                        self.say("get this to quinn")
-                        self.answer("atlas", use("hand_off", teammate="quinn", request="Preview these."), "Quinn has it.")
-                    self.answer("quinn", tuple(use(tool, action="create", title=title) for tool, title in plan), "Here they are. Save them?")
+                    start(direct, plan)
                     target, told = reply(direct, unclear, plan)
                     self.assertEqual((target, sent), ("quinn", []))
                     self.assertEqual(len(told), len(plan))
                     for denied in told:
-                        self.assertIn(which, denied)
+                        self.assertIn("Do you mean the Alpha tag, the Alpha list, or both?" if plan is alphas else "Do you mean the Alpha tag or the Alpha list?", denied)
+                        self.assertIn('Reply "Yes, save the Alpha tag." or "Yes, save the Alpha list."', denied)
+                        self.assertEqual("Yes, save both." in denied, plan is alphas)  # Offered only when it means these two.
                     # The preview is still there. Their answer saves what it names, once.
                     target, told = reply(direct, answer, plan)
                     self.assertEqual(target, "quinn")
@@ -769,21 +787,35 @@ class Handoffs(unittest.TestCase):
                     if expected:  # What's left can still be saved, and nothing twice.
                         reply(direct, "Yes, save them.", plan)
                         self.assertCountEqual(sent, [(kinds[tool], title) for tool, title in plan])
-            # Only the message right after the question can leave out the yes.
-            for between, expected in ((None, [tag]), ("What's the Alpha list for?", [])):
-                with self.subTest("a bare answer", between=between):
-                    self.channel = f"{int(self.channel) + 1:018d}"
-                    sent.clear()
-                    self.say("Quinn, preview these for me", quinn)
-                    self.answer("quinn", tuple(use(tool, action="create", title=title) for tool, title in alphas), "Here they are. Save them?")
-                    reply(True, "The Alpha tag.", alphas)  # No question yet, so this isn't a yes.
-                    self.assertFalse(sent)
-                    reply(True, "Yes, save Alpha.", alphas)
-                    if between:
-                        self.say(between, quinn)
-                        self.answer("quinn", "It's for absentee owners.")
-                    reply(True, "The Alpha tag.", alphas)
-                    self.assertEqual(sent, expected)
+
+            # A short answer is never a yes, whether they saw the question, something else, or nothing at all.
+            for direct, seen, (plan, short) in itertools.product((True, False), ("the question", "another question", "still pending", "rejected"), (
+                (alphas, "The tag."), (alphas, "the Alpha list"), (alphas, "Both."), (three, "Bravo."), (three, "All three."), (three, "The Alpha tag and Bravo."),
+            )):
+                with self.subTest(short, seen=seen, direct=direct):
+                    start(direct, plan)
+                    self.say("Yes, save Alpha.", quinn if direct else PRIVATE)
+                    commits = tuple(use(tool, action="create", title=title, commit=True) for tool, title in plan)
+                    self.complete.side_effect = [response(*commits), response(
+                        "Nothing saved. Which one should I explain first?" if seen == "another question" else "Do you mean the Alpha tag or the Alpha list?")]
+                    row = self.handle("quinn")
+                    self.assertEqual(row["status"], "ready")
+                    if seen == "rejected":
+                        with patch.object(dispatcher, "_post", return_value=None) as post:
+                            self.assertFalse(dispatcher.deliver(row))
+                            post.assert_called()
+                    elif seen != "still pending":
+                        self.assertTrue(dispatcher.deliver(row))
+                    self.assertEqual(bool((self.row(row)["result"] or {}).get("sent")), "question" in seen)
+                    # A preview saved while short answers still counted. The mark means nothing now.
+                    for key, items in state._mem.items():
+                        if key.startswith("write_preview:"):
+                            for item in items:
+                                item["asked"] = str(row["id"])
+                    self.assertEqual(self.say(short, quinn if direct else PRIVATE)["target_agent"], "quinn")
+                    self.complete.side_effect = [response(*commits), response("Okay.")]
+                    self.assertEqual(self.handle("quinn")["status"], "ready")
+                    self.assertEqual(sent, [])
 
     def test_zero_is_a_count(self):
         def tags(*titles):
