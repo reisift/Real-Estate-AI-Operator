@@ -1558,7 +1558,7 @@ class Postgres(Replay, unittest.TestCase):
                 review = [self.conn.execute(q).fetchall() for q in sql["select rolsuper"].split(";") if q.strip()]
                 self.assertEqual(review[0], [(False,)])
                 self.assertEqual(len(review[1]), 3)
-                self.assertEqual(bool(review[2]), name != "permission only")
+                self.assertEqual(bool(review[4]), name != "permission only")
                 self.assertEqual((self.access(role), self.counts()), (before, counted))
                 with self.cloud(options=f"-crole={role}"):
                     self.assertEqual(self.health()[0], status)
@@ -1569,6 +1569,58 @@ class Postgres(Replay, unittest.TestCase):
                 self.conn.execute(f"drop owned by {role}, {group}")
                 self.conn.execute("drop policy if exists keep on tasks")
 
+    def test_the_guide_refuses_a_user_with_any_other_permission(self):
+        """Its policies would turn a leftover right, such as DELETE, into every row."""
+        from psycopg.errors import RaiseException
+
+        owner, = self.conn.execute("select current_user").fetchone()
+        self.addCleanup(self.conn.execute, f"alter table tasks owner to {owner}")
+        cases = {
+            "delete": "grant delete on tasks to {role}",
+            "delete through a group": "grant delete on tasks to {group}; grant {group} to {role}",
+            "delete through a group's group": "grant delete on kv_state to {outer}; grant {outer} to {group}; grant {group} to {role}",
+            "delete through a group it has to switch to": "alter role {role} noinherit; grant delete on events to {group}; grant {group} to {role}",
+            "delete for everyone": "grant delete on tasks to public",
+            "truncate": "grant truncate on kv_state to {role}",
+            "trigger": "grant trigger on events to {role}",
+            "references": "grant references on tasks to {role}",
+            "references on one column": "grant references (id) on events to {role}",
+            "one column through a group": "grant references (key) on kv_state to {group}; grant {group} to {role}",
+            "the owner's group": "alter table tasks owner to {group}; grant {group} to {role}",
+        }
+        if self.conn.info.server_version >= 170000:
+            cases["maintain"] = "grant maintain on tasks to {role}"
+            cases["maintain through the built-in group"] = "grant pg_maintain to {role}"
+        self.assertTrue(self.send("Check Wake County."))
+        for name, setup in cases.items():
+            with self.subTest(name=name):
+                outer, group, (role, schema) = self.worker_role()[0], self.worker_role()[0], self.worker_role()
+                self.conn.execute(setup.format(role=role, group=group, outer=outer))
+                sql, before, counted = self.guide_sql(role, schema), self.access(role), self.counts()
+                try:
+                    with self.assertRaisesRegex(RaiseException, "Nothing was changed"):
+                        self.conn.execute(sql["begin"])
+                    self.conn.execute("rollback")
+                    self.assertEqual((self.access(role), self.counts()), (before, counted))
+                    review = [self.conn.execute(q).fetchall() for q in sql["select rolsuper"].split(";") if q.strip()]
+                    built_in = "built-in" in name  # shown as a group it belongs to, not as a right on the table
+                    self.assertTrue(("pg_maintain",) in review[3] if built_in else review[2], "the read-only review doesn't show it")
+                finally:
+                    self.conn.execute(f"alter table tasks owner to {owner}; revoke all on tasks, events, kv_state from public")
+
+    def test_the_guides_policies_cover_only_what_the_team_does(self):
+        role, schema = self.worker_role()
+        self.conn.execute(self.guide_sql(role, schema)["begin"])
+        policies = self.conn.execute("select tablename, array_agg(cmd order by cmd) from pg_policies where schemaname = current_schema() "
+                                     "group by tablename").fetchall()
+        self.assertEqual(dict(policies), {"tasks": ["INSERT", "SELECT", "UPDATE"], "events": ["INSERT", "SELECT"],
+                                          "kv_state": ["INSERT", "SELECT", "UPDATE"]})
+        self.assertTrue(self.send("Check Wake County."))
+        self.conn.execute(f"grant delete on tasks to {role}")  # someone adds it later: still no rows
+        with self.conn.transaction():
+            self.conn.execute(f"set local role {role}")
+            self.assertEqual(self.conn.execute("delete from tasks").rowcount, 0)
+
     def test_start_check_refuses_row_policies_that_would_reject_the_work(self):
         from psycopg.errors import InsufficientPrivilege
 
@@ -1576,12 +1628,13 @@ class Postgres(Replay, unittest.TestCase):
         self.conn.execute(self.guide_sql(role, schema)["begin"])
         blocked, unsure = "stop this user", "can't test"
         cases = (  # policy change, the undo, what the check says, whether a save is really refused
-            (f"alter policy {role} on tasks with check (false)", f"alter policy {role} on tasks with check (true)", blocked, True),
+            (f"alter policy {role}_add on tasks with check (false)", f"alter policy {role}_add on tasks with check (true)", blocked, True),
             (f"create policy extra on tasks as restrictive to {role} using (true) with check (false)", "drop policy extra on tasks", blocked, True),
             ("create policy extra on tasks as restrictive for insert to public with check (false)", "drop policy extra on tasks", blocked, True),
-            (f"alter policy {role} on tasks with check (hop < 0)", f"alter policy {role} on tasks with check (true)", unsure, True),
-            (f"alter policy {role} on tasks with check (hop >= 0)", f"alter policy {role} on tasks with check (true)", unsure, False),
-            (f"alter policy {role} on tasks using (false)", f"alter policy {role} on tasks using (true)", blocked, None),
+            (f"alter policy {role}_add on tasks with check (hop < 0)", f"alter policy {role}_add on tasks with check (true)", unsure, True),
+            (f"alter policy {role}_add on tasks with check (hop >= 0)", f"alter policy {role}_add on tasks with check (true)", unsure, False),
+            (f"alter policy {role}_change on tasks with check (false)", f"alter policy {role}_change on tasks with check (true)", blocked, None),
+            (f"alter policy {role}_read on tasks using (false)", f"alter policy {role}_read on tasks using (true)", blocked, None),
             ("create policy extra on kv_state as restrictive for update to public using (false)", "drop policy extra on kv_state", blocked, None),
             ("create policy extra on events as restrictive for insert to public with check (kind <> 'x')", "drop policy extra on events", unsure, None),
         )
@@ -1612,7 +1665,8 @@ class Postgres(Replay, unittest.TestCase):
                         self.assertEqual(self.health(), (200, None))
                         self.assertTrue(bus.enqueue("atlas", "demo", {}, "chat"))
                 # Separate unconditional policies add up, and an extra condition can't take away what one allows.
-                self.conn.execute(f"drop policy {role} on tasks")
+                for verb in ("read", "add", "change"):
+                    self.conn.execute(f"drop policy {role}_{verb} on tasks")
                 for number, rule in enumerate(("for select to {} using (true)", "for insert to {} with check (true)", "for update to {} using (true)",
                                                "for select to {} using (hop < 0)")):
                     self.assertEqual(self.health()[0], 503 if number < 3 else 200)
@@ -1620,7 +1674,8 @@ class Postgres(Replay, unittest.TestCase):
                 self.assertEqual(self.health(), (200, None))
                 self.assertTrue(bus.enqueue("atlas", "demo", {}, "chat"))
                 # A role that skips row security needs no policy at all.
-                self.conn.execute(f"drop policy {role} on kv_state")
+                for verb in ("read", "add", "change"):
+                    self.conn.execute(f"drop policy {role}_{verb} on kv_state")
                 self.assertEqual(self.health()[0], 503)
                 self.conn.execute(f"alter role {role} bypassrls")
                 self.assertEqual(self.health(), (200, None))

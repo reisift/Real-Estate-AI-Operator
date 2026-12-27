@@ -126,6 +126,14 @@ do $$
 begin
   if exists (select 1 from unnest(array['tasks', 'events', 'kv_state']) t
              where has_any_column_privilege('team_worker', t, 'SELECT, INSERT, UPDATE'))
+     -- Any other right, such as DELETE: its own, a group's or everyone's, on a table or one column.
+     or exists (select 1 from (select oid, relowner from pg_class
+                               union all select oid, grantee from pg_class, aclexplode(relacl)
+                               union all select attrelid, grantee from pg_attribute, aclexplode(attacl)) g(tbl, who)
+                where tbl in ('tasks'::regclass, 'events'::regclass, 'kv_state'::regclass)
+                  and case when who = 0 then true else pg_has_role('team_worker', who, 'MEMBER') end)
+     or exists (select 1 from unnest(array['pg_read_all_data', 'pg_write_all_data', 'pg_maintain']) built_in
+                where pg_has_role('team_worker', to_regrole(built_in), 'MEMBER'))
      or exists (select 1 from pg_policies p, unnest(p.roles) r
                 where p.schemaname = current_schema() and p.tablename in ('tasks', 'events', 'kv_state')
                   and case when r = 'public' then true else pg_has_role('team_worker', r, 'USAGE') end)
@@ -136,14 +144,20 @@ end $$;
 grant usage on schema public to team_worker;
 grant select, insert, update on tasks, kv_state to team_worker;
 grant select, insert on events to team_worker;
-create policy team_worker on tasks to team_worker using (true) with check (true);
-create policy team_worker on kv_state to team_worker using (true) with check (true);
+create policy team_worker_read on tasks for select to team_worker using (true);
+create policy team_worker_add on tasks for insert to team_worker with check (true);
+create policy team_worker_change on tasks for update to team_worker using (true) with check (true);
+create policy team_worker_read on kv_state for select to team_worker using (true);
+create policy team_worker_add on kv_state for insert to team_worker with check (true);
+create policy team_worker_change on kv_state for update to team_worker using (true) with check (true);
 create policy team_worker_read on events for select to team_worker using (true);
 create policy team_worker_add on events for insert to team_worker with check (true);
 commit;
 ```
 
-It stops without changing anything if the user already has access here, or if a policy already covers it. Then use the next section. Don't remove the check.
+It stops without changing anything if the user already has any right on these tables, even one it can't use yet, or if a policy already covers it. A leftover `DELETE`, for example, reaches no rows until a policy opens them. If it stops, use the next section. Don't remove the check.
+
+The policies cover reading, adding and changing only. Nothing here lets the user delete.
 
 An older `events` table may number its rows from a separate sequence. If this says `NO`:
 
@@ -169,6 +183,19 @@ select t as table_name, has_table_privilege('team_worker', t, 'SELECT') as can_r
        has_table_privilege('team_worker', t, 'INSERT') as can_add, has_table_privilege('team_worker', t, 'UPDATE') as can_change
 from unnest(array['tasks', 'events', 'kv_state']) t;
 
+-- Every right it has here, whole table or one column, and who it was given to.
+select tbl::regclass as table_name, col as column_name, case when who = 0 then 'everyone' else who::regrole::text end as given_to,
+       string_agg(verb, ', ' order by verb) as rights
+from (select oid, null::name, relowner, 'OWNER' from pg_class
+      union all select oid, null, grantee, privilege_type from pg_class, aclexplode(relacl)
+      union all select attrelid, attname, grantee, privilege_type from pg_attribute, aclexplode(attacl)) g(tbl, col, who, verb)
+where tbl in ('tasks'::regclass, 'events'::regclass, 'kv_state'::regclass)
+  and case when who = 0 then true else pg_has_role('team_worker', who, 'MEMBER') end
+group by tbl, col, who order by 1, 2, 3;
+
+-- Groups it belongs to. Built-in ones such as pg_write_all_data reach every table without being listed above.
+select rolname as member_of from pg_roles where rolname <> 'team_worker' and pg_has_role('team_worker', oid, 'MEMBER');
+
 select tablename, policyname, permissive, roles, cmd, qual, with_check from pg_policies p
 where schemaname = current_schema() and tablename in ('tasks', 'events', 'kv_state')
   and exists (select 1 from unnest(p.roles) r
@@ -177,6 +204,7 @@ order by tablename, policyname;
 ```
 
 - **The policies already meet the rules above, and only a permission is missing:** grant just that one.
+- **It can do more than read, add and change** (`DELETE`, `TRUNCATE`, `OWNER` and so on): don't add a plain `true` policy for all commands. That would let it delete every row. Ask whoever set it up what the extra right is for.
 - **A policy has a condition:** someone may have added it on purpose to limit what this user sees. Adding a plain `true` policy next to a permissive one cancels that limit. It doesn't get past a restrictive one.
 
 Don't drop, rename or loosen a policy to make the check pass. Keep this user as it is and make a separate one for the team with the steps above, if whoever owns the data agrees it may see every row. If a policy covers everyone (`{public}`), a new user gets it too, so stop and ask them.
