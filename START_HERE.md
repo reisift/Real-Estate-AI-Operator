@@ -26,9 +26,9 @@ Close and reopen the terminal after installing. Bring a laptop.
 
 ## 2. Get the project
 
-Repo: [`reisift/Real-Estate-AI-Operator`](https://github.com/reisift/Real-Estate-AI-Operator) (private — ask for an invite).
+Repo: [`reisift/Real-Estate-AI-Operator`](https://github.com/reisift/Real-Estate-AI-Operator).
 
-In **VS Code or Cursor**: Command Palette → **Git: Clone** → paste `https://github.com/reisift/Real-Estate-AI-Operator.git` → pick a folder → **Open**. Sign in to GitHub when asked.
+In **VS Code or Cursor**: Command Palette → **Git: Clone** → paste `https://github.com/reisift/Real-Estate-AI-Operator.git` → pick a folder → **Open**.
 
 That folder should contain `START_HERE.md`, `AGENTS.md`, and `STARTER_PROMPT.md`.
 
