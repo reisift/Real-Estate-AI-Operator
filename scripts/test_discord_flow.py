@@ -112,6 +112,7 @@ class DiscordFlow(unittest.IsolatedAsyncioTestCase):
             "Can you join me over in voice?", "Join me in voice on Discord", "Join my current voice channel",
             "I'm in the VC, could you join me?", "Do you mind joining us on voice?",
             "Can I get you to join me in Discord voice?", "Can you talk with me on voice?",
+            "enter vocie chat", "ok im in voice channel, join me", "Atlas, im in the VC join me",
         ):
             with self.subTest(invitation=text):
                 self.assertTrue(voice.is_join(text))
@@ -130,6 +131,7 @@ class DiscordFlow(unittest.IsolatedAsyncioTestCase):
             '"join me on voice"', "‘join me in voice’", "`join me on voice`", "> join me on voice",
             "~~join voice~~", "||join voice||", "We talk on voice", "Can we not talk in voice?",
             "join voice and pull comps", "Hey Google, join me on voice", "leave voice",
+            "dont join me in vocie", "im in voice", "He said im in voice, join me",
         ):
             with self.subTest(not_invited=text):
                 self.assertFalse(voice.is_join(text))
@@ -402,6 +404,15 @@ class DiscordFlow(unittest.IsolatedAsyncioTestCase):
         moved = audio.Playback(player.item, in_room=lambda: False)
         moved.frames.put_nowait(FRAME)
         self.assertEqual(moved.read(), b"")
+
+    def test_the_mic_log_separates_a_quiet_speaker_from_a_decrypt_failure_and_has_no_words(self):
+        sink = audio.Sink(allowed_users={"123"})
+        quiet = (300).to_bytes(2, "little", signed=True) * (audio.FRAME // 2)
+        sink.write(USER, SimpleNamespace(pcm=quiet))
+        sink.write(SimpleNamespace(id=9, bot=False), SimpleNamespace(pcm=FRAME))
+        sink.undecrypted += 2
+        self.assertEqual(sink.summary(),
+                         f"mic packets=1 loudest=300 threshold={audio.THRESHOLD} undecrypted=2 turns=0")
 
     async def test_sustained_audio_is_bounded_and_recovers_at_silence_without_a_spliced_turn(self):
         channel = SimpleNamespace(id=11)
