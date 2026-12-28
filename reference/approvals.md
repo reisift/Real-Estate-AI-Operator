@@ -5,7 +5,7 @@ Every write and every paid pull needs the operator's yes. This page says what co
 | Action | What counts as approval | Checked in |
 |---|---|---|
 | Change a tag, list, preset, board, field, status or sequence | A yes to the exact question we posted (below), or a yes that names the previewed change. Anything else in the message ("but make it $150,000") saves nothing and needs a new preview and a new yes. The change sent has to be the one previewed | `app/jobs.py` `ask_approval`, `check_write_approval`, `clients/datasift_account.py` `_write` |
-| Delete, or anything that can't be undone | The confirm code from its own preview, on a later message. A code approves its own change and nothing else | `app/jobs.py` `_whole_yes`, `Account.run` |
+| Delete, or anything that can't be undone | The confirm code from its own preview, on a later message. A code approves its own change and nothing else, and one in a pasted quote doesn't count | `app/jobs.py` `_whole_yes`, `Account.run` |
 | Paid property detail over the employee's limit | The confirm code, or the operator approving usage | `Account.detail_budget`, `Account.run` |
 | A batch | A later message that is nothing but a yes to the whole plan, or its code. Anything else in it ("just the first ten", "run it by the team") starts nothing. One message starts one plan; with two waiting, only a code picks one. A different amount is a new plan and a new yes | `app/batch.py` `_consents`, `approval_problem`, `start` |
 | Turn a sequence on | Its own preview and yes. A new one is always saved off | `clients/datasift_account.py` |

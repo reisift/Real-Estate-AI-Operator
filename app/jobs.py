@@ -1253,6 +1253,13 @@ def check_write_approval(payload: dict, heard: str, tool_name: str, args: dict, 
     return ""
 
 
+def _typed(heard: Any) -> str:
+    """Their message without anything pasted in as a quote: ">" lines, all that follows ">>>", and code blocks."""
+    before = re.split(r"(?m)^\s*>>>", str(heard or "").replace("&gt;", ">"))[0]  # Slack sends ">" escaped.
+    lines = "\n".join(line for line in before.splitlines() if not line.lstrip().startswith(">"))
+    return " ".join(re.sub(r"```.*?(?:```|\Z)", " ", lines, flags=re.S).casefold().split())
+
+
 def _answer(payload: dict, heard: str, items: list) -> dict:
     """What this one message approves, worked out once before the first write. Every tool on the turn gets the same
     answer, so a write can't change what the rest of the message meant."""
@@ -1335,7 +1342,7 @@ def _read_answer(payload: dict, heard: str, items: list, saved: dict, room: Any 
         return hold("Nothing was written. They hadn't been sent that preview when they wrote this.", _question(picked, plan))
     if any(not _is_waiting(plan[n]) for n in left):
         return hold("Nothing was written. Part of that preview expired. Preview it again and ask the operator to approve the new one.", None)
-    text = " ".join(str(heard or "").casefold().split())
+    text = _typed(heard)  # A code in a quote is our own message pasted back, not them confirming.
     codes = [code for n in sorted(left) if (code := str(plan[n].get("confirm_code") or "").strip())
              and not re.search(rf"(?<!\w){re.escape(code.casefold())}(?!\w)", text)]
     if codes:  # Half of what they said yes to isn't what they said yes to.

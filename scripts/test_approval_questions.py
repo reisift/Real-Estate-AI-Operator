@@ -815,6 +815,22 @@ class ApprovalQuestions(unittest.TestCase):
                 self.assertNotEqual(codes["old"], codes["older"])
                 self.wrote(self.reply(words.replace("ONE", codes["old"]).replace("TWO", codes["older"]), OLD, OLDER), *expected)
 
+    def test_a_code_in_a_pasted_quote_deletes_nothing(self):
+        for source, direct in self.both_platforms():
+            for words, expected in (
+                ("> code CODE\nYes, delete the Old tag.", ()), ("> code CODE\nyea do that", ()), ("&gt; code CODE\nyea do that", ()),
+                ("yea do that\n>>> code CODE", ()), (">>> The Old tag\ncode CODE", ()), ("```\ncode CODE\n```\nyes", ()),
+                ("> Delete the Old tag in DataSift?\nYes, code CODE.", ("Old tag",)), ("> code CODE\nYes, code CODE.", ("Old tag",)),
+                ("yes, `CODE`", ("Old tag",)),
+            ):
+                with self.subTest(words, source=source, direct=direct):
+                    self.begin(direct)
+                    self.shown(OLD)
+                    code, = {e["confirm_code"] for e in self.entries()}
+                    self.wrote(self.reply(words.replace("CODE", code), OLD), *expected)
+                    if not expected:  # It's still waiting, and typing the code works.
+                        self.wrote(self.reply(f"Yes, code {code}.", OLD), "Old tag")
+
     def test_the_words_we_post_name_every_change(self):
         def entry(tool, **args):
             return {"tool": tool, "action": args["action"], "op": str(args), "size": 1, "labels": jobs._labels(args), "status": "previewed",
