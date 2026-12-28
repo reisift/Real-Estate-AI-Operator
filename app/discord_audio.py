@@ -30,6 +30,7 @@ class Sink(voice_recv.AudioSink):
         self.overrun = False
         self.last_packet = 0.0
         self.high_water = 0
+        self.heard = self.loudest = self.undecrypted = self.turns = 0
 
     def wants_opus(self):
         return False
@@ -41,6 +42,8 @@ class Sink(voice_recv.AudioSink):
             return
         if self.allowed_users is not None and str(uid) not in self.allowed_users:
             return
+        self.heard += 1
+        self.loudest = max(self.loudest, level(pcm))
         if self.overrun:
             # Some clients send silence continuously. Only an actual voice should
             # hold the overload fence; these discarded packets never reach Listener.
@@ -57,6 +60,11 @@ class Sink(voice_recv.AudioSink):
 
     def cleanup(self):
         self.overrun = True
+
+    def summary(self):
+        """Counts and loudness only, never words. Tells 'too quiet' from 'could not decrypt'."""
+        return (f"mic packets={self.heard} loudest={self.loudest} threshold={THRESHOLD} "
+                f"undecrypted={self.undecrypted} turns={self.turns}")
 
 
 class Playback(discord.AudioSource):
@@ -165,6 +173,8 @@ class Call:
         await asyncio.to_thread(rooms.speech_start, self.link, user, uid)
 
     async def _turn(self, user, uid, text):
+        if self.sink:
+            self.sink.turns += 1
         if time.monotonic() < self.expires and self._in_room() and self.sink and not self.sink.overrun:
             await asyncio.to_thread(self.dispatch, self.link, user, uid, text, self.fragments)
 
@@ -194,6 +204,8 @@ class Call:
         if self.hearing:
             self.hearing.cancel()
             await asyncio.gather(self.hearing, return_exceptions=True)
+        if self.sink:
+            print(f"[discord] {self.link['agent']} {self.sink.summary()}", flush=True)
         self.hearing = self.listener = self.sink = None
         self.fragments = {}
         self.talking.clear()

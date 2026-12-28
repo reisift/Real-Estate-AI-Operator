@@ -554,6 +554,8 @@ def _guard_opus() -> None:
 
                 packet.decrypted_data = conn.dave_session.decrypt(user_id, davey.MediaType.audio, data)
             except Exception as exc:
+                if hasattr(self.sink, "undecrypted"):
+                    self.sink.undecrypted += 1
                 if not getattr(_decode, "_dave_logged", False):
                     _decode._dave_logged = True  # type: ignore[attr-defined]
                     print(f"[discord] voice dave decrypt failed: {type(exc).__name__}: {exc}", flush=True)

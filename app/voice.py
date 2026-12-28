@@ -80,6 +80,8 @@ def _words(text: str) -> list[str]:
     if len(text) > 320 or re.search(r"""[`"“”‘<>]|(?<!\w)'|'(?!\w)|~~|\|\|""", text):
         return []
     text = re.sub(r"\ball right\b", "alright", text)
+    text = re.sub(r"\bim\b", "i'm", text)
+    text = re.sub(r"\b(?:vocie|vioce|voise|voic|voce)\b", "voice", text)
     text = re.sub(r"\b(?:all(?: five| 5)? of you|the (?:whole |entire )?team|you guys)\b", "everyone", text)
     text = re.sub(r"\b(?:can|could) we(?: please)?\b", "let's", text)
     text = re.sub(r"\b(?:can|could) i get you to\b", "please", text)

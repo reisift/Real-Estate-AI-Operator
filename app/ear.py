@@ -16,7 +16,9 @@ RATE = 48_000
 CHANNELS = 2
 WIDTH = 2
 BYTES_PER_SECOND = RATE * CHANNELS * WIDTH
-THRESHOLD = int(os.getenv("VOICE_RMS_THRESHOLD", "750"))
+# 750 left a normal voice on a quiet mic below the line, and nothing said so. Other people in the
+# room are already left out by speaker (discord_audio.Sink), not by loudness.
+THRESHOLD = int(os.getenv("VOICE_RMS_THRESHOLD", "400"))
 # A breath is not the end of a sentence. The full reply waits this long.
 TURN_SILENCE = 1.15
 # Prefer a pause after 20s. Split continuous speech well before Scribe's
@@ -79,7 +81,7 @@ class Ear:
         return pcm if not pcm or self._speech(level(pcm)) else bytes(len(pcm))
 
     def _speech(self, heard: float) -> bool:
-        line = max(self.threshold, self._noise * 3.0)
+        line = max(self.threshold, self._noise * 2.5)
         if heard >= line:
             return True
         self._noise = (self._noise * 0.92) + (heard * 0.08)

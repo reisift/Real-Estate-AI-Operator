@@ -94,6 +94,20 @@ class EarTests(unittest.TestCase):
         self.assertFalse(mic.mid_sentence())
         self.assertIsNone(mic.push(QUIET))
 
+    def test_a_normal_voice_on_a_quiet_mic_is_heard_and_room_noise_is_not(self):
+        # At 750 this speaker sat in the call and was never heard, with nothing in the log.
+        mic = ear.Ear(min_s=listening.ONSET)
+        for _ in range(100):
+            self.assertIsNone(mic.push(frame(40)))
+        for _ in range(25):
+            mic.push(frame(500))
+        self.assertGreaterEqual(mic.voiced_s, listening.ONSET)
+        self.assertEqual(mic.push(QUIET * 60).kind, "turn")
+        room = ear.Ear(min_s=listening.ONSET)
+        for _ in range(200):
+            self.assertIsNone(room.push(frame(250)))
+        self.assertEqual(room.voiced_s, 0)
+
     def test_live_contract_and_keyterms(self):
         params = parse_qs(urlsplit(scribe.URL).query)
         self.assertEqual(params["model_id"], ["scribe_v3_live"])
