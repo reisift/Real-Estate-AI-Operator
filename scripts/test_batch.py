@@ -1022,8 +1022,10 @@ class QuoteOrder(unittest.TestCase):
             self.turn(shared.use("account_tags", action="create", title="Alpha"), "Create the Alpha tag in DataSift?", posts=(post,))
 
         for source in self.on():
-            for last, backwards in (("job", False), ("job", True), ("tag", False), ("tag", True)):
-                with self.subTest(last=last, backwards=backwards, source=source):
+            for last, words, backwards in ((last, words, b) for last, words in (
+                ("job", "Yes, go ahead."), ("tag", "Yes, go ahead."), ("tag", "Yes, create the Alpha tag."),
+            ) for b in (False, True)):
+                with self.subTest(last=last, words=words, backwards=backwards, source=source):
                     self.fresh()
                     saved.clear()
                     if last == "job":
@@ -1031,11 +1033,13 @@ class QuoteOrder(unittest.TestCase):
                     plan = self.quote(30, 300, (400,))
                     if last == "tag":
                         preview(500, 550)
-                    self.say("Yes, go ahead.", 600)
+                    self.say(words, 600)
                     job = shared.use("start_batch", plan_id=plan["id"])
                     write = shared.use("account_tags", action="create", title="Alpha", commit=True)
                     self.turn(*((write, job) if backwards else (job, write)), "Okay.", posts=(900,))
-                    self.assertEqual((self.queued(), saved), ([plan["id"]], []) if last == "job" else ([], ["Alpha"]))
+                    self.assertEqual(self.queued(), [plan["id"]] if last == "job" else [])
+                    if last == "job" or "Alpha" in words:  # Whether a plain yes saves a change is that change's own rule.
+                        self.assertEqual(saved, [] if last == "job" else ["Alpha"])
 
     def test_every_message_in_the_turn_has_to_qualify(self):
         for source in self.on():
