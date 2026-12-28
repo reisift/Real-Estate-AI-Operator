@@ -15,7 +15,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from . import bus, chat, config, llm, rooms, scheduler, timings, work
+from . import batch, bus, chat, config, llm, rooms, scheduler, timings, work
 from .registry import Agent, load_agents
 from .runner import run_agent
 
@@ -180,7 +180,7 @@ def _voice_only(tx, row):
     reply = result.get("reply") or result["text"]
     if (data.get("resume") or result.get("files") or result.get("posts") or result.get("failed")
             or result.get("text_only") or reply.strip() != result["text"].strip() or result.get("sent")
-            or row["attempts"]):
+            or row["attempts"] or batch.quoting(tx, row)):
         return False
     return rooms.enqueue(tx, row, reply, only_if_unmirrored=True)
 
@@ -244,6 +244,8 @@ def deliver(task):
                 if not bus.owns(current, row, ("sending",)):
                     return False
                 current["result"].update(sent=index + 1, last_post=last)
+                if index < len(pieces):  # Someone can reply to any part of a long answer.
+                    current["result"].setdefault("post_ids", []).append(str(last))
                 current["claimed_at"] = bus._now()
                 tx.save(current)
     except Exception as exc:
@@ -263,6 +265,7 @@ def deliver(task):
             return False
         spoken = work.SPOKEN_FAILURE if result.get("text_only") else result.get("reply") or result["text"]
         rooms.enqueue(tx, current, spoken)
+        batch.delivered(tx, current)
         _finish_delivery(tx, current)
     return True
 

@@ -184,6 +184,12 @@ def _link_replies(data, payload):
         data["also_typed"] = True
 
 
+def _join(data, payload):
+    """Another message becomes part of this turn. Keep which one it was and what it replied to."""
+    data["text"] += "\n" + payload["text"]
+    data.setdefault("joined", []).append({k: payload.get(k) for k in ("first_message_id", "reply_ref")})
+
+
 def _reusable(child, keep):
     """Only complete, scope-independent datasets or their read-only controllers."""
     info = child["payload"]
@@ -272,7 +278,7 @@ def _extend(tx, row, payload, fingerprint, *, question):
             data["resume"] = True
             row.update(status="pending", priority=bus.LIVE, available_at=bus._now(), attempts=0)
     elif row["status"] == "pending" and not data.get("resume"):
-        data["text"] += "\n" + payload["text"]
+        _join(data, payload)
         data["objective"] = objectives.contract(data["text"])
     else:
         bus.insert_child(tx, row, {
@@ -381,6 +387,8 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                     continue
                 if (assignment and (row["payload"].get("assignment_ref") or add or needs_result)
                         and str(row["thread_id"]) != str(assignment["thread_id"])):
+                    continue
+                if batch.newly_answers(tx, payload, row["payload"]):
                     continue
                 if row["status"] in bus.OPEN and bool(voice) != bool(row["payload"].get("voice")):
                     _link_replies(row["payload"], payload)
@@ -491,7 +499,7 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             if (last["status"] == "pending" and last["target_agent"] == target
                     and last["task_type"] == task_type == "operator_message" and not last["payload"].get("resume")
                     and not bus.is_available(last["available_at"]) and not payload.get("direct_reply")):
-                last["payload"]["text"] += "\n" + text
+                _join(last["payload"], payload)
                 if last["payload"].get("assignment"):
                     last["payload"]["objective"] = objectives.contract(last["payload"]["text"])
                 last["payload"]["intents"].append(fingerprint)

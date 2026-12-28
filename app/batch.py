@@ -10,8 +10,9 @@ sizes each step from the shared timing ledger and the activity's rate capacity, 
 near the worker time limit and no model context ever holds the whole job.
 
 The approval covers the exact ids the plan listed, whatever its size. The whole message has to read
-as consent to the whole plan, and one message approves one plan. Each id is claimed before it runs,
-so a step that is replayed or delivered twice never does an item a second time.
+as consent to the whole plan, it has to be sent after the whole quote was posted, and one message
+approves one plan. Each id is claimed before it runs, so a step that is replayed or delivered twice
+never does an item a second time.
 """
 from __future__ import annotations
 
@@ -298,6 +299,81 @@ def _waiting(plan_id: str, payload: dict) -> list[dict]:
     return out
 
 
+def _shows(text: str, saved: dict, task_id: str) -> bool:
+    """This message puts the plan in front of them: its code, or its size in the answer that made the plan."""
+    if re.search(rf"(?<!\d){saved['code']}(?!\d)", text):
+        return True
+    total = saved["total"]
+    return bool(task_id) and saved.get("task") == task_id and bool(
+        re.search(rf"(?<![\d.,])(?:{total}|{total:,})(?![.,]?\d)", text))
+
+
+def quoting(tx, row: dict) -> bool:
+    """This answer quotes a plan, so it has to be posted in writing, even in a call."""
+    if not row["payload"].get("operator_id"):
+        return False
+    plans = [_read(tx, _plan_key(p[0]), lock=False) for p in _place(_read(tx, _place_key(row["payload"]), lock=False))["plans"]]
+    return any(isinstance(p, dict) and p["status"] == "proposed" and p.get("task") == str(row["id"]) for p in plans)
+
+
+def delivered(tx, row: dict) -> None:
+    """The whole answer is posted. Only now has the operator been shown the plans in it.
+    A pending, partial or failed post never gets here."""
+    result = row.get("result") or {}
+    here = {**row["payload"], "conversation_id": row.get("conversation_id") or ""}
+    posts = result.get("post_ids")
+    if not posts or not here.get("operator_id") or result.get("failed") or result.get("text_only"):
+        return
+    text = "\n".join(part for _, part in result.get("posts") or [("", result.get("text") or "")])
+    for plan_id, _ in _place(_read(tx, _place_key(here)))["plans"]:
+        saved = _read(tx, _plan_key(plan_id))
+        if (isinstance(saved, dict) and saved["status"] == "proposed" and saved["agent"] == row["target_agent"]
+                and not _origin_problem(saved, here) and _shows(text, saved, str(row["id"]))):
+            tx.put(_plan_key(plan_id), {**saved, "quotes": [*(saved.get("quotes") or []), posts][-KEEP:]})
+
+
+def _order(message: Any) -> tuple[int, ...]:
+    """Where a message comes in its channel: a Discord ID or a Slack timestamp. Empty when it isn't either."""
+    parts = str(message or "").split(".")
+    return tuple(int(part) for part in parts) if len(parts) < 3 and all(part.isdecimal() for part in parts) else ()
+
+
+def _sent_after(message: Any, post: Any) -> bool | None:
+    """The platform's own order. A reconnect can hand us an old message late, so our clock can't say.
+    None when the two can't be compared, like something said in a call."""
+    first, second = _order(post), _order(message)
+    return first < second if first and len(first) == len(second) else None
+
+
+def _quote_problem(saved: dict, payload: dict) -> str:
+    """Every message in this turn was written after this exact plan was fully posted, and isn't a reply to something else."""
+    quotes = saved.get("quotes") or []
+    if not quotes:
+        return ("Not approved: the quote for this plan never fully reached the operator. Nothing started. Size it again with "
+                "plan_batch, pass this plan's id as replaces, and show them how many and the code.")
+    again = f"Ask again about this plan with its size ({saved['total']:,}) and code {saved['code']}, and wait for a new message."
+    for message in [payload, *(payload.get("joined") or [])]:
+        ref = str(message.get("reply_ref") or "")
+        about = [posts for posts in quotes if ref in posts] if ref else quotes
+        if not about:
+            return f"Not approved: they replied to a different message, not to this plan's quote. Nothing started. {again}"
+        after = [_sent_after(message.get("first_message_id"), posts[-1]) for posts in about]
+        if not any(after):
+            return (f"Not approved: they sent that before this quote was fully posted. Nothing started. {again}" if False in after else
+                    f"Not approved: there's no telling if that came after the quote. Nothing started. They need to type it here. {again}")
+    return ""
+
+
+def newly_answers(tx, message: dict, earlier: dict) -> bool:
+    """The same words came too early to answer a quote that's waiting, and now they do answer it."""
+    for plan_id, _ in _place(_read(tx, _place_key(message), lock=False))["plans"]:
+        saved = _read(tx, _plan_key(plan_id), lock=False)
+        if (isinstance(saved, dict) and saved["status"] == "proposed" and saved.get("quotes")
+                and not _quote_problem(saved, message) and _quote_problem(saved, earlier)):
+            return True
+    return False
+
+
 def _withdraw(plan_id: str, agent: str, payload: dict) -> bool:
     """Take back this employee's own unanswered plan because the operator wants a different one."""
     dropped: list[int] = []
@@ -350,6 +426,7 @@ def propose(agent: str, activity_name: str, args: dict, *, limit: int | None, pa
     saved = {
         **sized, "id": plan_id, "agent": agent, "args": args, "found": found, "code": code,
         "status": "proposed", "created": time.time(), "turn": _turn(payload), **_origin(payload),
+        "task": str(payload.get("task_id") or ""), "quotes": [],  # the posts that showed it, filled in once they're up
         "selection": None if large else ids, "blocks": blocks,
         # With repeats in the listing, a step's place in the list isn't its place in the source.
         "in_order": len(ids) == len(listed), "head": head,
@@ -404,6 +481,8 @@ def approval_problem(heard: str, plan_id: str, payload: dict) -> str:
         return problem
     said = _decision(heard, saved)
     if said == "yes":
+        if problem := _quote_problem(saved, payload):
+            return problem
         others = _waiting(plan_id, payload)
         if others and not re.search(rf"(?<!\d){saved['code']}(?!\d)", str(heard)):
             listed = "; ".join(f"{p['total']:,} {p['label']}, code {p['code']}" for p in [saved, *others])
@@ -523,7 +602,7 @@ def start(agent: str, plan_id: str, payload: dict) -> dict:
             return problem, ""
         if current.get("turn") and current["turn"] == _turn(payload):
             return "The operator has to see the plan before approving it. Wait for their next message.", ""
-        if problem := _reply_problem(place, plan_id, payload):
+        if problem := _reply_problem(place, plan_id, payload) or _quote_problem(current, payload):
             return problem, ""
         if current.get("signature") and current["signature"] != fresh:
             return ("The items changed since you approved this plan. Nothing started. Size it again "
@@ -561,8 +640,8 @@ def start(agent: str, plan_id: str, payload: dict) -> dict:
     }
 
 
-def _read(tx, key: str) -> Any:
-    value = tx.get(key, lock=True)
+def _read(tx, key: str, *, lock: bool = True) -> Any:
+    value = tx.get(key, lock=lock)
     return json.loads(value) if isinstance(value, str) else value
 
 
