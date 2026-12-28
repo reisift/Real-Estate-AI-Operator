@@ -8,6 +8,7 @@ import csv
 import io
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -411,18 +412,21 @@ class BatchTests(unittest.TestCase):
 
     def test_a_used_reply_is_refused_at_the_start_itself(self):
         fake()
-        small, large = self.propose(limit=30), self.propose(limit=50)
-        self.assertTrue(batch.start("atlas", small["plan_id"], LATER)["ok"])
-        self.assertIn("another plan", batch.start("atlas", large["plan_id"], LATER)["error"])
+        small, large = plans = self.propose(limit=30), self.propose(limit=50)
+        self.assertIn("2 plans are waiting", batch.start("atlas", small["plan_id"], self.reply("yes"))["error"])
+        both = self.reply(" ".join(p["confirm_code"] for p in plans))
+        self.assertTrue(batch.start("atlas", small["plan_id"], both)["ok"])
+        self.assertIn("another plan", batch.start("atlas", large["plan_id"], both)["error"])
         self.assertEqual(self.queued(), [small["plan_id"]])
 
     def race(self, plans):
-        """Start every plan twice at once, all from the same message."""
+        """Start every plan twice at once, all from the same message. It has every code, so only the lock holds one back."""
         results, barrier = [], threading.Barrier(2 * len(plans))
+        said = self.reply(" ".join(p["confirm_code"] for p in plans))
 
         def go(plan):
             barrier.wait()
-            results.append(batch.start("atlas", plan["plan_id"], LATER)["ok"])
+            results.append(batch.start("atlas", plan["plan_id"], said)["ok"])
 
         threads = [threading.Thread(target=go, args=(p,)) for p in plans * 2]
         for t in threads:
@@ -1074,6 +1078,185 @@ class QuoteOrder(unittest.TestCase):
                     self.assertEqual(self.answer(large, "Yes, go ahead.", 550), [])  # Two are waiting.
                     self.assertEqual(self.answer(large, f"yes, code {large['code']}", at), [large["id"]] if good else [])
                     self.assertEqual(self.answer(small, f"yes, code {small['code']}", 700), [small["id"]])
+
+    # ── B03: a code counts only when they typed it ──
+
+    QUOTES = ("> {}", ">{}", "> **Earlier plan**, code {}", "&gt; {}", ">>> {}", ">>> Earlier plan\n{}", "```\n{}\n```", "```{}```")
+
+    def two(self):
+        """Two plans waiting, both asked about, with codes that can't be mistaken for each other."""
+        return self.quote(30, 100, (200,)), self.quote(5, 300, (400,))
+
+    def test_a_quoted_code_never_picks_a_plan(self):
+        for source in self.on():
+            for quote in self.QUOTES:
+                for context in ("moved on", "two waiting"):
+                    with self.subTest(quote, context=context, source=source):
+                        self.fresh()
+                        if context == "moved on":
+                            plans = (self.quote(30, 100, (200,)),)
+                            self.say("How do the filters work?", 300)
+                            self.turn("Would you like an example of the county filter?", posts=(400,))
+                        else:
+                            plans = self.two()
+                        codes = [p["code"] for p in plans]
+                        words = "Yea do that.\n" + "\n".join(quote.format(c) for c in codes) if ">>>" in quote else (
+                            "\n".join(quote.format(c) for c in codes) + "\nYea do that.")
+                        for n, plan in enumerate(plans):  # The model tries either one.
+                            self.assertEqual(self.answer(plan, words, 600 + n), [])
+                            here = {**bus._mem_tasks[-1]["payload"], "conversation_id": plan["conversation_id"], "text": words}
+                            self.assertFalse(batch.start("atlas", plan["id"], here)["ok"])  # Nor past the first check.
+                        self.assertEqual(self.queued(), [])
+                        picked = plans[0]
+                        self.assertEqual(self.answer(picked, f"Yes, code {picked['code']}", 1000), [picked["id"]])
+                        self.assertEqual(self.answer(picked, f"Yes, code {picked['code']}", 1100), [])
+
+    def test_a_code_they_typed_still_picks_its_own_plan(self):
+        for source in self.on():
+            for words in ("{mine}", "`{mine}`", "yes, code {mine}", "> code {other}\nyes, code {mine}", "> code {mine}\nyes, code {mine}",
+                          "yes, code {mine}\n>>> code {other}"):
+                for pick in (0, 1):
+                    with self.subTest(words, pick=pick, source=source):
+                        self.fresh()
+                        with patch.object(batch, "_code", side_effect=("004207", "620299")):
+                            plans = self.two()
+                        mine, other = plans[pick], plans[1 - pick]
+                        said = words.format(mine=mine["code"], other=other["code"])
+                        self.assertEqual(self.answer(other, said, 600), [])
+                        self.assertEqual(self.answer(mine, said, 700), [mine["id"]])
+
+    def test_a_quote_in_a_joined_message_never_picks_a_plan(self):
+        for source in self.on():
+            for first, second, good in (("> code {code}", "Yea do that.", False), ("Yea do that.", "> code {code}", False),
+                                        ("> the first one", "yes, code {code}", True)):
+                for pick in (0, 1):
+                    with self.subTest(first, second=second, pick=pick, source=source):
+                        self.fresh()
+                        plan = self.two()[pick]
+                        task, = self.say(first.format(code=plan["code"]), 600, delay=60)
+                        joined, = self.say(second.format(code=plan["code"]), 610, delay=60)
+                        self.assertEqual(joined["id"], task["id"])
+                        self.change(task, available_at=bus._now(-1))
+                        self.assertEqual(self.start(plan), [plan["id"]] if good else [])
+
+    def test_a_quote_never_hides_a_no_or_says_yes_for_them(self):
+        saved = {"code": "620299", "id": "abc123def0", "total": 30, "label": "property details", "agent": "atlas", "usage": 30}
+        for words, means in (
+            ("yes\n>>> actually\nno", "no"), ("yes\n```\nwait\n```", "no"), ("yes\n```\nonly 10\n```", "no"), ("> no\nyes", "yes"),
+            ("yes\n> wait", "yes"), ("> yes", ""), (">>> the plan\nyes", ""), ("```\nyes\n```", ""), ("> code 620299", ""), ("&gt; Run 5?\nyes", "yes"),
+        ):
+            with self.subTest(words):
+                self.assertEqual(batch._decision(words, saved), means)
+
+    def test_a_quoted_code_does_not_claim_a_yes_meant_for_something_else(self):
+        """The same reading decides whether this message is about the job at all, so it can't block a change either."""
+        for _ in self.on():
+            for words, claimed in (("> code {code}\nYea do that.", False), ("Yes, code {code}", True)):
+                with self.subTest(words):
+                    self.fresh()
+                    plan = self.quote(30, 100, (200,))
+                    self.say("Preview an Alpha tag.", 300)
+                    self.turn("Create the Alpha tag in DataSift?", posts=(400,))
+                    said = words.format(code=plan["code"])
+                    self.say(said, 600)
+                    here = {**bus._mem_tasks[-1]["payload"], "conversation_id": plan["conversation_id"]}
+                    self.assertIs(batch.answered(said, here), claimed)
+
+    # ── B04: what the question tells them to type works ──
+
+    def suggested(self, seen):
+        """The replies the posted text offers, word for word."""
+        found = re.search(r'type "([^"]+)" here or send code (\d+)\.$|send "([^"]+)"\.$', seen)
+        self.assertTrue(found, seen)
+        return [reply for reply in found.groups() if reply]
+
+    def test_every_reply_the_question_suggests_starts_that_plan(self):
+        for source in self.on():
+            for others in (0, 1, 2):
+                for which in range(1 if others else 2):
+                    with self.subTest(others=others, which=which, source=source):
+                        self.fresh()
+                        for n in range(others):
+                            self.quote(30 + n, 100 + 20 * n, (110 + 20 * n,))
+                        plan = self.quote(5, 300, (400,))
+                        seen = self.last()
+                        replies = self.suggested(seen)
+                        self.assertEqual(replies, [f"yes, code {plan['code']}"] if others else ["yes", plan["code"]])
+                        self.assertEqual("Another job is waiting too" in seen, bool(others))
+                        self.assertEqual(seen.count("?"), 1)
+                        if others:
+                            self.assertIn("To start this one (5 property details)", seen)
+                            self.assertEqual(self.answer(plan, "Yea do that.", 500), [])  # It says a yes alone won't do.
+                        if others or which:  # Nothing here is about real estate, and the reply still gets through.
+                            self.say("Yes.", 510)
+                            self.turn("Which one?", posts=(520,))
+                        self.assertEqual(self.answer(plan, replies[which], 600), [plan["id"]])
+
+    def test_two_employees_sizing_at_once_both_get_a_question_that_works(self):
+        """Neither plan was there when the other's answer was written. The wording is settled as each is posted."""
+        for source in self.on():
+            for pick in ("atlas", "roma"):
+                with self.subTest(pick, source=source):
+                    self.fresh()
+                    plan = self.held(5)
+                    with bus.transaction() as tx:
+                        row = next(t for t in bus._mem_tasks if t["status"] == "ready")
+                        self.assertTrue(row["result"]["text"].endswith(f'type "yes" here or send code {plan["code"]}.'))
+                        payload = {**tx.task(row["id"])["payload"], "conversation_id": row["conversation_id"]}
+                    out = batch.propose("roma", "test:item", {"query": {"county": "Pasco"}}, limit=30, payload=payload)
+                    theirs = state.get(f"batch:plan:{out['plan_id']}")
+                    self.post.side_effect = lambda *a, **kw: self.at(200)
+                    self.assertTrue(dispatcher.deliver(self.row(row)))
+                    seen = {"atlas": self.last()}
+                    roma = {**self.row(row), "target_agent": "roma", "payload": payload,
+                            "result": {"text": batch.ask(payload, out["question"]), "reply": batch.ask(payload, out["question"]), "post_ids": [self.at(210)]}}
+                    with bus.transaction() as tx:
+                        batch.settle(tx, roma)
+                        batch.posted(tx, roma, self.at(210))
+                        batch.delivered(tx, roma)
+                    seen["roma"] = roma["result"]["text"]
+                    mine = {"atlas": plan, "roma": theirs}[pick]
+                    said, = self.suggested(seen[pick])
+                    self.assertEqual(said, f"yes, code {mine['code']}")
+                    self.say(said, 600)
+                    here = {**bus._mem_tasks[-1]["payload"], "conversation_id": plan["conversation_id"]}
+                    self.assertEqual(batch.approval_problem(said, mine["id"], here), "")
+                    self.assertTrue(batch.start(pick, mine["id"], here)["ok"])
+                    self.assertEqual(self.queued(), [mine["id"]])
+
+    def held(self, n):
+        """A plan whose answer is written but not posted yet."""
+        self.say(f"Plan {n} property details in Citrus County.", 100)
+        self.turn(shared.use("plan_batch", activity="test:item", args={"query": {"county": "Citrus"}}, limit=n),
+                  f"Run {n} property details for up to {n} units of usage?", deliver=False)
+        return next(v for k, v in state._mem.items() if k.startswith("batch:plan:") and v["total"] == n)
+
+    def test_the_question_offers_a_plain_yes_again_once_the_other_plan_is_gone(self):
+        for source in self.on():
+            for how, gone in (("started", None), ("expired", {"created": 0}), ("canceled", {"status": "cancelled"})):
+                with self.subTest(how, source=source):
+                    self.fresh()
+                    first, plan = self.two()
+                    self.assertIn("Another job is waiting too", self.last())
+                    if gone:
+                        state.put(f"batch:plan:{first['id']}", {**state.get(f"batch:plan:{first['id']}"), **gone})
+                    else:
+                        self.assertEqual(self.answer(first, first["code"], 600), [first["id"]])
+                    self.say("What was the other one?", 1000)
+                    self.turn("Run 5 property details for up to 5 units of usage?", posts=(1010,))
+                    self.assertEqual(self.suggested(self.last()), ["yes", plan["code"]])
+                    self.assertEqual(self.answer(plan, "Yea do that.", 1020), [plan["id"]])
+
+    def test_the_app_asks_again_with_a_reply_that_works(self):
+        """A plain yes that came after something else is asked again. With two waiting, that question gives the code."""
+        for source in self.on():
+            with self.subTest(source=source):
+                self.fresh()
+                first, _ = self.two()
+                self.assertEqual(self.answer(first, "Yea do that.", 600), [])
+                said, = self.suggested(self.last())
+                self.assertEqual(said, f"yes, code {first['code']}")
+                self.assertEqual(self.answer(first, said, 1000), [first["id"]])
 
     def test_a_no_never_starts_it_and_a_late_cancel_still_cancels(self):
         for source in self.on():

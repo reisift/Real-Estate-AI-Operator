@@ -209,6 +209,7 @@ def deliver(task):
             # Queue, transfer and history commit together, even with competing workers.
             _finish_delivery(tx, row)
             return True
+        batch.settle(tx, row)
         row.update(status="sending", claimed_by=str(uuid.uuid4()), claimed_at=bus._now(), attempts=row["attempts"] + 1)
         tx.save(row)
     result = row["result"]

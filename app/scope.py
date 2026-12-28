@@ -116,6 +116,9 @@ _FOLLOWUP = re.compile(
     re.I,
 )
 
+# "Yes, code 620299" is what we tell them to send, so it's about our work whatever was said just before it.
+_CODE = re.compile(r"\bcode[\s:#]+(?=\w*\d)\w{4,}\b", re.I)
+
 _GLUE = frozenset(
     "i me my you your we our they them it its a an the and or but so if then "
     "to of for on in at with from by as is are was were be been being "
@@ -158,7 +161,7 @@ def question(text: str, prior: str = "", *, active: bool = False) -> str:
         return ""
     if _OUT.search(_MARKET_WEATHER.sub(" ", said)):
         return STEER
-    if in_scope(said) or _glue_only(said):
+    if in_scope(said) or _glue_only(said) or _CODE.search(said):
         return ""
     if active and _IMPERATIVE.search(said):
         return ""
