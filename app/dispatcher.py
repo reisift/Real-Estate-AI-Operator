@@ -249,6 +249,8 @@ def deliver(task):
                 if not bus.owns(current, row, ("sending",)):
                     return False
                 current["result"].update(sent=index + 1, last_post=last)
+                if index < len(pieces):  # Someone can reply to any part of a long answer.
+                    current["result"].setdefault("post_ids", []).append(str(last))
                 current["claimed_at"] = bus._now()
                 tx.save(current)
     except Exception as exc:

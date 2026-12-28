@@ -282,6 +282,12 @@ def _link_replies(data, payload):
         data["also_typed"] = True
 
 
+def _join(data, payload):
+    """Another message becomes part of this turn. Keep when it was sent and what it replied to."""
+    data["text"] += "\n" + payload["text"]
+    data.setdefault("joined", []).append({k: payload.get(k) for k in ("first_message_id", "reply_ref", "arrived")})
+
+
 def _reusable(child, keep):
     """Only complete, scope-independent datasets or their read-only controllers."""
     info = child["payload"]
@@ -370,7 +376,7 @@ def _extend(tx, row, payload, fingerprint, *, question):
             data["resume"] = True
             row.update(status="pending", priority=bus.LIVE, available_at=bus._now(), attempts=0)
     elif row["status"] == "pending" and not data.get("resume"):
-        data["text"] += "\n" + payload["text"]
+        _join(data, payload)
         data["objective"] = objectives.contract(data["text"])
     else:
         bus.insert_child(tx, row, {
@@ -400,9 +406,8 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             if not rooms.valid(tx, voice, operator, channel):
                 return None
             voice = payload["voice"] = {k: v for k, v in voice.items() if k != "listener"}
-        asked = jobs.take_question(tx, {"conversation_id": scope, "operator_id": operator}, str(payload.get("reply_ref") or ""),
-                                   str(message_id or ""))
         payload["arrived"] = time.time()
+        asked = jobs.take_question(tx, {"conversation_id": scope, "operator_id": operator}, payload)
         if asked and not voice:  # Account changes take a typed yes. We can't tell how much of a call was heard.
             payload["answering"] = asked
         key = f"practice:{voice['session']}:{operator}" if voice else f"practice:text:{scope}"
@@ -497,6 +502,8 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             for row in _unanswered(tx, scope, voice, opened, history, payload.get("practice_id")):
                 if row["target_agent"] != target or fingerprint not in row["payload"].get("intents", []):
                     continue
+                if payload.get("answering"):
+                    continue  # The same words, but this time they answer a question we've posted.
                 if (assignment and (row["payload"].get("assignment_ref") or add or needs_result)
                         and str(row["thread_id"]) != str(assignment["thread_id"])):
                     continue
@@ -606,10 +613,11 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             last = opened[0]
             if (last["status"] == "pending" and last["target_agent"] == target
                     and last["task_type"] == task_type == "operator_message" and not last["payload"].get("resume")
-                    and not bus.is_available(last["available_at"]) and not payload.get("direct_reply")):
-                last["payload"]["text"] += "\n" + text
-                if asked:  # Posted between the two, so the first half can't have been answering it.
-                    last["payload"].pop("answering", None)
+                    and not bus.is_available(last["available_at"]) and not payload.get("direct_reply")
+                    and not payload.get("answering")  # An answer is its own turn, and so is a message that isn't part of it.
+                    and not (last["payload"].get("answering") and (
+                        ref or jobs.sent_before(message_id, last["payload"].get("first_message_id"))))):
+                _join(last["payload"], payload)
                 if last["payload"].get("assignment"):
                     last["payload"]["objective"] = objectives.contract(last["payload"]["text"])
                 last["payload"]["intents"].append(fingerprint)

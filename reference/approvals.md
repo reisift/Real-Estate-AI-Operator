@@ -20,7 +20,13 @@ Every write and every paid pull needs the operator's yes. This page says what co
 
 **It counts only once it's posted.** The question opens when the whole message has gone out. A post that's waiting, failed or cut off opens nothing, and a preview that never arrived has to be previewed again.
 
-**It gets one answer, from the person who was asked.** Their next message closes it, whatever it says. So does another answer posted after it, a newer preview, or a cancel. A yes sent before the question was posted doesn't answer it, even if it arrives late. Replying to an older message answers the question in that message, if its changes are still waiting. In a call the question is also posted in text, and the yes has to be typed.
+**It gets one answer, from the person who was asked.** Their next message closes it, whatever it says. So does another answer posted after it, a newer preview, or a cancel. In a call the question is also posted in text, and the yes has to be typed.
+
+**It can't reach a change they weren't talking about.** This covers a plain yes, a name and a code.
+
+- **Late:** Discord and Slack number messages in order. A reply numbered before the preview or question approves nothing, even if it reaches us later.
+- **Replying to a message:** the reply is about the changes in that message. If one it asked about was replaced or canceled, nothing is saved, and the app asks about what's waiting now. "Yes, create the tag" on an old Alpha preview never creates the newer Delta tag. If the change is still waiting, the old question still works.
+- **The newer question stays open.** An old reply doesn't use it up, and a good reply that's already in the queue still counts.
 
 **A choice isn't a yes/no question.** "Do you mean the Alpha tag, the Alpha list, or both?" needs a full yes with a name, like "Yes, save the Alpha tag." A plain "yes" saves nothing. "The tag" saves nothing either: the agent asks "Create just the Alpha tag in DataSift?", and a plain yes answers that. "Yes, save both." works when those two are all that's waiting.
 

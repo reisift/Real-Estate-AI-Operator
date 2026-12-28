@@ -25,6 +25,7 @@ QUINN = Room("agent", "quinn", ("quinn",))
 TAG = ("account_tags", {"action": "create", "title": "Alpha"})
 LIST = ("account_lists", {"action": "create", "title": "Alpha"})
 BRAVO = ("account_lists", {"action": "create", "title": "Bravo"})
+DELTA = ("account_tags", {"action": "create", "title": "Delta"})
 OLD = ("account_tags", {"action": "delete", "tag": "Old"})
 OLDER = ("account_tags", {"action": "delete", "tag": "Older"})
 WROTE = {"Alpha tag": ("POST", "tag", "Alpha"), "Alpha list": ("POST", "list", "Alpha"), "Bravo list": ("POST", "list", "Bravo"),
@@ -34,14 +35,17 @@ ASSENT = ("yea do that", "Yes.", "Go for it.", "yup sounds good", "Yes, save the
 
 
 class ApprovalQuestions(unittest.TestCase):
-    setup_replay, send, row, change, claim, handle, say, answer, analyzed = (
+    setup_replay, row, change, claim, handle, say, answer, analyzed = (
         getattr(test_handoffs.Handoffs, name) for name in (
-            "setup_replay", "send", "row", "change", "claim", "handle", "say", "answer", "analyzed"))
+            "setup_replay", "row", "change", "claim", "handle", "say", "answer", "analyzed"))
+    source = "discord"
+
+    def send(self, text, **how):
+        return test_handoffs.Handoffs.send(self, text, **{"source": self.source, **how})
 
     def setUp(self):
         test_handoffs.Handoffs.setUp(self)
         self.sent, self.posts = [], itertools.count(1)
-        self.post.side_effect = lambda *a, **kw: f"m{next(self.posts)}"
         self.enterContext(patch("datasift_account.Account._index", side_effect=lambda kind: [
             {"title": t, "uuid": u} for t, u in IDS.items()] if kind == "tag" else []))
         self.enterContext(patch("datasift_account.Account.lists", return_value=[]))
@@ -58,6 +62,7 @@ class ApprovalQuestions(unittest.TestCase):
     def begin(self, direct=True):
         self.channel = f"{int(self.channel) + 1:018d}"
         self.sent.clear()
+        self.post.side_effect = lambda *a, **kw: f"m{next(self.posts)}"
         bus._mem_tasks.clear()  # Every case is its own conversation.
         self.room = QUINN if direct else PRIVATE
         if direct:
@@ -322,6 +327,183 @@ class ApprovalQuestions(unittest.TestCase):
                for n in (1, 1, 2)]
         self.assertEqual(ops[0], ops[1])
         self.assertNotEqual(ops[1], ops[2])
+
+    # ── H13: which change a reply is about, and whether they'd seen it ───────
+    def at(self, n):
+        """A message ID the way the platform numbers them."""
+        return str(500000000000000000 + n) if self.source == "discord" else f"1798400000.{n:06d}"
+
+    def numbered(self, *order):
+        """Our messages get these places in the channel, in turn."""
+        places = iter(order)
+        self.post.side_effect = lambda *a, **kw: self.at(next(places))
+
+    def both_platforms(self):
+        for source, direct in itertools.product(("discord", "slack"), (True, False)):
+            with patch.object(type(self), "source", source), patch.object(config, "CHAT_PLATFORM", source):
+                yield source, direct
+
+    def replaced(self, direct, first=TAG, then=DELTA, **kw):
+        """The first preview posts at 500. They change their mind, and the new one posts at 700."""
+        self.begin(direct)
+        self.numbered(500, 700, 900, 1100, 1300, 1500)
+        self.shown(first, **kw)
+        self.say("Quinn, preview the other one instead", self.room)
+        self.shown(then, **kw)
+
+    def test_a_reply_never_reaches_a_change_they_had_not_seen(self):
+        for source, direct in self.both_platforms():
+            for ask, words, sent in itertools.product(((), None) if source == "discord" else ((),), ("yea do that", "Yes, create the tag.", "Yes, create the Delta tag.", "Yes, create the Alpha tag."), (400, 650)):
+                with self.subTest(words, sent=sent, source=source, direct=direct, ask=ask):
+                    self.replaced(direct, ask=ask)
+                    self.wrote(self.reply(words, TAG, DELTA, uid=self.at(sent)))
+                    self.assertTrue(self.last().endswith("Create the Delta tag in DataSift?"), self.last())
+                    self.wrote(self.reply("yup sounds good", TAG, DELTA, uid=self.at(1000)), "Delta tag")
+
+    def test_a_late_reply_to_the_first_preview_saves_nothing(self):
+        for source, direct in self.both_platforms():
+            for ask, words in itertools.product(((), None) if source == "discord" else ((),), ("yea do that", "Yes, create the tag.", "Yes, create the Alpha tag.")):
+                with self.subTest(words, source=source, direct=direct, ask=ask):
+                    self.begin(direct)
+                    self.numbered(500, 700, 900)
+                    self.shown(TAG, ask=ask)
+                    self.wrote(self.reply(words, TAG, uid=self.at(400)))
+                    self.wrote(self.reply("Yes, create the tag.", TAG, uid=self.at(800)), "Alpha tag")  # They've seen it by now.
+
+    def test_replying_to_a_replaced_preview_does_not_approve_the_new_one(self):
+        for direct, ask, words in itertools.product((True, False), ((), None), ("yea do that", "Yes, create the tag.", "Yes, create the Delta tag.", "Yes, create the Alpha tag.")):
+            with self.subTest(words, direct=direct, ask=ask):
+                self.replaced(direct, ask=ask)
+                self.wrote(self.reply(words, DELTA, TAG, uid=self.at(800), reply_ref=self.at(500)))
+                self.assertTrue(self.last().endswith("Create the Delta tag in DataSift?"), self.last())
+                self.wrote(self.reply("Yes, create the tag.", DELTA, uid=self.at(1000), reply_ref=self.at(900)), "Delta tag")
+            with self.subTest("the agent only tries the old one", words=words, direct=direct, ask=ask):
+                self.replaced(direct, ask=ask)
+                self.wrote(self.reply(words, TAG, uid=self.at(800), reply_ref=self.at(500)))
+                self.assertTrue(self.last().endswith("Create the Delta tag in DataSift?"), self.last())
+        for direct, ref in itertools.product((True, False), (700, None)):
+            with self.subTest("on time", direct=direct, ref=ref):
+                self.replaced(direct)
+                self.wrote(self.reply("Yes, create the tag.", DELTA, TAG, uid=self.at(800), reply_ref=ref and self.at(ref)), "Delta tag")
+
+    def test_a_no_to_an_old_preview_is_not_asked_about_again(self):
+        self.replaced(True)
+        self.wrote(self.reply("No, leave it alone.", DELTA, TAG, uid=self.at(800), reply_ref=self.at(500)))
+        self.assertEqual(self.last(), "Okay.")
+
+    def test_replying_to_a_canceled_preview_or_to_no_preview_saves_nothing(self):
+        for direct, words in itertools.product((True, False), ("yea do that", "Yes, create the tag.", "Yes, create the Alpha tag.")):
+            with self.subTest("canceled", words=words, direct=direct):
+                self.begin(direct)
+                self.numbered(500, 700, 900, 1100, 1300, 1500)
+                self.shown(TAG)
+                self.say("Quinn, cancel all tasks", self.room)
+                self.answer("quinn", "Canceled.")
+                self.wrote(self.reply(f"Quinn, {words}", TAG, uid=self.at(800), reply_ref=self.at(500)))
+                self.say("Quinn, preview the Delta tag", self.room)
+                self.shown(DELTA)
+                self.wrote(self.reply(words, TAG, DELTA, uid=self.at(1200), reply_ref=self.at(500)))
+                self.assertTrue(self.last().endswith("Create the Delta tag in DataSift?"), self.last())
+                self.wrote(self.reply("Go for it.", TAG, DELTA, uid=self.at(1400)), "Delta tag")
+            with self.subTest("an unrelated answer", words=words, direct=direct):
+                self.begin(direct)
+                self.numbered(500, 700, 900, 1100)
+                self.shown(TAG)
+                self.say("Quinn, what is a tag for?", self.room)
+                self.quinn("It groups records.")
+                self.wrote(self.reply(words, TAG, uid=self.at(800), reply_ref=self.at(700)))
+                self.assertTrue(self.last().endswith("Create the Alpha tag in DataSift?"), self.last())
+                self.wrote(self.reply("Go for it.", TAG, uid=self.at(1000)), "Alpha tag")
+
+    def test_an_old_question_still_works_while_its_change_is_waiting(self):
+        for direct in (True, False):
+            with self.subTest(direct=direct):
+                self.begin(direct)
+                self.numbered(500, 700, 900, 1100, 1300)
+                self.shown(TAG, LIST, BRAVO, ask=lambda: {"changes": [self.op("account_tags", "Alpha")]})
+                self.say("Quinn, ask me about the Bravo list", self.room)
+                self.quinn(lambda: use("ask_approval", changes=[self.op("account_lists", "Bravo")]), "Sure.")
+                # Both replies are in before Quinn gets to either. The old one doesn't use up the new question.
+                self.send("yea do that", channel=self.channel, room=self.room, uid=self.at(800), reply_ref=self.at(500))
+                self.send("yea do that", channel=self.channel, room=self.room, uid=self.at(820))
+                self.quinn(self.writes(TAG, LIST, BRAVO), "Okay.")
+                self.wrote(self.sent, "Alpha tag")
+                self.quinn(self.writes(TAG, LIST, BRAVO), "Okay.")
+                self.wrote(self.sent, "Alpha tag", "Bravo list")
+            with self.subTest("names something that message didn't show", direct=direct):
+                self.begin(direct)
+                self.numbered(500, 700, 900, 1100, 1300)
+                self.shown(TAG, LIST, BRAVO)
+                self.say("Quinn, ask me about the Bravo list", self.room)
+                self.quinn(lambda: use("ask_approval", changes=[self.op("account_lists", "Bravo")]), "Sure.")
+                self.wrote(self.reply("Yes, create the Alpha tag.", TAG, LIST, BRAVO, uid=self.at(800), reply_ref=self.at(700)))
+                self.assertTrue(self.last().endswith("Create just the Alpha tag in DataSift?"), self.last())
+                self.wrote(self.reply("yea do that", TAG, LIST, BRAVO, uid=self.at(1000)), "Alpha tag")
+
+    def test_an_old_reply_and_a_good_one_in_the_queue_together(self):
+        for direct, words, good_first, delay in itertools.product((True, False), ("yea do that", "Yes, create the tag."), (True, False), (0, 60)):
+            for how in ("late", "a reply to the old one"):
+                with self.subTest(how, words=words, good_first=good_first, delay=delay, direct=direct):
+                    self.replaced(direct)
+                    old = {"uid": self.at(650)} if how == "late" else {"uid": self.at(790), "reply_ref": self.at(500)}
+                    for message in ({"uid": self.at(800)}, old) if good_first else (old, {"uid": self.at(800)}):
+                        self.send(words, channel=self.channel, room=self.room, delay=delay, **message)
+                    turns = [r for r in bus._mem_tasks if r["status"] == "pending"]
+                    for row in turns:
+                        self.change(row, available_at=bus._now(-1))
+                    for _ in turns:
+                        row = self.quinn(self.writes(TAG, DELTA), "Okay.", deliver=False)
+                        dispatcher.deliver(row)  # It can wait for the other one to be answered.
+                    for row in turns:
+                        if self.row(row)["status"] != "done":
+                            self.change(row, available_at=bus._now(-1))
+                            self.assertTrue(dispatcher.deliver(self.row(row)))
+                    self.wrote(self.sent, "Delta tag")
+
+    def test_two_messages_in_one_turn_both_have_to_qualify(self):
+        self.begin()
+        self.numbered(500, 700, 900)
+        self.shown(TAG, ask=None)
+        self.send("yes", channel=self.channel, room=self.room, uid=self.at(400), delay=60)
+        task, = self.send("the Alpha tag", channel=self.channel, room=self.room, uid=self.at(600), delay=60)
+        self.assertEqual(task["payload"]["text"], "yes\nthe Alpha tag")
+        self.change(task, available_at=bus._now(-1))
+        self.quinn(self.writes(TAG), "Okay.")
+        self.assertEqual(self.sent, [])
+        self.wrote(self.reply("yea do that", TAG, uid=self.at(800)), "Alpha tag")
+
+    def test_a_code_does_not_carry_an_old_reply_to_a_new_preview(self):
+        for source, direct in self.both_platforms():
+            for how in ("late", "a reply to the old one", "on time") if source == "discord" else ("late", "on time"):
+                with self.subTest(how, source=source, direct=direct):
+                    self.replaced(direct, first=OLD, then=OLD)  # The same delete, previewed twice. Its code is the same.
+                    code, = {e["confirm_code"] for e in self.entries()}
+                    message = {"late": {"uid": self.at(650)}, "on time": {"uid": self.at(800)},
+                               "a reply to the old one": {"uid": self.at(800), "reply_ref": self.at(500)}}[how]
+                    self.wrote(self.reply(f"Yes, code {code}.", OLD, **message), *(("Old tag",) if how == "on time" else ()))
+                    if how != "on time":
+                        self.assertIn(f"code {code}", self.last())
+                        self.wrote(self.reply(f"Yes, delete the Old tag, code {code}.", OLD, uid=self.at(1000)), "Old tag")
+
+    def test_any_part_of_a_long_preview_can_be_replied_to(self):
+        line = "Here's what I'd do. " + "The Alpha tag goes on every record we pull. " * 60
+        for direct, (part, sent, expected) in itertools.product((True, False), ((500, 600, ("Alpha tag",)), (501, 600, ("Alpha tag",)), (None, 501, ("Alpha tag",)), (None, 500, ()))):
+            with self.subTest(part=part, sent=sent, direct=direct):
+                self.begin(direct)
+                self.numbered(500, 502, 700, 900)
+                self.shown(TAG, line=line)
+                part = {500: 500, 501: 502}.get(part)
+                sent = {500: 501, 501: 503}.get(sent, sent)  # 501 is after the first part and before the question.
+                self.wrote(self.reply("yea do that", TAG, uid=self.at(sent), reply_ref=part and self.at(part)), *expected)
+
+    def test_only_ids_from_the_same_platform_are_compared(self):
+        for first, second, before in (
+            ("500000000000000400", "500000000000000500", True), ("500000000000000500", "500000000000000400", False), ("99", "100", True),
+            ("1798400000.000400", "1798400000.000500", True), ("1798400001.000100", "1798400000.000500", False),
+            ("1798400000.000400", "500000000000000500", False), ("m1", "m2", False), ("", "100", False), (None, "100", False), ("5", "5", False),
+        ):
+            with self.subTest(first=first, second=second):
+                self.assertEqual(jobs.sent_before(first, second), before)
 
     def test_another_answer_posted_after_it_closes_it(self):
         self.begin()

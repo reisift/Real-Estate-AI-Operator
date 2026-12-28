@@ -1092,10 +1092,12 @@ def delivered(tx, row: dict) -> None:
     items = tx.get(key, lock=True)
     if not isinstance(items, list):
         return
+    posts = result.get("post_ids") or [str(result["last_post"])] if result.get("last_post") else []
     turns, changed = _family(tx, row["id"]), False
     for item in items:
         if isinstance(item, dict) and item.get("turn_id") in turns and not item.get("shown"):
             item["shown"] = changed = time.time()
+            item["posts"] = posts
     if changed:
         tx.put(key, items)
     question = result.get("question")
@@ -1103,7 +1105,7 @@ def delivered(tx, row: dict) -> None:
     if not question or not result.get("last_post") or _positions(question, plan) is None:
         return  # A newer preview replaced it while it was waiting to post.
     question = {**question, "agent": row["target_agent"], "operator_id": str(scope["operator_id"]),
-                "turn": str(row["id"]), "message": str(result["last_post"])}
+                "turn": str(row["id"]), "posts": posts, "shown": time.time()}
     key = _question_scope(scope)
     saved = tx.get(key, lock=True)
     saved = dict(saved) if isinstance(saved, dict) else {}
@@ -1111,27 +1113,69 @@ def delivered(tx, row: dict) -> None:
     tx.put(key, saved)
 
 
-def _sent_before(message: str, question: str) -> bool:
-    """Both platforms number messages in order. A reconnect can hand us an old one late."""
-    ids = [tuple(int(part) for part in m.split(".")) if m.replace(".", "", 1).isdigit() else () for m in (message, question)]
-    return all(ids) and ids[0] < ids[1]
+def _order(message: Any) -> tuple[int, ...]:
+    """Where a message comes in its channel: a Discord ID or a Slack timestamp. Empty when it isn't either."""
+    parts = str(message or "").split(".")
+    return tuple(int(part) for part in parts) if len(parts) < 3 and all(part.isdecimal() for part in parts) else ()
 
 
-def take_question(tx, payload: dict, reply_ref: str = "", message_id: str = "") -> dict | None:
+def sent_before(message: Any, other: Any) -> bool:
+    """The platform's own order. A reconnect can hand us an old message late, so our clock can't say."""
+    first, second = _order(message), _order(other)
+    return bool(first) and len(first) == len(second) and first < second
+
+
+def _had_seen(message: dict, posted: dict) -> bool:
+    """Whether they wrote this after that preview or question was fully posted."""
+    shown, posts = posted.get("shown"), posted.get("posts") or [""]
+    return bool(shown) and shown <= message.get("arrived", shown) and not sent_before(message.get("first_message_id"), posts[-1])
+
+
+def _messages(payload: dict) -> list[dict]:
+    """The messages this turn is made of. Two sent close together become one turn, and every one of them has to qualify."""
+    return [payload, *(payload.get("joined") or [])]
+
+
+def _question_in(saved: dict, message: str) -> dict | None:
+    return next((q for q in reversed(saved.get("posted") or []) if message in q["posts"]), None)
+
+
+def take_question(tx, payload: dict, message: dict) -> dict | None:
     """The question this message answers, fixed when it arrives. A question gets one answer: whatever they say next
-    closes it. Replying to a certain message picks the question in that message, or none."""
+    closes it. Replying to a certain message picks the question in that message, or none. A message that was sent before
+    the open question, or is a reply to something else, leaves it open."""
     key = _question_scope(payload)
     saved = tx.get(key, lock=True)
     if not isinstance(saved, dict):
         return None
-    question = saved.get("open")
-    if question and _sent_before(message_id, str(question.get("message") or "")):
-        return None
-    if question:
+    waiting, ref = saved.get("open"), str(message.get("reply_ref") or "")
+    question = _question_in(saved, ref) if ref else waiting if waiting and _had_seen(message, waiting) else None
+    if question and question == waiting:
         tx.put(key, {**saved, "open": None})
-    if reply_ref:
-        question = next((q for q in reversed(saved.get("posted") or []) if q.get("message") == str(reply_ref)), None)
-    return question if question and question.get("operator_id") == str(payload.get("operator_id") or "") else None
+    return question if question and question["operator_id"] == str(payload.get("operator_id") or "") else None
+
+
+def _replied_to(payload: dict, items: list, plan: list[dict], saved: dict) -> set[int] | None:
+    """The changes in the message they replied to, by their exact IDs. None when they didn't reply to one. Empty when it
+    showed no change, or any change it asked about was replaced, canceled or moved since."""
+    op_id = str(payload.get("operator_id") or "")
+    where = {item.get("op"): n for n, item in enumerate(plan) if _status(item) in _LIVE}
+    found = None
+    for ref in filter(None, (str(m.get("reply_ref") or "") for m in _messages(payload))):
+        question = _question_in(saved, ref)
+        shown = [i["op"] for i in items if isinstance(i, dict) and i.get("operator_id") == op_id and ref in (i.get("posts") or ())]
+        about = question["ops"] if question and question["operator_id"] == op_id else shown
+        if not about or any(op not in where for op in about):
+            return set()
+        these = {where[op] for op in (*about, *shown) if op in where}
+        found = these if found is None else found & these
+    return found
+
+
+def _looks_back(payload: dict, items: list) -> bool:
+    """This turn could be about something older than what's waiting now."""
+    plan = _shown_plan(items, str(payload.get("operator_id") or ""), _turn_id(payload))
+    return any(m.get("reply_ref") or any(_is_waiting(i) and not _had_seen(m, i) for i in plan) for m in _messages(payload))
 
 
 def _entry(items: list, tool_name: str, fp: str, op_id: str) -> dict | None:
@@ -1158,6 +1202,8 @@ def check_write_approval(payload: dict, heard: str, tool_name: str, args: dict, 
         return "The operator asked not to save or write. Preview only."
     turn = _turn_id(payload)
     if not match or (turn and match.get("turn_id") == turn):
+        if _looks_back(payload, items) and (why := _answer(payload, heard, items).get("why")):
+            return why  # They answered an old message, and the agent tried what that one said.
         return "No matching preview from an earlier turn. Preview first, then commit after the operator approves."
     if match.get("expires_at") is not None and float(match["expires_at"]) < time.time():
         return "That preview expired. Preview it again and ask the operator to approve the new one."
@@ -1181,7 +1227,7 @@ def _answer(payload: dict, heard: str, items: list) -> dict:
         answers = dict(saved.get("answers") or {})
         if turn and (answers.get(turn) or {}).get("said") == said:
             return saved, answers[turn]
-        answer = {"said": said, **_read_answer(payload, heard, items)}
+        answer = {"said": said, **_read_answer(payload, heard, items, saved)}
         if turn:
             answers.pop(turn, None)
             saved["answers"] = {**dict(list(answers.items())[-_KEPT:]), turn: answer}
@@ -1190,7 +1236,7 @@ def _answer(payload: dict, heard: str, items: list) -> dict:
     return state.update(_question_scope(payload), _once)
 
 
-def _read_answer(payload: dict, heard: str, items: list) -> dict:
+def _read_answer(payload: dict, heard: str, items: list, saved: dict) -> dict:
     """{"ops": the exact changes approved}, or {"why": what to tell the agent, "ask": the question to post}."""
     plan = _shown_plan(items, str(payload.get("operator_id") or ""), _turn_id(payload))
     question = payload.get("answering")
@@ -1208,8 +1254,19 @@ def _read_answer(payload: dict, heard: str, items: list) -> dict:
         return {"why": why + added, "ask": ask}
 
     # What's still open: the choice or the changes we last asked about, else everything that's waiting.
-    again = {k: question[k] for k in ("kind", "ops", "text")} if choosing else _question(asked or set(range(len(plan))), plan)
-    picked = _whole_yes(heard, plan, asked, choosing=choosing)
+    waiting = saved.get("open")
+    if waiting and (waiting["agent"] != payload.get("owner", waiting["agent"]) or _positions(waiting, plan) is None):
+        waiting = None
+    reask = question if choosing else waiting if asked is None else None
+    again = {k: reask[k] for k in ("kind", "ops", "text")} if reask else _question(asked or set(range(len(plan))), plan)
+    refused = _NOT_YES.search(batch._HARMLESS.sub(" ", " ".join(str(heard or "").replace("’", "'").casefold().split())))
+    picked = _whole_yes(heard, plan, asked, choosing=choosing) if plan else None
+    about = _replied_to(payload, items, plan, saved)
+    if about is not None and not about:
+        return hold("Nothing was written. They replied to an older message, and what it asked about was replaced, canceled or isn't a "
+                    "change that's waiting. Tell them that in a few words. Don't apply their reply to anything newer.", None if refused else again)
+    if about is not None and isinstance(picked, set) and not picked <= about:
+        return hold("Nothing was written. They named a change that isn't in the message they replied to.", _question(picked, plan))
     if isinstance(picked, _Unclear):
         text, postable = _which_one(picked, plan)
         ops = [plan[n]["op"] for n in sorted(set().union(*picked.choices))]
@@ -1223,7 +1280,6 @@ def _read_answer(payload: dict, heard: str, items: list) -> dict:
                     + ("you had asked which one they want." if choosing else
                        "no question about saving this was the last thing they were sent. Answer whatever they did agree to."), again)
     if picked is None:
-        refused = _NOT_YES.search(batch._HARMLESS.sub(" ", " ".join(str(heard or "").replace("’", "'").casefold().split())))
         return hold("The operator's reply is not a plain yes to this exact change. Nothing was written. If they changed "
                     "something, preview the new version. If they named a different action, a different kind of thing, a type and a "
                     "name that don't go together, a rename the other way round, a code for something else, or a different number of "
@@ -1231,7 +1287,7 @@ def _read_answer(payload: dict, heard: str, items: list) -> dict:
                     "ask_approval with just that one. Either way, wait for a later message that only says yes to it.",
                     None if refused else again)
     left = {n for n in picked if _status(plan[n]) == "previewed"}
-    if any(not plan[n].get("shown") or plan[n]["shown"] > payload.get("arrived", plan[n]["shown"]) for n in left):
+    if any(not _had_seen(message, plan[n]) for message in _messages(payload) for n in left):
         return hold("Nothing was written. They hadn't been sent that preview when they wrote this.", _question(picked, plan))
     if any(not _is_waiting(plan[n]) for n in left):
         return hold("Nothing was written. Part of that preview expired. Preview it again and ask the operator to approve the new one.", None)
