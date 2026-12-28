@@ -11,7 +11,7 @@ import time
 import uuid
 from dataclasses import replace
 
-from . import batch, bus, config, datasets, jobs, objectives, privacy, rate_queue, rooms
+from . import batch, bus, config, datasets, jobs, objectives, privacy, quotes, rate_queue, rooms
 from .channels import named_members
 from .scope import neighborhood_search
 from .talk import conversation_mode
@@ -284,7 +284,7 @@ def _link_replies(data, payload):
 
 def _join(data, payload):
     """Another message becomes part of this turn. Keep when it was sent and what it replied to."""
-    data["text"] += "\n" + payload["text"]
+    data["text"] = quotes.closed(data["text"]) + "\n" + payload["text"]
     data.setdefault("joined", []).append({k: payload.get(k) for k in ("first_message_id", "reply_ref", "arrived")})
 
 
@@ -427,13 +427,19 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
         home = room.members
         if task_type == "operator_message" and not voice and (guests := _guests(rows, room)):
             room = replace(room, members=home + guests)
-            called = payload["called"] = named_members(room, text)
+            called = payload["called"] = named_members(room, quotes.own_words(text) or text)
         opened = [r for r in rows if r["status"] in bus.OPEN]
         history = [r for r in rows if r["status"] == "done"]
         relevant = [r for r in rows if r["task_type"] == "operator_message" and r["target_agent"] in room.members]
         recent = max(relevant, key=lambda r: bus.timestamp(r["created_at"]), default=None)
         target = called[0] if called else payload.get("speaker") or room.lead
-        line = words(text, target)
+        # What the message asks for. When a quote only shows which question they mean, their own words say the rest:
+        # "Create the Alpha tag?" quoted above a yes isn't a new request to create one.
+        said = quotes.own_words(text)
+        if (said == text.strip() or voice or task_type != "operator_message"
+                or not jobs.about_waiting(tx, {"conversation_id": scope, "operator_id": operator}, text, asked)):
+            said = text
+        line = words(said, target)
         active = [r for r in opened if r["payload"].get("assignment") and r["target_agent"] in room.members
                   and r["status"] != "sending" and not (r.get("result") or {}).get("sent")]
         ref = str(payload.get("reply_ref") or "")
@@ -446,7 +452,7 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                 # "Wake County" answers our own clarification. Apply the held request only there.
                 ref = chosen["payload"]["first_message_id"]
                 target = chosen["target_agent"]
-                text = payload["text"] = recent["payload"]["text"]
+                text = said = payload["text"] = recent["payload"]["text"]
                 line = words(text, target)
         helper = _ADD.search(line)
         add = bool(helper and helper[1] in config.DISCORD_AGENTS)
@@ -454,10 +460,10 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
         replay, rerun = bool(_REPLAY.fullmatch(line)), bool(_AGAIN.fullmatch(line))
         status = not replay and bool(_WINDOW.fullmatch(line) or _STATUS.fullmatch(line) or active and _PROGRESS.search(line))
         correction = not (feedback or status) and bool(_CORRECT.search(line) or line.endswith(" instead"))
-        question = bool(_QUESTION.search(line) or text.endswith("?") or status)
-        goal = objectives.contract(text)
-        action = (bool(_ACTION.search(text)) or neighborhood_search(text) or bool(goal["required_data"])) and not (
-            _DISCUSS.search(text) or status or feedback or objectives.held(text)
+        question = bool(_QUESTION.search(line) or said.endswith("?") or status)
+        goal = objectives.contract(said)
+        action = (bool(_ACTION.search(said)) or neighborhood_search(said) or bool(goal["required_data"])) and not (
+            _DISCUSS.search(said) or status or feedback or objectives.held(said)
         )
         # A guest keeps the thread they were handed. New work in the channel is still its owner's.
         visiting = bool(recent and recent["target_agent"] not in home)
@@ -465,12 +471,12 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                 not action or correction or not visiting and (add or question)):
             target = recent["target_agent"]
         if (task_type == "operator_message" and not called and not payload.get("speaker") and recent
-                and recent["target_agent"] != target and _APPROVES.search(text) and len(line.split()) <= 15
+                and recent["target_agent"] != target and _APPROVES.search(said) and len(line.split()) <= 15
                 and recent["target_agent"] in jobs.awaiting_yes(
                     tx, {"conversation_id": scope, "operator_id": operator})):
             target = recent["target_agent"]
         if (task_type == "operator_message" and asked and not called and not payload.get("speaker")
-                and asked["agent"] in room.members and _APPROVES.search(text) and len(line.split()) <= 15):
+                and asked["agent"] in room.members and _APPROVES.search(said) and len(line.split()) <= 15):
             target = asked["agent"]  # A yes goes to whoever asked, even when they reply to an older message.
         if (replay or rerun) and not called and not payload.get("speaker"):
             last = next((r for r in history if r["target_agent"] in room.members

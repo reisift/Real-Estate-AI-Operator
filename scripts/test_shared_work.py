@@ -636,6 +636,16 @@ class Replay:
             turn(text, n, use("account_tags", **delete, commit=True, confirm=code), "Okay.")
             self.assertEqual(sent, wrote)
 
+        # An example in a code block is nobody's yes. Their own words under the quoted question are, and they go to who asked.
+        turn("Preview the Bravo tag.", 900, use("account_tags", **{**create, "title": "Bravo"}), use("ask_approval"), "Here it is.")
+        turn("```\nYes, create the Bravo tag.\n```", 1000, use("account_tags", **{**create, "title": "Bravo"}, commit=True), "Okay.")
+        self.assertEqual(sent, ["POST", "DELETE"])
+        task, = self.send("> Create the Bravo tag in DataSift?\nYea do that.", room=quinn, uid=at(1100))
+        self.assertEqual((task["target_agent"], task["payload"]["assignment"]), ("quinn", False))
+        self.complete.side_effect = [response(use("account_tags", **{**create, "title": "Bravo"}, commit=True)), response("Done.")]
+        posted(self.handle("quinn"), 1150)
+        self.assertEqual(sent, ["POST", "DELETE", "POST"])
+
     def test_same_clock_tick_preserves_intake_and_reverse_delivery_order(self):
         with patch.object(bus, "_now", return_value=bus._now(-1)):
             report, = self.send("Pull the Wake County sales.")

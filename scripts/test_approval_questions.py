@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 import test_handoffs  # noqa: E402 — the module, so its own tests don't run again here
 
-from app import bus, chat, config, dispatcher, hello, jobs, rooms, runner, scheduler, skills, state  # noqa: E402
+from app import bus, chat, config, dispatcher, hello, jobs, quotes, rooms, runner, scheduler, skills, state  # noqa: E402
 from app.channels import Room  # noqa: E402
 from test_shared_work import PRIVATE, response, use  # noqa: E402
 
@@ -830,6 +830,113 @@ class ApprovalQuestions(unittest.TestCase):
                     self.wrote(self.reply(words.replace("CODE", code), OLD), *expected)
                     if not expected:  # It's still waiting, and typing the code works.
                         self.wrote(self.reply(f"Yes, code {code}.", OLD), "Old tag")
+
+    # ── H16, H17: what they quoted isn't what they said ──────────────────────
+    def test_an_example_in_a_quote_approves_nothing(self):
+        yes = "Yes, create the Alpha tag."
+        for source, direct in self.both_platforms():
+            for words in (
+                f"```\n{yes}\n```", f"```\n{yes}", f"```{yes}```", f"```text\n{yes}\n```\n", f"please\n```\n{yes}\n```", f"`{yes}`",
+                f"> {yes}", f"&gt; {yes}", f">>> Suggested reply\n{yes}", f"&gt;&gt;&gt; Suggested reply\n{yes}", f"> ```\n> {yes}\n> ```",
+                "the Alpha tag\n```\nyes\n```", "the Alpha tag\n>>> yes", "create\n> the Alpha tag\n`yes`",
+            ):
+                with self.subTest(words, source=source, direct=direct):
+                    self.begin(direct)
+                    self.shown(TAG)
+                    self.wrote(self.reply(words, TAG))
+                    self.wrote(self.reply(f"Quinn, {yes}", TAG), "Alpha tag")  # It was still waiting for their own yes.
+
+    def test_their_own_yes_beside_a_quote_saves_once(self):
+        for source, direct in self.both_platforms():
+            for words in (
+                "> Create the Alpha tag?\nYea do that.", "&gt; Create the Alpha tag in DataSift?\nYea do that.",
+                "> Here's what I'd do.\n> Create the Alpha tag in DataSift?\nyup sounds good", "Yes.\n> Create the Alpha tag in DataSift?",
+                "Yea do that.\n>>> Create the Alpha tag in DataSift?", "```\nCreate the Alpha tag\n```\nYes.",
+                "> ```\n> Create the Alpha tag\n> ```\nYes.", "```\n>>> the Alpha tag\n```\nGo for it.",
+                "> Create the Alpha tag?\nYes, create the `Alpha` tag.", "> Quinn: Create the Alpha tag in DataSift?\nYes, create the Alpha tag.",
+            ):
+                with self.subTest(words, source=source, direct=direct):
+                    self.begin(direct)
+                    self.shown(TAG)
+                    self.wrote(self.reply(words, TAG), "Alpha tag")
+                    self.wrote(self.reply(words, TAG))  # One question, one answer.
+
+    def test_a_quote_adds_nothing_to_what_they_said(self):
+        plan = (TAG, LIST, BRAVO)
+        for source, direct in self.both_platforms():
+            for words, *expected in (
+                ("> Yes, save the Bravo list.\nYes, save the Alpha tag.", "Alpha tag"), ("```\nthe Bravo list\n```\nYes, save the Alpha list.", "Alpha list"),
+                ("Yes, save the Alpha tag.\n>>> and the Alpha list\nand the Bravo list", "Alpha tag"),
+                ("> the Alpha tag\nYes, save Alpha.",), ("Yes, save Alpha.\n```\nthe Alpha tag\n```",),  # Still the tag or the list.
+                ("```\nno, wait\n```\nYes, save the Alpha tag.",), ("Yes, save the Alpha tag.\n>>> The Alpha tag\nno, not yet",),  # Maybe theirs.
+            ):
+                with self.subTest(words, source=source, direct=direct):
+                    self.begin(direct)
+                    self.shown(*plan)
+                    self.wrote(self.reply(words, *plan), *expected)
+
+    def test_a_quote_ends_with_the_message_it_is_in(self):
+        for source, direct in self.both_platforms():
+            for first, second, *expected in (
+                (">>> Create the Alpha tag in DataSift?", "Yea do that.", "Alpha tag"), ("&gt;&gt;&gt; Here's what I'd do.\nCreate the Alpha tag", "Yes.", "Alpha tag"),
+                ("```\nCreate the Alpha tag", "Yes.", "Alpha tag"), ("```\nYes, create the Alpha tag.", "thanks"), (">>> Reply\nYes, create the Alpha tag.", "thanks"),
+                (">>> Create the Alpha tag\nno, hold off", "Yes."), ("Yes.", "```\nno, hold off"),
+            ):
+                with self.subTest(first, second=second, source=source, direct=direct):
+                    self.begin(direct)
+                    self.shown(TAG)
+                    for text in (first, second):
+                        task, = self.send(text, channel=self.channel, room=self.room, delay=60)
+                    self.assertEqual(len(task["payload"]["joined"]), 1)
+                    self.change(task, available_at=bus._now(-1))
+                    if task["target_agent"] == "quinn":
+                        self.quinn(self.writes(TAG), "Okay.")
+                    self.wrote(self.sent, *expected)
+
+    def test_a_reply_under_a_quoted_question_goes_where_it_would_without_the_quote(self):
+        for words in ("Yea do that.", "No, wait.", "What's a tag for?", "Yes, but name it Delta", "Atlas, yes", "Quinn, yes",
+                      "Atlas, what's on our sales board?", "Pull the sales board"):
+            for quote in ("", "> Create the Alpha tag in DataSift?\n", "```\nCreate the Alpha tag in DataSift?\n```\n"):
+                with self.subTest(words, quote=quote):
+                    self.begin(False)
+                    self.shown(TAG)
+                    task = self.say(quote + words, PRIVATE)
+                    if not quote:
+                        bare = task
+                    self.assertEqual((task["target_agent"], task["payload"]["assignment"]), (bare["target_agent"], bare["payload"]["assignment"]))
+        with self.subTest("a request in a quote that isn't about the question"):
+            self.begin(False)
+            self.shown(TAG)
+            self.assertEqual(self.say("> Pull the sales board\nCan you do this one?", PRIVATE)["target_agent"], "atlas")
+
+    def test_quoting_a_question_does_not_bring_it_back(self):
+        words = "> Create the Alpha tag in DataSift?\nYea do that."
+        for source, direct in self.both_platforms():
+            with self.subTest("canceled", source=source, direct=direct):
+                self.begin(direct)
+                self.shown(TAG)
+                self.say("Quinn, cancel all tasks", self.room)
+                self.answer("quinn", "Canceled.")
+                self.wrote(self.reply(words, TAG))
+            with self.subTest("they talked about something else", source=source, direct=direct):
+                self.begin(direct)
+                self.shown(TAG)
+                self.say("Quinn, what is a tag for?", self.room)
+                self.quinn("It groups records. Want an example?")
+                self.wrote(self.reply(words, TAG))
+            with self.subTest("a newer question", source=source, direct=direct):
+                self.replaced(direct)
+                self.wrote(self.reply("> Create the Alpha tag in DataSift?\nYes, create the Alpha tag.", TAG, DELTA, uid=self.at(800)))
+
+    def test_what_counts_as_their_own_words(self):
+        for text, own in (
+            ("yes", "yes"), ("a\n> b\nc", "a\nc"), ("&gt; b\nc", "c"), (" > b\nc", "c"), ("a\n>>> b\nc", "a"), ("a ```b``` c", "a   c"),
+            ("a\n```\nb\n```\nc", "a\nc"), ("a\n```\nb", "a"), ("```\n>>> b\n```\nc", "c"), ("> ```\n> b\n> ```\nc", "c"),
+            ("> ```\nb", ""), ("> ```\n```b```", ""), ("> ```\n```\nb\n```\nc", ""), ("> ```\n```\n> ```\n```b```", ""), ("say `b`", "say `b`"), ("5 > 3", "5 > 3"), ("", ""), (None, ""),
+        ):
+            with self.subTest(text):
+                self.assertEqual(quotes.own_words(text), own)
+                self.assertEqual(quotes.own_words(quotes.closed(text or "") + "\nyes").splitlines()[-1:], ["yes"])
 
     def test_the_words_we_post_name_every_change(self):
         def entry(tool, **args):

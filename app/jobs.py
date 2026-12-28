@@ -10,7 +10,7 @@ from typing import Any
 
 from clients import address_match
 
-from . import batch, config, privacy, skills, state, usage
+from . import batch, config, privacy, quotes, skills, state, usage
 from .registry import Agent, load_agents
 
 from datasift_account import plan_digest, write_plans  # noqa: E402 — skills puts clients/ on sys.path
@@ -602,10 +602,13 @@ def _whole_yes(heard: str, plan: list[dict], about: set[int] | None = None, *, c
 
     `about` is what the question they're answering covers. "Yea do that" means exactly those items, and nothing
     without one. `choosing` means the question was which of them, so only an answer that says which, or all, counts."""
-    lines = [line for line in str(heard or "").splitlines() if not line.lstrip().startswith(">")]
-    text = " ".join(" ".join(lines).replace("`", " ").replace("’", "'").casefold().split())
-    if _NOT_YES.search(batch._HARMLESS.sub(" ", text)):
+    def plain(said: str) -> str:
+        return " ".join(said.replace("`", " ").replace("’", "'").casefold().split())
+
+    if _NOT_YES.search(batch._HARMLESS.sub(" ", plain(quotes.doubts(heard)))):
         return None
+    own = quotes.own_words(heard)
+    text = plain(own)
     actions = {w for item in plan for w in re.split(r"[-_ ]", str(item.get("action") or "").casefold())}
     verb = rf"(?:i |let's )?(?:{'|'.join([_SAVE, *sorted(_ASKS, key=len, reverse=True)])}) (?:just |only )?"
     # A preview saved before we kept what it does fits no verb but "save", and no "from" or "to".
@@ -684,6 +687,11 @@ def _whole_yes(heard: str, plan: list[dict], about: set[int] | None = None, *, c
 
     # The longest wording wins, so "save this change" never stops at "save this".
     compiled = [(re.compile(rf"(?:{wording})(?!\w)"), *rest) for wording, *rest in rules]
+    if "`" in own:  # "Save the `Alpha` tag" is theirs. A yes that's all in backticks is an example.
+        outside = plain(quotes.unmarked(own)) + " "
+        agrees = (m for wording, says, *_ in compiled if says and (m := wording.search(outside)))
+        if not re.search(rf"(?<!\w){verb}", outside) and all(outside[:m.start()][-1:].isalnum() for m in agrees):
+            return None
     gap = batch._GAP.match(text)
     at, agreed = gap.end(), False
     parts: list[_Described] = []
@@ -1151,6 +1159,16 @@ def sent_before(message: Any, other: Any) -> bool:
     return bool(first) and len(first) == len(second) and first < second
 
 
+def about_waiting(tx, payload: dict, text: str, question: dict | None) -> bool:
+    """A message with a quote in it is about a change that's waiting: they quoted the question, or their own words
+    are a yes the way the write will read it. This only picks who answers. The write checks everything again."""
+    if question and quotes.repeats(text, question["text"]):
+        return True
+    items = tx.get(_preview_scope(payload))
+    plan = _shown_plan(items if isinstance(items, list) else [], str(payload.get("operator_id") or ""))
+    return bool(plan) and _whole_yes(text, plan, _positions(question, plan)) is not None
+
+
 def _had_seen(message: dict, posted: dict) -> bool:
     """Whether they wrote this after that preview or question was fully posted."""
     shown, posts = posted.get("shown"), posted.get("posts") or [""]
@@ -1253,13 +1271,6 @@ def check_write_approval(payload: dict, heard: str, tool_name: str, args: dict, 
     return ""
 
 
-def _typed(heard: Any) -> str:
-    """Their message without anything pasted in as a quote: ">" lines, all that follows ">>>", and code blocks."""
-    before = re.split(r"(?m)^\s*>>>", str(heard or "").replace("&gt;", ">"))[0]  # Slack sends ">" escaped.
-    lines = "\n".join(line for line in before.splitlines() if not line.lstrip().startswith(">"))
-    return " ".join(re.sub(r"```.*?(?:```|\Z)", " ", lines, flags=re.S).casefold().split())
-
-
 def _answer(payload: dict, heard: str, items: list) -> dict:
     """What this one message approves, worked out once before the first write. Every tool on the turn gets the same
     answer, so a write can't change what the rest of the message meant."""
@@ -1342,7 +1353,7 @@ def _read_answer(payload: dict, heard: str, items: list, saved: dict, room: Any 
         return hold("Nothing was written. They hadn't been sent that preview when they wrote this.", _question(picked, plan))
     if any(not _is_waiting(plan[n]) for n in left):
         return hold("Nothing was written. Part of that preview expired. Preview it again and ask the operator to approve the new one.", None)
-    text = _typed(heard)  # A code in a quote is our own message pasted back, not them confirming.
+    text = quotes.own_words(heard).casefold()  # A code in a quote is our own message pasted back, not them confirming.
     codes = [code for n in sorted(left) if (code := str(plan[n].get("confirm_code") or "").strip())
              and not re.search(rf"(?<!\w){re.escape(code.casefold())}(?!\w)", text)]
     if codes:  # Half of what they said yes to isn't what they said yes to.

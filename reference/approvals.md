@@ -37,6 +37,8 @@ Every write and every paid pull needs the operator's yes. This page says what co
 - **Number:** "both" with three waiting saves nothing.
 - **Name:** with a tag Alpha and a list Alpha waiting, "save Alpha" saves nothing, not even other things named with it.
 
+**What they quote isn't what they say.** A line starting with `>`, everything after `>>>`, and a code block are someone repeating words. So is a yes that's all in single backticks. None of those can supply a yes, a name or a code. Their own words around the quote still count: "Yea do that." under a quoted question answers it, and goes to whoever asked. A "no" after `>>>` or in a code block still holds the save, because it may be theirs. The one place that reads this is `app/quotes.py`; new approval code should use it too.
+
 **A code belongs to one change.** With a delete and a new list waiting, "Yes, code 4f2a1c" deletes and doesn't create the list. "Yes, create the list, code 4f2a1c" saves nothing, because the code is for the other one. "Yes, save both" without the code also saves nothing, not even the list. "Yes, save both, code 4f2a1c" does both.
 
 The reply is read once, before the first write, and every write on that turn gets that answer. When a reply isn't clear, nothing is saved, the preview keeps waiting, and the app posts the question that's still open.
