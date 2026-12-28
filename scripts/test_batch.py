@@ -1144,6 +1144,7 @@ class QuoteOrder(unittest.TestCase):
         for words, means in (
             ("yes\n>>> actually\nno", "no"), ("yes\n```\nwait\n```", "no"), ("yes\n```\nonly 10\n```", "no"), ("> no\nyes", "yes"),
             ("yes\n> wait", "yes"), ("> yes", ""), (">>> the plan\nyes", ""), ("```\nyes\n```", ""), ("> code 620299", ""), ("&gt; Run 5?\nyes", "yes"),
+            ("`yes`", ""), ("`yes, go ahead`", ""), ("`620299`", "yes"), ("yes `620299`", "yes"), ("> ```\nyes", ""),
         ):
             with self.subTest(words):
                 self.assertEqual(batch._decision(words, saved), means)
@@ -1161,6 +1162,95 @@ class QuoteOrder(unittest.TestCase):
                     self.say(said, 600)
                     here = {**bus._mem_tasks[-1]["payload"], "conversation_id": plan["conversation_id"]}
                     self.assertIs(batch.answered(said, here), claimed)
+
+    # ── B05: a quote of another plan can't move a yes to this one ──
+
+    def test_a_yes_under_a_replaced_quote_asks_about_the_new_one(self):
+        for source in self.on():
+            for words in ("> {line}\nYea do that.", "&gt; {line}\nYea do that.", "{whole}\nYea do that.", "```\n{line}\n```\nYes.", "```\n{text}\n```\nYes.",
+                          "Yes, go ahead.\n> {line}", "Go for it.\n>>> {text}", "> Atlas: {line}\nYes.", "> **{line}**\nyes", "> Run 5\nYes.",
+                          "> code {code}\nYea do that.", "> {line}\n> {now}\nYes."):
+                for tries in (True, False):
+                    with self.subTest(words, tries=tries, source=source):
+                        self.fresh()
+                        small = self.quote(5, 100, (200,))
+                        text = self.last()
+                        large = self.quote(30, 400, (500,), replaces=small["id"])
+                        said = words.format(line=text.splitlines()[0], whole="".join(f"> {x}\n" for x in text.splitlines()).rstrip(), text=text,
+                                            code=small["code"], now=self.last().splitlines()[0])
+                        self.say(said, 600)
+                        if tries:
+                            self.assertEqual(self.start(large), [])
+                            self.assertIn("What's waiting now is 30 property details", self.told())
+                            here = {**bus._mem_tasks[-1]["payload"], "conversation_id": large["conversation_id"], "text": said}
+                            self.assertFalse(batch.start("atlas", large["id"], here)["ok"])  # Nor past the first check.
+                        else:
+                            self.turn("Okay.", posts=(900,))
+                        self.assertEqual(self.queued(), [])
+                        self.assertTrue(self.last().startswith("Okay.\n\nRun 30 property details"), self.last())
+                        self.assertEqual(self.last().count("?"), 1)
+                        self.assertEqual(self.answer(large, "Yea do that.", 1000), [large["id"]])
+                        self.assertEqual(self.answer(large, "Yea do that.", 1100), [])
+
+    def test_a_yes_under_a_question_about_something_else_does_not_bring_the_job_up(self):
+        for source in self.on():
+            with self.subTest(source=source):
+                self.fresh()
+                self.quote(5, 100, (200,))
+                self.say("> Create the Alpha tag in DataSift?\nYea do that.", 600)
+                self.turn("Saved the Alpha tag.", posts=(900,))
+                self.assertEqual(self.last(), "Saved the Alpha tag.")
+                self.assertEqual(self.queued(), [])
+
+    def test_a_yes_under_the_current_quote_still_starts_it_once(self):
+        for source in self.on():
+            for words in ("> {line}\nYea do that.", "&gt; {line}\nYea do that.", "{whole}\nYea do that.", "```\n{text}\n```\nYes.", "> {old}\nYes, code {code}",
+                          "> {old}\nYes, run 30.", "> the plan\nyes", "Yea do that."):
+                with self.subTest(words, source=source):
+                    self.fresh()
+                    small = self.quote(5, 100, (200,))
+                    old = self.last().splitlines()[0]
+                    large = self.quote(30, 400, (500,), replaces=small["id"])
+                    text = self.last()
+                    said = words.format(line=text.splitlines()[0], whole="".join(f"> {x}\n" for x in text.splitlines()).rstrip(), text=text, code=large["code"], old=old)
+                    self.assertEqual(self.answer(large, said, 600), [large["id"]])
+                    self.assertEqual(self.answer(large, said, 1000), [])
+
+    def test_the_same_amount_somewhere_else_is_another_plan(self):
+        """Both say "Run 5 property details". Only the search and the code tell them apart."""
+        for source in self.on():
+            for how, quoted, words, good in (
+                ("replaced", "line", "Yes.", False), ("replaced", "old", "Yes.", False), ("replaced", "new", "Yes.", True), ("replaced", "old", "Yes, run 5.", False),
+                ("replaced", "old", "Yes, code {code}", True), ("replaced", "line", "Yes, code {code}", True), ("started", "old", "Yes.", False), ("started", "new", "Yes.", True),
+                ("two waiting", "new", "Yes.", False), ("two waiting", "old", "Yes, code {code}", True),
+            ):
+                with self.subTest(how, quoted=quoted, words=words, source=source):
+                    self.fresh()
+                    first = self.quote(5, 100, (200,))
+                    old = self.last()
+                    if how == "started":
+                        self.assertEqual(self.answer(first, "Yes.", 250), [first["id"]])
+                    self.say("Plan 5 property details in Pasco County.", 1000)
+                    self.turn(shared.use("plan_batch", activity="test:item", args={"query": {"county": "Pasco"}}, limit=5, replaces=first["id"] if how == "replaced" else ""),
+                              "Run 5 property details for up to 5 units of usage?", posts=(1100,))
+                    new = self.last()
+                    self.assertEqual(old.splitlines()[0], new.splitlines()[0])
+                    second = next(p for k, p in state._mem.items() if k.startswith("batch:plan:") and ":ids:" not in k and p["id"] != first["id"])
+                    quote = {"line": new.splitlines()[0], "old": old, "new": new}[quoted]
+                    said = "".join(f"> {x}\n" for x in quote.splitlines()) + words.format(code=second["code"])
+                    before = len(self.queued())
+                    self.say(said, 1200)
+                    self.start(second, posts=(1300,))
+                    self.assertEqual(self.queued()[before:], [second["id"]] if good else [])
+
+    def test_replying_to_the_question_settles_words_two_plans_share(self):
+        for _ in self.on("discord"):
+            for quoted, good in (("Run 5 property details", True), ("Run 7 property details", False)):
+                with self.subTest(quoted):
+                    self.fresh()
+                    first = self.quote(5, 100, (200,))
+                    second = self.quote(5, 400, (500,), replaces=first["id"])
+                    self.assertEqual(self.answer(second, f"> {quoted}\nYes.", 600, ref=500), [second["id"]] if good else [])
 
     # ── B04: what the question tells them to type works ──
 

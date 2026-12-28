@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import bus, state, timings
+from . import bus, quotes, state, timings
 
 # Each step aims to finish in this many seconds, far under the 15-minute worker limit.
 CHUNK_SECONDS = max(30, int(os.environ.get("BATCH_CHUNK_SECONDS", "240")))
@@ -284,11 +284,12 @@ def _place_key(payload: dict) -> str:
 
 def _place(old: Any) -> dict:
     """The place's plans waiting for an answer, which plan each message already started or has to be asked about
-    again, and the latest messages there as [id, whether that's only the latest one we knew of]."""
+    again, what was posted to ask about each plan, and the latest messages there as [id, whether that's only the latest one we knew of]."""
     old, now = old if isinstance(old, dict) else {}, time.time()
     recent = {name: {turn: r for turn, r in (old.get(name) or {}).items() if now - r[1] <= 2 * PLAN_TTL}
               for name in ("replies", "asks")}
     return {"plans": [p for p in old.get("plans") or [] if now - p[1] <= PLAN_TTL][-KEEP:], **recent,
+            "said": [s for s in old.get("said") or [] if now - s["at"] <= 2 * PLAN_TTL][-KEEP:],
             "seen": (old.get("seen") or [])[-KEEP:]}
 
 
@@ -400,7 +401,13 @@ def ask(payload: dict, text: str) -> str:
     if len(asked) == 1:
         saved, rest = asked[0]
         return f"{rest.rstrip().rstrip('*_`').rstrip()}\n\n{saved['confirm']}".strip()
-    again = _place(state.get(_place_key(payload)))["asks"].get(_turn(payload))
+    place = _here_now(payload, state.get)
+    again = place["asks"].get(_turn(payload))
+    # They quoted a question about a long job. The agent didn't try to start one, and their yes still needs the right question.
+    if not again and any(not quotes.mismatch(f"> {line}", s["text"]) for line in quotes.cited(payload.get("text")) for s in place["said"]):
+        held = [p for p in plans if p["agent"] == payload.get("owner", p["agent"]) and p["turn"] != _turn(payload) and _other_quote(p, payload, place)
+                and _decision(payload["text"], p, [s["text"] for s in place["said"]]) == "yes"]
+        again = [held[0]["id"]] if len(held) == 1 else None
     saved = next((p for p in plans if again and p["id"] == again[0]), None)
     if saved and _before(f"{plain}\n\n{saved['confirm']}", saved, saved["confirm"]) is not None:
         return f"{text.rstrip()}\n\n{saved['confirm']}"
@@ -458,11 +465,13 @@ def delivered(tx, row: dict) -> None:
     if not posts or not here.get("operator_id") or result.get("failed") or result.get("text_only"):
         return
     text = "\n".join(part for _, part in result.get("posts") or [("", result.get("text") or "")])
-    _read(tx, _place_key(here))  # Every change to a plan here takes this lock first.
+    place = _place(_read(tx, _place_key(here)))  # Every change to a plan here takes this lock first.
     for saved in _open_plans(here, lambda key: _read(tx, key)):
         asked = _asks(text, saved)
         if asked and saved["agent"] == row["target_agent"] and _before(text, saved, asked) is not None:
             tx.put(_plan_key(saved["id"]), {**saved, "quotes": [*(saved.get("quotes") or []), posts][-KEEP:]})
+            place["said"].append({"plan": saved["id"], "total": saved["total"], "text": text, "at": time.time()})
+            tx.put(_place_key(here), place)
 
 
 def _order(message: Any) -> tuple[int, ...]:
@@ -485,21 +494,42 @@ def _moved_on(posts: list, message: Any, place: dict, turn: set[str]) -> bool:
                for other, late in place["seen"] if late or other not in turn)
 
 
+def _other_quote(saved: dict, payload: dict, place: dict) -> bool:
+    """They pasted something above their yes, and it isn't this plan's question, or it reads the same as another plan's.
+    Typing this plan's code picks it anyway. So does typing its amount, unless that's the pasted plan's amount too."""
+    text = payload.get("text")
+    if not quotes.cited(text) or _coded(payload, saved):
+        return False
+    asked = "\n".join([*(s["text"] for s in place["said"] if s["plan"] == saved["id"]), saved["confirm"], _confirmation(saved)])
+    others = [s for s in place["said"] if s["plan"] != saved["id"]]
+    # Replying to the question itself settles which of two plans the same words were about.
+    replied = any(m.get("reply_ref") for m in [payload, *(payload.get("joined") or [])])
+
+    def generic(line: str) -> bool:
+        return not re.search(r"\d", line) and _consents(f"approve {line}", saved)
+
+    if not quotes.mismatch(text, asked, () if replied else [s["text"] for s in others], generic):
+        return False
+    numbers = {n.replace(",", "") for n in re.findall(r"\d[\d,]*", quotes.own_words(text))}
+    pasted = {s["total"] for s in others if not quotes.mismatch(text, s["text"])}
+    return str(saved["total"]) not in numbers or saved["total"] in pasted
+
+
 def _quote_problem(saved: dict, payload: dict, place: dict) -> str:
     """Every message in this turn answers this exact plan's question, sent after all of it was posted. A plain yes answers
     only the last thing said. The plan's code, or a reply to its question, picks it however long ago it was asked."""
     if not saved.get("confirm"):
         return "That plan is from an older version. Size it again with plan_batch. Nothing started."
-    quotes = saved.get("quotes") or []
+    posted = saved.get("quotes") or []
     again = "Say so in a line and ask nothing else. The app adds this plan's question to the end of your reply."
-    if not quotes:
+    if not posted:
         return f"Not approved: the operator was never asked about this plan. Nothing started. {again}"
     messages = [payload, *(payload.get("joined") or [])]
     turn = {str(m.get("first_message_id") or "") for m in messages}
     coded = _coded(payload, saved)
     for message in messages:
         ref, sent = str(message.get("reply_ref") or ""), message.get("first_message_id")
-        about = [posts for posts in quotes if ref in posts] if ref else quotes
+        about = [posts for posts in posted if ref in posts] if ref else posted
         if not about:
             return f"Not approved: they replied to a different message, not to this plan's question. Nothing started. {again}"
         after = [_sent_after(sent, posts[-1]) for posts in about]
@@ -509,6 +539,10 @@ def _quote_problem(saved: dict, payload: dict, place: dict) -> str:
         if not ref and not coded and all(_moved_on(posts, sent, place, turn) for posts, ok in zip(about, after, strict=True) if ok):
             return ("Not approved: other messages came after this plan's question, so that yes was about something else. Nothing "
                     f"started. Answer what they said. If they do want this plan: {again[0].lower()}{again[1:]}")
+    if _other_quote(saved, payload, place):
+        return (f"Not approved: what they quoted isn't this plan's question, or fits another plan too, so that yes can't be moved to "
+                f"this one. Nothing started. What's waiting now is {saved['total']:,} {saved['label']}. Tell them that in a line, "
+                "without repeating the other amount, and ask nothing else. The app adds this plan's question to the end of your reply.")
     return ""
 
 
@@ -526,7 +560,7 @@ def answered(said: str, payload: dict) -> bool:
     """This message is a yes to a long job, so it can't also approve a change to the account."""
     place = _here_now(payload, state.get)
     return _turn(payload) in place["replies"] or any(
-        _decision(said, p) == "yes" and not _quote_problem(p, payload, place) for p in _open_plans(payload, state.get))
+        _decision(said, p, [s["text"] for s in place["said"]]) == "yes" and not _quote_problem(p, payload, place) for p in _open_plans(payload, state.get))
 
 
 def newly_answers(tx, message: dict, earlier: dict) -> bool:
@@ -650,7 +684,7 @@ def approval_problem(heard: str, plan_id: str, payload: dict) -> str:
     place = _here_now(payload, state.get)
     if problem := _reply_problem(place, plan_id, payload):
         return problem
-    said = _decision(heard, saved)
+    said = _decision(heard, saved, [s["text"] for s in place["said"]])
     if said == "yes":
         if problem := _quote_problem(saved, payload, place):
             def ask_again(old):
@@ -673,38 +707,26 @@ def approval_problem(heard: str, plan_id: str, payload: dict) -> str:
             "Either way, wait for their next message: a plain yes, go ahead, or the code.")
 
 
-def _own_words(said: Any) -> tuple[str, str]:
-    """(what the operator typed, that plus any quote that could hide words of their own).
-
-    A pasted quote is somebody repeating the plan, so it's never a yes or a code. Lines starting with ">" are plainly
-    that. After ">>>" the rest of the message shows as a quote, and a code block can hold anything, so a "no" in there
-    still counts."""
-    lines = str(said or "").replace("&gt;", ">").splitlines()  # Slack sends ">" escaped.
-    end = next((n for n, line in enumerate(lines) if line.lstrip().startswith(">>>")), len(lines))
-
-    def unquoted(part: list[str]) -> str:
-        return "\n".join(line for line in part if not line.lstrip().startswith(">"))
-
-    def plain(text: str) -> str:
-        return " ".join(text.replace("`", " ").casefold().split()).replace("’", "'")
-
-    return plain(re.sub(r"```.*?(?:```|\Z)", " ", unquoted(lines[:end]), flags=re.S)), plain(unquoted(lines))
+def _plain(text: str) -> str:
+    return " ".join(text.replace("`", " ").casefold().split()).replace("’", "'")
 
 
 def _coded(payload: dict, saved: dict) -> bool:
     """They typed this plan's code themselves. One inside a quote picks nothing."""
-    typed, _ = _own_words(payload.get("text"))
+    typed = _plain(quotes.own_words(payload.get("text")))
     return bool(re.search(rf"(?<!\d){saved['code']}(?!\d)", _QUOTED.sub(" ", typed)))
 
 
-def _decision(heard: str, saved: dict) -> str:
+def _decision(heard: str, saved: dict, posted: tuple | list = ()) -> str:
     """What the operator's message says about this plan: "yes", "no", "cancel" or "" for neither.
 
     A refusal, change, condition or question wins over any yes or code beside it. After that, the whole
-    message has to be consent (_consents), in words they typed (_own_words)."""
+    message has to be consent (_consents), in words they typed (quotes.own_words). A pasted line from one of the
+    questions we `posted` isn't a no. Whether it's this plan's question is for _quote_problem."""
     from . import usage
 
-    typed, whole = _own_words(heard)
+    own, whole = quotes.own_words(heard), _plain(quotes.doubts(heard, posted))
+    typed = _plain(own)
     text = " ".join(_QUOTED.sub(" ", whole).split())
     code, plan_id = str(saved["code"]), str(saved.get("id") or "\0").casefold()
     numbers = re.findall(r"\d[\d,.\-]*\d|\d", _DURATION.sub(" ", text.replace(plan_id, " ")))
@@ -714,6 +736,8 @@ def _decision(heard: str, saved: dict) -> str:
         return "no" if other else "cancel"
     if other or _REFUSE.search(_HARMLESS.sub(" ", whole)) or saved.get("usage") and usage.refuses(whole):
         return "no"
+    if "`" in own and code not in typed and not _consents(_plain(quotes.unmarked(own)), saved):
+        return ""  # A yes that's all in backticks is an example. The code can be written that way.
     return "yes" if _consents(typed, saved) else ""
 
 
