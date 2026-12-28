@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 import test_handoffs  # noqa: E402 — the module, so its own tests don't run again here
 
-from app import bus, config, dispatcher, jobs, rooms, runner, skills, state  # noqa: E402
+from app import bus, chat, config, dispatcher, jobs, rooms, runner, skills, state  # noqa: E402
 from app.channels import Room  # noqa: E402
 from test_shared_work import PRIVATE, response, use  # noqa: E402
 
@@ -495,6 +495,85 @@ class ApprovalQuestions(unittest.TestCase):
                 part = {500: 500, 501: 502}.get(part)
                 sent = {500: 501, 501: 503}.get(sent, sent)  # 501 is after the first part and before the question.
                 self.wrote(self.reply("yea do that", TAG, uid=self.at(sent), reply_ref=part and self.at(part)), *expected)
+
+    # ── H14: the first part of a long message is up before its question is ───
+    def split_question(self, direct, during=None):
+        """The changes are shown at 500. The question about one of them comes later, in the second part of a long answer."""
+        self.begin(direct)
+        self.numbered(500, 700, 702, 900, 1100, 1300)
+        self.shown(TAG, LIST, OLD, ask=None, line="I can create an Alpha tag and an Alpha list, and delete the Old tag. Which one?")
+        self.send("Quinn, explain the tag before I decide.", channel=self.channel, room=self.room, uid=self.at(600))
+        self.post.reset_mock()
+        if during:
+            number = self.post.side_effect
+            self.post.side_effect = lambda *a, **kw: during() if len(self.post.call_args_list) == 2 and not self.early else number()
+        line = "The Alpha tag goes on every record we pull. "
+        self.quinn(lambda: use("ask_approval", changes=[self.op("account_tags", "Alpha")]),
+                   "Here's how this works. " + line * (chat.max_message() // len(line) + 5))  # Just too long for one message.
+        first, second = (c.args[1] for c in self.post.call_args_list)
+        self.assertNotIn("in DataSift?", first)
+        self.assertTrue(second.endswith("Create just the Alpha tag in DataSift?"), second)
+        self.assertEqual(self.sent, [])
+
+    def test_a_reply_to_the_first_part_sent_before_the_question_saves_nothing(self):
+        plan = (TAG, LIST, OLD)
+        for direct, words in itertools.product((True, False), (
+                "yea do that", "Yes, create the tag.", "Yes, create the Alpha tag.", "Yes, create the Alpha list.", "Yes, delete the Old tag, code {code}.")):
+            with self.subTest(words, direct=direct):
+                self.split_question(direct)
+                code, = {e["confirm_code"] for e in self.entries() if e["confirm_code"]}
+                self.wrote(self.reply(words.format(code=code), *plan, uid=self.at(701), reply_ref=self.at(700)))
+                self.assertTrue(self.last().endswith("Create just the Alpha tag in DataSift?"), self.last())
+                self.wrote(self.reply("yup sounds good", *plan, uid=self.at(1000)), "Alpha tag")
+
+    def test_any_part_can_be_replied_to_once_the_question_is_posted(self):
+        for source, direct in self.both_platforms():
+            for sent, part, expected in ((701, None, ()), (703, None, ("Alpha tag",)), (703, 700, ("Alpha tag",)), (703, 702, ("Alpha tag",))):
+                if source == "slack" and part:
+                    continue  # Slack doesn't say which message they replied to.
+                with self.subTest(source=source, direct=direct, sent=sent, part=part):
+                    self.split_question(direct)
+                    self.wrote(self.reply("yea do that", TAG, LIST, OLD, uid=self.at(sent), reply_ref=part and self.at(part)), *expected)
+
+    def test_a_reply_that_reaches_us_between_the_two_parts_saves_nothing(self):
+        for direct, words in itertools.product((True, False), ("yea do that", "Yes, create the Alpha tag.")):
+            with self.subTest(words, direct=direct):
+                self.early = []
+
+                def reply(words=words):
+                    self.early += self.send(words, channel=self.channel, room=self.room, uid=self.at(701), reply_ref=self.at(700))
+                    return self.at(702)
+
+                self.split_question(direct, during=reply)
+                self.assertEqual(len(self.early), 1)
+                self.numbered(900, 1100)
+                if self.early[0]["target_agent"] == "quinn":
+                    self.quinn(self.writes(TAG, LIST), "Okay.")
+                else:
+                    self.answer("atlas", "Okay.")
+                self.assertEqual(self.sent, [])
+                self.wrote(self.reply("Quinn, yes, create the Alpha tag.", TAG, LIST, uid=self.at(1000)), "Alpha tag")
+
+    def test_an_early_reply_does_not_use_up_a_good_yes(self):
+        for direct, good_first in itertools.product((True, False), (True, False)):
+            with self.subTest(good_first=good_first, direct=direct):
+                self.split_question(direct)
+                early, good = {"uid": self.at(701), "reply_ref": self.at(700)}, {"uid": self.at(703), "reply_ref": self.at(700)}
+                for message in (good, early) if good_first else (early, good):
+                    self.send("yea do that", channel=self.channel, room=self.room, **message)
+                for _ in [r for r in bus._mem_tasks if r["status"] == "pending"]:
+                    before = len(self.sent)
+                    turn = self.quinn(self.writes(TAG, LIST), "Okay.")
+                    on_time = turn["payload"]["first_message_id"] == self.at(703)
+                    self.wrote(self.sent[before:], *(("Alpha tag",) if on_time else ()))
+                self.wrote(self.sent, "Alpha tag")
+
+    def test_a_preview_they_had_read_can_be_named_while_a_later_question_posts(self):
+        for direct in (True, False):
+            for how in ({"uid": 701}, {"uid": 701, "reply_ref": 500}):
+                with self.subTest(how, direct=direct):
+                    self.split_question(direct)
+                    self.wrote(self.reply("Yes, create the Alpha list.", TAG, LIST, OLD, **{k: self.at(n) for k, n in how.items()}), "Alpha list")
 
     def test_only_ids_from_the_same_platform_are_compared(self):
         for first, second, before in (

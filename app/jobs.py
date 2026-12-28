@@ -1143,13 +1143,15 @@ def _question_in(saved: dict, message: str) -> dict | None:
 def take_question(tx, payload: dict, message: dict) -> dict | None:
     """The question this message answers, fixed when it arrives. A question gets one answer: whatever they say next
     closes it. Replying to a certain message picks the question in that message, or none. A message that was sent before
-    the open question, or is a reply to something else, leaves it open."""
+    the whole question was posted, or is a reply to something else, leaves it open."""
     key = _question_scope(payload)
     saved = tx.get(key, lock=True)
     if not isinstance(saved, dict):
         return None
     waiting, ref = saved.get("open"), str(message.get("reply_ref") or "")
-    question = _question_in(saved, ref) if ref else waiting if waiting and _had_seen(message, waiting) else None
+    question = _question_in(saved, ref) if ref else waiting
+    if question and not _had_seen(message, question):
+        return None  # They can reply to the first part of a long message before the part with the question is up.
     if question and question == waiting:
         tx.put(key, {**saved, "open": None})
     return question if question and question["operator_id"] == str(payload.get("operator_id") or "") else None
@@ -1170,6 +1172,12 @@ def _replied_to(payload: dict, items: list, plan: list[dict], saved: dict) -> se
         these = {where[op] for op in (*about, *shown) if op in where}
         found = these if found is None else found & these
     return found
+
+
+def _replied_early(payload: dict, saved: dict) -> bool:
+    """They replied to part of a message before the rest of it, with the question, was posted."""
+    asked = ((m, _question_in(saved, str(m["reply_ref"]))) for m in _messages(payload) if m.get("reply_ref"))
+    return any(question and not _had_seen(message, question) for message, question in asked)
 
 
 def _looks_back(payload: dict, items: list) -> bool:
@@ -1261,6 +1269,9 @@ def _read_answer(payload: dict, heard: str, items: list, saved: dict) -> dict:
     again = {k: reask[k] for k in ("kind", "ops", "text")} if reask else _question(asked or set(range(len(plan))), plan)
     refused = _NOT_YES.search(batch._HARMLESS.sub(" ", " ".join(str(heard or "").replace("’", "'").casefold().split())))
     picked = _whole_yes(heard, plan, asked, choosing=choosing) if plan else None
+    if _replied_early(payload, saved):  # The changes can be older than the question, so their own dates can't tell.
+        return hold("Nothing was written. They replied to that message before all of it was posted, so they hadn't read the question.",
+                    None if refused else again)
     about = _replied_to(payload, items, plan, saved)
     if about is not None and not about:
         return hold("Nothing was written. They replied to an older message, and what it asked about was replaced, canceled or isn't a "

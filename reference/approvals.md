@@ -24,7 +24,7 @@ Every write and every paid pull needs the operator's yes. This page says what co
 
 **It can't reach a change they weren't talking about.** This covers a plain yes, a name and a code.
 
-- **Late:** Discord and Slack number messages in order. A reply numbered before the preview or question approves nothing, even if it reaches us later.
+- **Late:** Discord and Slack number messages in order. A reply numbered before the preview or question approves nothing, even if it reaches us later. A long message counts from its last part, even when they reply to the first.
 - **Replying to a message:** the reply is about the changes in that message. If one it asked about was replaced or canceled, nothing is saved, and the app asks about what's waiting now. "Yes, create the tag" on an old Alpha preview never creates the newer Delta tag. If the change is still waiting, the old question still works.
 - **The newer question stays open.** An old reply doesn't use it up, and a good reply that's already in the queue still counts.
 
