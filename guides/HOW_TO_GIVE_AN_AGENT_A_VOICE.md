@@ -44,7 +44,15 @@ ELEVENLABS_VOICE_ID_QUINN=
 
 `ELEVENLABS_VOICE_ID` is the default voice for every employee. Leave a per-agent line empty unless that employee should sound different. That line is another premade, or one you trained in the ElevenLabs voice lab. The API key cannot train a voice. It can only use a voice that already exists.
 
-8. Check names only: `python scripts/catalog_doctor.py`. It must not print the values. An empty per-agent line shows as `default`.
+8. Install the voice add-on on your computer, in the same `.venv` as the team, then restart the team. Fly installs it for you.
+
+   ```text
+   pip install -r requirements-voice.txt
+   python scripts/verify_setup.py --voice
+   ```
+
+   You want `Voice (optional): ready`. If it isn't, text chat keeps working; see [Troubleshooting](TROUBLESHOOTING.md#installing). On Windows computers with an ARM chip, the add-on has no ready-made files yet, so use voice from Fly.
+9. Check names only: `python scripts/catalog_doctor.py`. It must not print the values. An empty per-agent line shows as `default`.
 
 On Fly, the gateway is already the app's `chat` machine. It connects to Discord as soon as the bot tokens are set. Voice stays quiet until `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` are in the Fly secrets. Same names as `.env`. No second app.
 

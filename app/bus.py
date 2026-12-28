@@ -2,7 +2,8 @@
 
 Postgres (Supabase/Aurora) when DATABASE_URL is set; MEMORY_BUS=1 for local runs.
 The memory bus lives in one process, so the Discord gateway runs the dispatcher
-in-process when it is on.
+in-process when it is on. In the cloud there is no fallback to it: web, worker and
+chat call wait_until_ready() or storage_status() and say what's wrong instead.
 
 Column names slack_channel / slack_thread are legacy: they hold the Discord
 channel id and the message id to reply to.
@@ -11,13 +12,14 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import config
+from . import config, database_url
 
 # Reentrant: enqueue/claim call log() while holding the lock.
 _lock = threading.RLock()
@@ -53,40 +55,300 @@ def _json(value: Any) -> str:
     return json.dumps(value, default=str)
 
 
+class StorageUnavailable(RuntimeError):
+    """The shared task list can't be used. The message is safe to show: no address, user or password."""
+
+
 def _use_memory() -> bool:
-    if config.MEMORY_BUS:
-        return True
-    if not config.DATABASE_URL:
-        return True
-    return False
+    if config.DATABASE_REQUIRED:
+        return False
+    return config.MEMORY_BUS or not config.DATABASE_URL
 
 
-def _pg():
-    import psycopg
-    from psycopg.rows import dict_row
+def _driver(module: str):
+    """psycopg is only in the cloud install, so say so when it's missing or won't load."""
+    import importlib
 
-    return psycopg.connect(config.DATABASE_URL, row_factory=dict_row, prepare_threshold=None, connect_timeout=5)
+    from . import packages
+
+    if why := packages.problem(module):
+        raise StorageUnavailable(f"{packages.CLOUD[module]} {why}. The cloud needs requirements-cloud.txt.")
+    return importlib.import_module(module)
+
+
+def _dsn() -> str:
+    """DATABASE_URL, or a plain reason it can't work. Never puts the value in the message."""
+    url = config.DATABASE_URL.strip()
+    if config.MEMORY_BUS and config.DATABASE_REQUIRED:
+        raise StorageUnavailable("MEMORY_BUS=1 is only for one computer. In the cloud, set MEMORY_BUS=0.")
+    if not url:
+        raise StorageUnavailable(
+            "DATABASE_URL is empty. In the cloud, add it to the app's secrets. On your own computer, set MEMORY_BUS=1."
+        )
+    # Postgres also accepts "host=... user=..." form, which only the driver can read.
+    if not database_url.KEYWORDS.match(url) and (why := database_url.problem(url)):
+        raise StorageUnavailable(f"DATABASE_URL {why}.")
+    try:
+        settings = _driver("psycopg").conninfo.conninfo_to_dict(url)
+    except StorageUnavailable:
+        raise
+    except Exception:  # noqa: BLE001 - its message can quote the address
+        raise StorageUnavailable(
+            "DATABASE_URL isn't a valid Postgres address. Copy it again from Supabase → Connect."
+        ) from None
+    if why := database_url.settings_problem(settings):
+        raise StorageUnavailable(f"DATABASE_URL {why}.")
+    return url
+
+
+@contextmanager
+def _outages():
+    """A refused, lost or timed-out connection becomes StorageUnavailable. Other errors pass through."""
+    try:
+        yield
+    except StorageUnavailable:
+        raise
+    except Exception as exc:
+        psycopg = _driver("psycopg")
+        if isinstance(exc, (psycopg.OperationalError, psycopg.InterfaceError)):
+            raise StorageUnavailable(_plain(exc)) from None
+        raise
+
+
+def _pg(timeout: int = 5):
+    url = _dsn()
+    psycopg = _driver("psycopg")
+
+    with _outages():
+        return psycopg.connect(url, row_factory=psycopg.rows.dict_row, prepare_threshold=None, connect_timeout=timeout)
 
 
 def _connection():
     """A small pool per process. Never hold one while doing network or model work."""
     global _pool, _pool_url
-    from psycopg.rows import dict_row
-
-    try:
-        from psycopg_pool import ConnectionPool
-    except ImportError:  # older local environments
-        return _pg()
     with _lock:
         if _pool is None or _pool_url != config.DATABASE_URL:
+            url = _dsn()
+            pools, rows = _driver("psycopg_pool"), _driver("psycopg").rows
             if _pool is not None:
                 _pool.close()
             _pool_url = config.DATABASE_URL
-            _pool = ConnectionPool(
-                _pool_url, min_size=0, max_size=4, timeout=5, open=True,
-                kwargs={"row_factory": dict_row, "prepare_threshold": None, "connect_timeout": 5},
+            _pool = pools.ConnectionPool(
+                url, min_size=0, max_size=4, timeout=5, open=True,
+                kwargs={"row_factory": rows.dict_row, "prepare_threshold": None, "connect_timeout": 5},
             )
     return _pool.connection()
+
+
+_REFUSALS = (
+    (("password authentication failed", "tenant or user not found", "no password supplied"),
+     "it refused the username or password in DATABASE_URL"),
+    (("could not translate host", "getaddrinfo", "failed to resolve", "name or service not known"),
+     "its address wasn't found. Check DATABASE_URL, and that the project isn't paused or deleted"),
+    (("connection refused",), "nothing is answering at that address and port"),
+    (("timeout", "timed out"), "it didn't answer in time"),
+    (("ssl", "certificate"), "the secure connection failed"),
+    (("does not exist",), "that database or user doesn't exist"),
+)
+
+
+def _plain(exc: Exception) -> str:
+    """A database error in words that are safe to show. Driver messages can name the host and user."""
+    kind, text = type(exc).__name__, str(exc).lower()
+    if kind in ("UndefinedTable", "UndefinedColumn"):
+        return _OLD_TABLES
+    if kind == "InsufficientPrivilege":
+        return _NO_RIGHTS
+    if kind == "LockNotAvailable":
+        return "The database is connected, but something else is holding the team's tables, like an upgrade that's still running."
+    why = next((plain for signs, plain in _REFUSALS if any(sign in text for sign in signs)), kind)
+    return f"Can't use the database: {why}."
+
+
+_OLD_TABLES = "The database is connected, but its tables are missing or out of date. Run supabase/schema.sql on it."
+_OWN_USER = "\"Your own database user\" in guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md"
+_NO_RIGHTS = ("The database is connected, but this user can't read and write the team's tables. "
+              f"Copy the address from Supabase → Connect again. If you made this user yourself, see {_OWN_USER}.")
+_BLOCKED = ("The database is connected, but its row policies stop this user from reading or saving the team's work. "
+            f"Don't loosen a policy to fix this. See {_OWN_USER}.")
+_UNSURE = ("The database is connected, but this user's access depends on a row policy with a condition, and this check "
+           f"can't test that without writing to your tables. Don't loosen the policy to fix this. See {_OWN_USER}.")
+_READ_ONLY = ("The database is connected, but it's read-only, so no work can be saved. "
+              "Check the project's disk space, and that DATABASE_URL isn't a read replica.")
+
+# Every column app/bus.py and app/state.py use, by what they do with it.
+_USES = {
+    "tasks": {
+        "SELECT": "id thread_id target_agent source task_type payload status priority result error slack_channel "
+                  "slack_thread hop claimed_by attempts created_at claimed_at finished_at cost_usd conversation_id "
+                  "parent_task_id retry_key available_at",
+        "INSERT": "id thread_id target_agent source task_type payload status result cost_usd finished_at slack_channel "
+                  "slack_thread hop priority conversation_id parent_task_id retry_key created_at available_at",
+        "UPDATE": "payload status result error priority available_at claimed_by claimed_at finished_at attempts cost_usd",
+    },
+    "events": {"SELECT": "kind detail", "INSERT": "task_id agent kind detail"},
+    "kv_state": {"SELECT": "key value", "INSERT": "key value updated_at", "UPDATE": "value updated_at"},
+}
+_TABLES = "(to_regclass('tasks')::oid, to_regclass('events')::oid, to_regclass('kv_state')::oid)"
+_LIMITS = """select set_config('lock_timeout', '1000', true) as lock_limit,
+                    set_config('statement_timeout', '1500', true) as query_limit,
+                    current_setting('transaction_read_only') as read_only"""
+# An older events.id draws on a sequence the user needs too. An identity column doesn't.
+_COLUMNS = f"""select c.relname as name, a.attname as col,
+                      has_column_privilege(c.oid, a.attnum, 'SELECT') as "SELECT",
+                      has_column_privilege(c.oid, a.attnum, 'INSERT') as "INSERT",
+                      has_column_privilege(c.oid, a.attnum, 'UPDATE') as "UPDATE",
+                      case when a.attidentity = '' and a.atthasdef then coalesce(has_sequence_privilege(
+                        pg_get_serial_sequence(c.oid::regclass::text, a.attname::text), 'USAGE, UPDATE'), true)
+                      else true end as numbered
+               from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+               where c.oid in {_TABLES}"""
+# A permissive policy with no condition allows nothing. A restrictive one with none refuses nothing.
+_ANSWER = """case coalesce(pg_get_expr({}, p.polrelid), (not p.polpermissive)::text)
+             when 'true' then 'yes' when 'false' then 'no' else 'unsure' end"""
+# With row security on, policies decide which rows this user can read and save. Only a plain true or
+# false is certain. Anything else depends on the row, and trying one would be a write.
+_POLICIES = f"""select c.relname as name, p.polcmd::text as cmd, p.polpermissive as permissive,
+                       {_ANSWER.format("p.polqual")} as existing,
+                       {_ANSWER.format("coalesce(p.polwithcheck, p.polqual)")} as saved
+                from pg_class c left join pg_policy p on p.polrelid = c.oid and exists (
+                  select 1 from unnest(p.polroles) r where case when r = 0 then true else pg_has_role(r, 'USAGE') end)
+                where c.oid in {_TABLES} and row_security_active(c.oid)"""
+# Which policies count for each verb, and whether they test the rows already there, the rows being saved, or both.
+_TESTS = {"SELECT": ("r", ("existing",)), "INSERT": ("a", ("saved",)), "UPDATE": ("w", ("existing", "saved"))}
+
+
+def _policy_answer(policies: list[dict], verb: str) -> str:
+    """"yes", "no" or "unsure": do the row policies let this user do it to any row?
+
+    Postgres's rule: at least one permissive policy has to allow the row, and so does every restrictive one.
+    """
+    letter, tests = _TESTS[verb]
+    mine = [p for p in policies if p["cmd"] in ("*", letter)]
+    answers = []
+    for test in tests:
+        allowed = {p[test] for p in mine if p["permissive"]}
+        answers.append("yes" if "yes" in allowed else "unsure" if "unsure" in allowed else "no")
+        answers += [p[test] for p in mine if not p["permissive"]]
+    return "no" if "no" in answers else "unsure" if "unsure" in answers else "yes"
+
+
+def _unusable(conn) -> str:
+    """Why the team couldn't work on this connection, or "".
+
+    Reads settings and the catalog, then opens each table without reading a row, so a health check
+    never writes, logs an event or uses up a sequence number.
+    """
+    if conn.execute(_LIMITS).fetchone()["read_only"] != "off":
+        return _READ_ONLY
+    tables: dict[str, dict[str, dict]] = {}
+    for row in conn.execute(_COLUMNS).fetchall():
+        tables.setdefault(row["name"], {})[row["col"]] = row
+    used = [(table, verb, col) for table, verbs in _USES.items() for verb, cols in verbs.items() for col in cols.split()]
+    if missing := dict.fromkeys(f"{table}.{col}" if table in tables else table
+                                for table, _, col in used if col not in tables.get(table, {})):
+        return f"{_OLD_TABLES} Missing: {', '.join(list(missing)[:3])}."
+    if (not all(tables[table][col][verb] for table, verb, col in used)
+            or not all(row["SELECT"] for row in tables["tasks"].values())  # the bus reads whole task rows
+            or not all(row["numbered"] for cols in tables.values() for row in cols.values())):
+        return _NO_RIGHTS
+    policies: dict[str, list[dict]] = {}  # only the tables where row security applies to this user
+    for row in conn.execute(_POLICIES).fetchall():
+        policies.setdefault(row["name"], []).append(row)
+    answers = {_policy_answer(rows, verb) for table, rows in policies.items() for verb in _USES[table]}
+    if answers - {"yes"}:
+        return _BLOCKED if "no" in answers else _UNSURE
+    for table, verbs in _USES.items():
+        conn.execute(f"select {', '.join(verbs['SELECT'].split())} from {table} limit 0")
+    return ""
+
+
+# Fly gives /health five seconds in all.
+CHECK_SECONDS = 3.0
+_SLOW = "Can't use the database: it didn't answer in time."
+
+
+class _Check(threading.Thread):
+    """One look at the database, off to the side, so a stalled server can't hold up whoever asked."""
+
+    def __init__(self):
+        super().__init__(name="storage-check", daemon=True)
+        self.until = time.monotonic() + CHECK_SECONDS
+        self.why = _SLOW
+
+    def run(self):
+        try:
+            with closing(_pg(timeout=2)) as conn:  # closing also drops the transaction and its time limits
+                wait = conn.wait
+                # Give up on this side too: a frozen server never enforces its own limits. This is what
+                # ends the thread, so stuck checks can't pile up.
+                conn.wait = lambda gen, **how: wait(gen, **{**how, "timeout": max(0.0, self.until - time.monotonic())})
+                why = _unusable(conn)
+        except StorageUnavailable as exc:
+            why = str(exc)
+        except Exception as exc:  # noqa: BLE001 - any failure is the answer
+            why = _plain(exc)
+        self.why = why if time.monotonic() < self.until else _SLOW
+
+    def answer(self) -> str:
+        self.join(max(0.0, self.until - time.monotonic()))
+        return _SLOW if self.is_alive() else self.why
+
+
+_check: _Check | None = None
+_check_lock = threading.Lock()
+
+
+def storage_problem() -> str:
+    """"" when the team can use the task list, else why not. Answers within CHECK_SECONDS and changes
+    nothing. One check runs at a time: anyone else who asks shares it."""
+    global _check
+    if _use_memory():
+        return ""
+    try:
+        _dsn()  # local, and the first driver import is slow, so neither uses up the time limit
+        _driver("psycopg_pool")
+    except StorageUnavailable as exc:
+        return str(exc)
+    with _check_lock:
+        if _check is None or not _check.is_alive():
+            _check = _Check()
+            _check.start()
+        check = _check
+    return check.answer()
+
+
+_status_lock = threading.Lock()
+_status = (0.0, "")
+
+
+def storage_status(max_age: float = 15) -> str:
+    """storage_problem() for a public health page: many callers, at most one check per max_age seconds.
+    Logs each change, because Fly can stop routing to a page that reports itself unhealthy."""
+    global _status
+    with _status_lock:
+        if not _status[0] or time.monotonic() - _status[0] > max_age:
+            why = storage_problem()
+            if why != _status[1]:
+                print(f"[web] NOT READY: {why}" if why else "[web] database connected again", flush=True)
+            _status = (time.monotonic(), why)
+        return _status[1]
+
+
+def wait_until_ready(process: str) -> None:
+    """Start gate for the worker and chat. Local runs pass straight through.
+
+    Waits instead of exiting: Fly gives up on a machine that keeps crashing, and a database that was
+    briefly down should not leave the team off. /health reports the same reason to the deploy.
+    """
+    if _use_memory():
+        return
+    wait = 5
+    while why := storage_problem():
+        print(f"[{process}] NOT STARTED: {why} Checking again in {wait}s.", flush=True)
+        time.sleep(wait)
+        wait = min(60, wait * 2)
+    print(f"[{process}] database connected", flush=True)
 
 
 @contextmanager
@@ -592,7 +854,7 @@ def tasks_for_thread(thread_id: str) -> list[dict]:
     if _use_memory():
         with _lock:
             return [dict(t) for t in _mem_tasks if t["thread_id"] == thread_id]
-    with _pg() as conn:
+    with _outages(), _pg() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 "select * from tasks where thread_id = %s::uuid order by created_at",

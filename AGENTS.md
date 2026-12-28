@@ -64,6 +64,7 @@ System prompt per agent: `agent.yaml` + root `TEAM.md` + core brain + the agent'
 | `templates/` | Starting copies for a new skill and a new agent, tested offline by `check.py` |
 | `brain/interview.md` | First setup interview |
 | `scripts/catalog_doctor.py` | Which `.env` names are set (never prints values) |
+| `scripts/verify_setup.py` | Do the packages load here? `--launch` checks `.env` and the employees before the first start. Optional voice and cloud (`--cloud`) are reported separately. Core installs come from `requirements.txt`; `-voice` and `-cloud` files are add-ons, all pinned in `constraints.txt` |
 | `guides/README.md` | One guide per task — follow that guide when asked |
 | `guides/COUNTY_EDGE_CASES.md` | Building a county pull — probate and foreclosure traps, before the script |
 | `guides/DIGGS_FTM_UPLOAD.md` | Spreadsheet upload — confirm list and county, then where each row lands |

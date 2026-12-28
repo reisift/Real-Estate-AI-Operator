@@ -16,7 +16,9 @@ FIRST, CHECK WHAT I ALREADY HAVE. Don't ask me anything yet, and don't install,
 change, start or delete anything during this check.
 - Folder: START_HERE.md, AGENTS.md and brain/ are here.
 - Computer: Mac or Windows, and whether you're in VS Code, the Claude app or Cursor.
-- Python: 3.12 or newer. A .venv folder exists and has what requirements.txt lists.
+- Python and packages: run python scripts/verify_setup.py with the .venv's Python.
+  It only looks. Done means it says "Installed on this computer: YES". Voice "not
+  installed" is fine.
 - Keys: .env exists. Run python scripts/catalog_doctor.py. It shows names only.
   Never open, print or read back .env.
 - Team: is python -m app.gateway already running? Never start a second copy, or
@@ -51,8 +53,11 @@ the Lead Management KPI and QA report daily.
 
 Steps:
 1. Confirm this folder is open (START_HERE.md, AGENTS.md, brain/ visible).
-2. Python 3.12+, a virtual environment, and requirements.txt installed. Use the
-   right commands for my OS.
+2. Python 3.12 to 3.15, a virtual environment, and requirements.txt installed. Use
+   the right commands for my OS. Then run python scripts/verify_setup.py. This step
+   is done only when it says "Installed on this computer: YES". If it says PROBLEM,
+   use guides/TROUBLESHOOTING.md → Installing. Never tell me to turn off Windows
+   security or my antivirus.
 3. .env, made from .env.example. I paste the keys myself in a text editor.
    Never ask me to paste keys into chat, and never print, echo or read back
    any key. Run python scripts/catalog_doctor.py (names only).
@@ -63,8 +68,12 @@ Steps:
    (a team channel plus one channel per employee: #atlas, #diggs, #reed, #roma,
    #quinn, with the app invited to all six).
    Confirm channels.yaml team chat includes general.
-5. Start the team if it isn't running: python -m app.gateway. Tell me who
-   connected and who didn't. Remind me to leave that terminal open.
+5. Check my settings: python scripts/verify_setup.py --launch. It reads .env but
+   never shows a value, and connects to nothing. Fix each PROBLEM with me until it
+   says "Ready for local operation: YES". That means MEMORY_BUS=1, so the one
+   command below listens and does the work. Then start the team if it isn't running:
+   python -m app.gateway. Tell me who connected and who didn't. Remind me to leave
+   that terminal open.
 6. Test with me in #general: first "how cool is DataSift", then "hello world".
    Wait for me to tell you what happened.
 7. Brain interview: walk brain/interview.md one question at a time and write
@@ -87,7 +96,8 @@ Steps:
 11. Now ask if I want the team running 24/7 in the cloud. If I say not yet, stop
     here. If I say yes: guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md (Supabase first,
     then Fly), then HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md steps 4–5 so push to
-    main deploys. Tell me what it costs before you create anything, and stop the
+    main deploys. Before deploying, python scripts/verify_setup.py --cloud should
+    say "Ready for the cloud: YES". Tell me what it costs before you create anything, and stop the
     copy on my computer before the cloud one starts.
 
 After the pitch + Hello World + my brain interview, keep this order:

@@ -361,4 +361,5 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    bus.wait_until_ready("worker")
     asyncio.run(main())
