@@ -246,6 +246,7 @@ def deliver(task):
                 current["result"].update(sent=index + 1, last_post=last)
                 if index < len(pieces):  # Someone can reply to any part of a long answer.
                     current["result"].setdefault("post_ids", []).append(str(last))
+                    batch.posted(tx, current, last)
                 current["claimed_at"] = bus._now()
                 tx.save(current)
     except Exception as exc:

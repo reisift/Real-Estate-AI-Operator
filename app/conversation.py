@@ -303,6 +303,7 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
     with bus.transaction(scope) as tx:
         if tx.received(source_id):
             return None
+        batch.heard(tx, payload)
         voice = payload.get("voice")
         if voice:
             if not rooms.valid(tx, voice, operator, channel):

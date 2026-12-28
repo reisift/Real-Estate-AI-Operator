@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
 import sys
 import threading
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,7 +26,7 @@ os.environ.setdefault("PYTHON_DOTENV_DISABLED", "1")
 
 import test_shared_work as shared  # noqa: E402 — the module, so its own tests don't run again here
 
-from app import batch, bus, chat, config, dispatcher, rooms, state, timings  # noqa: E402
+from app import batch, bus, chat, config, dispatcher, rooms, scheduler, skills, state, timings  # noqa: E402
 from clients import throttle  # noqa: E402
 
 PAYLOAD = {"operator_id": "op1", "channel_id": "chan1", "first_message_id": "100"}
@@ -38,7 +40,7 @@ def quoted(agent, *args, payload, **kw):
     if out["ok"]:
         with bus.transaction() as tx:
             batch.delivered(tx, {"id": "quote", "target_agent": agent, "payload": payload, "result": {
-                "text": f"{out['items']:,} items, code {out['confirm_code']}. Start it?",
+                "text": batch.ask(payload, out["question"]),
                 "post_ids": [str(int(payload["first_message_id"]) + 1)]}})
     return out
 
@@ -718,6 +720,9 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(names, ["plan_batch", "start_batch", "batch_status"])
 
 
+ASK = "Run 30 property details for up to 30 units of usage?"
+
+
 class QuoteOrder(unittest.TestCase):
     """B01: a yes counts only for the exact quote they had been sent. Real intake, worker, tools and delivery.
     The model always tries to start the plan that's waiting. Only the model and the posts are fake."""
@@ -792,9 +797,9 @@ class QuoteOrder(unittest.TestCase):
             for words, at in ((w, a) for w in ("Yes, go ahead.", "yes, code {code}", "start all 30") for a in (50, 150, 501)):
                 with self.subTest(words=words, at=at, source=source):
                     self.fresh()
-                    plan = self.quote(30, 100, (500, 502), line="Here's the plan. " * (chat.max_message() // 17 + 5) + "Run 30 for up to 30 units?")
+                    plan = self.quote(30, 100, (500, 502), line="Here's the plan. " * (chat.max_message() // 17 + 5) + ASK)
                     self.assertEqual(self.answer(plan, words.format(code=plan["code"]), at), [])
-                    self.assertIn("before this quote was fully posted", self.told())
+                    self.assertIn("before this plan's question was fully posted", self.told())
                     self.assertEqual(self.answer(plan, "Yes please.", 1000), [plan["id"]])
 
     def test_a_yes_to_a_replaced_quote_starts_nothing(self):
@@ -824,7 +829,7 @@ class QuoteOrder(unittest.TestCase):
             self.assertEqual(self.answer(plan, "Yes, go ahead.", 400, ref=300), [])
             self.assertIn("a different message", self.told())
             self.say("Can you show me that plan?", 910)
-            self.turn(f"30 property details, code {plan['code']}. Start it?", posts=(920,))
+            self.turn(f"Here it is. {ASK}", posts=(920,))
             self.assertEqual(self.answer(plan, "Yes.", 915, ref=920), [])
             self.assertEqual(self.answer(plan, "Yes please.", 930, ref=920), [plan["id"]])
 
@@ -833,7 +838,7 @@ class QuoteOrder(unittest.TestCase):
             for ref, at, good in ((500, 501, False), (500, 600, True), (502, 600, True)):
                 with self.subTest(ref=ref, at=at):
                     self.fresh()
-                    plan = self.quote(30, 100, (500, 502), line="Here's the plan. " * 125 + "Run 30 for up to 30 units?")
+                    plan = self.quote(30, 100, (500, 502), line="Here's the plan. " * 125 + ASK)
                     self.assertEqual(self.answer(plan, "Yes, go ahead.", at, ref=ref), [plan["id"]] if good else [])
 
     def test_a_quote_that_did_not_fully_post_cannot_be_approved(self):
@@ -841,19 +846,19 @@ class QuoteOrder(unittest.TestCase):
             for how, posts in (("failed", (None,)), ("cut off", (200, None))):
                 with self.subTest(how, source=source):
                     self.fresh()
-                    line = "Run 30 for up to 30 units? " * (chat.max_message() // 27 + 5) if how == "cut off" else None
+                    line = "Here's the plan. " * (chat.max_message() // 17 + 5) + ASK if how == "cut off" else None
                     plan = self.quote(30, 100, posts, line=line)
                     row = next(t for t in bus._mem_tasks if t["task_type"] == "operator_message")
                     self.change(row, status="done", finished_at=bus._now())  # It ran out of tries.
                     self.assertEqual(self.answer(plan, "Yes, go ahead.", 600), [])
-                    self.assertIn("never fully reached", self.told())
+                    self.assertIn("never asked about this plan", self.told())
 
     def test_a_quote_that_posts_on_the_second_try_counts_from_then(self):
         for source in self.on():
             for at, good in ((250, False), (600, True)):
                 with self.subTest(at=at, source=source):
                     self.fresh()
-                    plan = self.quote(30, 100, (200, None), line="Run 30 for up to 30 units? " * (chat.max_message() // 27 + 5))
+                    plan = self.quote(30, 100, (200, None), line="Here's the plan. " * (chat.max_message() // 17 + 5) + ASK)
                     row = next(t for t in bus._mem_tasks if t["task_type"] == "operator_message")
                     self.change(row, available_at=bus._now(-1))
                     self.post.side_effect = [self.at(300)]
@@ -861,16 +866,176 @@ class QuoteOrder(unittest.TestCase):
                     self.assertEqual(state.get(f"batch:plan:{plan['id']}")["quotes"], [[self.at(200), self.at(300)]])
                     self.assertEqual(self.answer(plan, "Yes, go ahead.", at), [plan["id"]] if good else [])
 
-    def test_a_plan_the_answer_never_mentioned_cannot_be_approved(self):
-        for _ in self.on("discord"):
-            for line in ("I sized it. Want me to go?", "It takes about 1.30 hours. Go?", "That's 300 properties. Go?"):
-                with self.subTest(line):
+    # ── B02: a yes answers the question they were asked, and only the app can ask this one ──
+
+    def last(self):
+        return self.post.call_args.args[1]
+
+    def test_the_posted_question_says_what_runs_and_what_to_type(self):
+        for source in self.on():
+            for n, line in ((1, "Run 1 property details for up to 1 unit of usage?"), (30, ASK), (30, f"I found 2,000. **{ASK}**"),
+                            (1500, "Run 1,500 property details for up to 1,500 units of usage?")):
+                with self.subTest(line, source=source):
+                    self.fresh()
+                    plan = self.quote(n, 100, (200,), line=line)
+                    seen = self.last()
+                    self.assertTrue(seen.endswith(f"To start it, type \"yes\" here or send code {plan['code']}."), seen)
+                    self.assertIn(f"Run {n:,} property details for up to {n:,} unit", seen)
+                    self.assertIn(f"That's the first {n:,} of 2,000 matches (county: Citrus). It takes {plan['eta']}.", seen)
+                    self.assertEqual(seen.count("?"), 1)
+                    self.assertEqual(self.answer(plan, "Yea do that.", 600), [plan["id"]])
+
+    def test_a_yes_to_anything_but_the_plans_own_question_starts_nothing(self):
+        for source in self.on():
+            for line in (
+                "Run 5 property details for 5 units of usage? That should take about 30 seconds.",
+                "I found 30 matches. Would you like me to explain the filters?",
+                "I sized it. Want me to go?", "That's 300 properties. Go?", "I have 30 ready, code 123456.",
+                f"{ASK} Or would you rather see the filters?", f"Want the filters explained? {ASK}",
+                f"I can run 5 property details for 5 units of usage. {ASK}", ASK.replace("30", "5"), ASK.replace("to 30", "to 5"),
+            ):
+                with self.subTest(line, source=source):
                     self.fresh()
                     plan = self.quote(30, 100, (200,), line=line)
-                    self.assertEqual(self.answer(plan, "Yes, go ahead.", 600), [])
+                    self.assertEqual(self.last(), line)  # The app never corrects what the agent wrote.
+                    self.assertEqual(self.answer(plan, "Yea do that.", 600), [])
+                    # The agent wanted to start it, so the app asks properly, and that can be answered.
+                    self.assertTrue(self.last().startswith(f"Okay.\n\n{ASK}\n"), self.last())
+                    self.assertEqual(self.answer(plan, "Yea do that.", 1000), [plan["id"]])
+
+    def test_a_refused_yes_never_adds_the_question_to_another_one(self):
+        for _ in self.on():
             self.fresh()
-            plan = self.quote(1500, 100, (200,), line="1,500 of them. Go?")
-            self.assertEqual(self.answer(plan, "Yes, go ahead.", 600), [plan["id"]])
+            plan = self.quote(30, 100, (200,), line="Would you like me to explain the filters?")
+            self.say("Yea do that.", 600)
+            self.assertEqual(self.start(plan, text="They pick by county. Want an example?"), [])
+            self.assertEqual(self.last(), "They pick by county. Want an example?")
+            self.assertEqual(self.answer(plan, "Yes.", 1000), [])
+
+    def test_a_yes_after_the_conversation_moved_on_starts_nothing(self):
+        for source in self.on():
+            for how in ("answered", "not answered yet", "asked before the quote", "spoken"):
+                for words, good in (("Yea do that.", False), ("yes, code {code}", True)):
+                    with self.subTest(how, words=words, source=source):
+                        self.fresh()
+                        if how == "asked before the quote":
+                            plan = self.quote(30, 100, (200,))
+                            with bus.transaction() as tx:  # Another employee's answer to something they asked earlier.
+                                batch.posted(tx, {"task_type": "operator_message", "conversation_id": plan["conversation_id"],
+                                                  "payload": {"operator_id": "op", "channel_id": self.channel}}, self.at(400))
+                        else:
+                            plan = self.quote(30, 100, (200,))
+                            link = rooms.join("room", "atlas", self.channel, "op") if how == "spoken" else None
+                            if link:
+                                self.send("How do the filters work?", channel=self.channel, link=link)
+                                self.turn("They pick by county.")
+                            else:
+                                self.say("How do the filters work?", 300)
+                                if how == "answered":
+                                    self.turn("Would you like an example of the county filter?", posts=(400,))
+                                else:
+                                    self.change(bus._mem_tasks[-1], status="done", finished_at=bus._now())
+                        self.assertEqual(self.answer(plan, words.format(code=plan["code"]), 600), [plan["id"]] if good else [])
+                        if not good:
+                            self.assertIn("about something else", self.told())
+                            self.assertEqual(self.answer(plan, "Yea do that.", 1000), [plan["id"]])
+
+    def test_replying_to_the_question_still_picks_it_later(self):
+        for _ in self.on("discord"):
+            self.fresh()
+            plan = self.quote(30, 100, (200,))
+            self.say("How do the filters work?", 300)
+            self.turn("Would you like an example of the county filter?", posts=(400,))
+            self.assertEqual(self.answer(plan, "Yea do that.", 600, ref=400), [])
+            self.assertEqual(self.answer(plan, "Yea do that.", 1000, ref=200), [plan["id"]])
+
+    def test_a_message_that_reaches_us_late_is_placed_where_it_was_sent(self):
+        for source in self.on():
+            for at, good in ((150, True), (300, False)):  # Sent before the question, or after it.
+                with self.subTest(at=at, source=source):
+                    self.fresh()
+                    plan = self.quote(30, 100, (200,))
+                    self.say("How do the filters work?", at)
+                    self.turn("They pick by county.", posts=(700,))
+                    self.assertEqual(self.answer(plan, "Yea do that.", 600), [plan["id"]] if good else [])
+
+    def test_a_scheduled_report_after_the_question_takes_the_plain_yes_away(self):
+        """The real scheduled task and its real delivery. It can end in a question of its own."""
+        for source in self.on():
+            for words, good in (("Yea do that.", False), ("yes, code {code}", True)):
+                with self.subTest(words, source=source):
+                    self.fresh()
+                    plan = self.quote(30, 100, (200,))
+                    row = scheduler.enqueue(self.agents["roma"], {"skill": "lm-hygiene-audit"}, reason="scheduled", channel_id=self.channel)
+                    self.change(row, status="ready", result={"text": "9 records need a task. Want me to list them?"})
+                    self.post.side_effect = lambda *a, **kw: self.at(400)
+                    self.assertTrue(dispatcher.deliver(self.row(row)))
+                    self.assertEqual(self.answer(plan, words.format(code=plan["code"]), 600), [plan["id"]] if good else [])
+
+    def test_a_jobs_own_progress_does_not_take_the_question_away(self):
+        for _ in self.on():
+            self.fresh()
+            plan = self.quote(30, 100, (200,))
+            with bus.transaction() as tx:
+                batch.posted(tx, {"task_type": "batch_chunk", "conversation_id": None,
+                                  "payload": {"operator_id": "op", "channel_id": self.channel}}, self.at(400))
+            self.assertEqual(self.answer(plan, "Yea do that.", 600), [plan["id"]])
+
+    def test_the_same_yes_delivered_again_starts_it_once(self):
+        for _ in self.on():
+            self.fresh()
+            plan = self.quote(30, 100, (200,))
+            self.assertEqual(self.answer(plan, "Yea do that.", 600), [plan["id"]])
+            self.assertEqual(self.say("Yea do that.", 600), [])
+            self.assertEqual(self.answer(plan, "Yes.", 1000), [])
+            self.assertEqual(self.queued(), [plan["id"]])
+
+    def test_the_agent_can_use_the_code_and_only_where_the_plan_was_made(self):
+        """A later turn shows the agent the chat, not the plan's id."""
+        for _ in self.on():
+            self.fresh()
+            plan = self.quote(30, 100, (200,))
+            self.say("What's waiting?", 300)
+            self.turn(shared.use("batch_status"), ASK, posts=(400,))
+            self.assertIn(plan["code"], self.told())
+            other = {"operator_id": "op2", "channel_id": self.channel, "first_message_id": self.at(600), "text": "yes"}
+            self.assertIn("No saved plan", batch.approval_problem("yes", plan["code"], other))
+            self.assertEqual(self.answer({"id": plan["code"]}, "Yea do that.", 600), [plan["id"]])
+
+    def test_one_yes_never_starts_a_job_and_saves_a_change(self):
+        """A real write preview and its approval, beside the job. The model tries both on every yes, in both orders."""
+        tags = replace(next(t for t in skills.tools_for(self.agents["quinn"]) if t.name == "account_tags"), skill="")
+        held, run_tool, saved = skills.tools_for, skills.run_tool, []
+
+        def run(tool, inp, *rest, **how):
+            if tool.name != "account_tags":
+                return run_tool(tool, inp, *rest, **how)
+            if inp.get("commit"):
+                saved.append(inp["title"])
+            return json.dumps({"ok": True, "result": {"commit": bool(inp.get("commit")), "risk": "write"}}), False
+
+        self.enterContext(patch.object(skills, "tools_for", lambda agent, *a, **kw: [*held(agent, *a, **kw), tags]))
+        self.enterContext(patch.object(skills, "run_tool", run))
+
+        def preview(at, post):
+            self.say("Preview an Alpha tag.", at)
+            self.turn(shared.use("account_tags", action="create", title="Alpha"), "Create the Alpha tag in DataSift?", posts=(post,))
+
+        for source in self.on():
+            for last, backwards in (("job", False), ("job", True), ("tag", False), ("tag", True)):
+                with self.subTest(last=last, backwards=backwards, source=source):
+                    self.fresh()
+                    saved.clear()
+                    if last == "job":
+                        preview(100, 200)
+                    plan = self.quote(30, 300, (400,))
+                    if last == "tag":
+                        preview(500, 550)
+                    self.say("Yes, go ahead.", 600)
+                    job = shared.use("start_batch", plan_id=plan["id"])
+                    write = shared.use("account_tags", action="create", title="Alpha", commit=True)
+                    self.turn(*((write, job) if backwards else (job, write)), "Okay.", posts=(900,))
+                    self.assertEqual((self.queued(), saved), ([plan["id"]], []) if last == "job" else ([], ["Alpha"]))
 
     def test_every_message_in_the_turn_has_to_qualify(self):
         for source in self.on():
