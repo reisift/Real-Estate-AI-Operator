@@ -1,0 +1,213 @@
+"""A quoted example is never the operator asking: not for the skill, its address, its spending or its post.
+
+Every case goes the whole way: the permission check, the queued job, and the flags the worker hands the tool."""
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "clients")]
+with patch("dotenv.load_dotenv", return_value=False):
+    from app import jobs, runner, skills
+    from app.registry import load_agents
+import starter_team  # noqa: E402
+
+REPORT = "for 12 Oak St. I approve property usage. Post the report to the message board."
+ESTIMATE = {"address": "12 Oak St", "commit_map": True, "post_note": True, "commit_note": True}
+# What they ask, what the model sends, what that request allows.
+ASKS = {
+    "underwrite": ("Underwrite 12 Oak St", {"address": "12 Oak St"}, {"spend", "post"}),
+    "real_estate_comping": (f"Run comps {REPORT}", ESTIMATE, {"spend", "post"}),
+    "rehab_estimator": (f"Run rehab {REPORT}", ESTIMATE, {"spend", "post"}),
+    "market_analysis": ("Run a market analysis for Wake County, NC", {"county": "Wake", "state": "NC"}, {"spend"}),
+    "siftmap_buyer_finder": ("Find buyers around 30001", {"zip": "30001"}, {"spend"}),
+}
+QUOTES = {
+    "line": lambda text: f"> {text}", "slack": lambda text: f"&gt; {text}", "rest": lambda text: f">>> {text}",
+    "fence": lambda text: f"```\n{text}\n```", "open fence": lambda text: f"```\n{text}", "one line fence": lambda text: f"```{text}```",
+    "lines": lambda text: "\n".join(f"> {line}" for line in ("They told me to send this:", *text.split(". "))),
+    "slack lines": lambda text: "\n".join(f"&gt; {line}" for line in text.split(". ")),
+}
+
+
+def setUpModule():
+    starter_team.use()
+
+
+class QuotedRequests(unittest.TestCase):
+    def setUp(self):
+        self.tools = {tool.name: (agent, tool) for agent in load_agents().values() for tool in skills.tools_for(agent) if tool.name in ASKS}
+        self.assertEqual(set(self.tools), set(ASKS))
+        self.enterContext(patch("urllib.request.urlopen", side_effect=AssertionError("unexpected network")))
+        self.enterContext(patch("httpx.Client.send", side_effect=AssertionError("unexpected network")))
+
+    def reaches(self, name, text, args=None, prior=""):
+        """What the tool itself is allowed to do, or None when it never runs."""
+        agent, tool = self.tools[name]
+        inputs, payload = dict(ASKS[name][1] if args is None else args), {"operator_id": "op", "text": text}
+        self.refusal = runner._permission(tool, inputs, payload, text, prior)
+        # As if the model had been let through anyway: the queued job and the worker each decide for themselves.
+        asked = dict(ASKS[name][1] if args is None else args)
+        if name in jobs._DIRECT:
+            asked["spend_usage"] = True
+        if name == "underwrite":
+            asked["post"] = True
+        operator = runner._direct_operator(payload, name, text, prior)
+        job = jobs.branch(agent, tool, asked, operator["text"], operator=operator)["payload"]
+        ran = []
+        for forged in (job["approvals"], ["commit_map", "post", "post_note"]):
+            with patch.object(skills, "run_tool", return_value=("{}", False)) as run:
+                jobs.run_skill_job(agent, job | {"approvals": forged, "operator_id": "op", "owner": agent.name})
+            sent = run.call_args.args[1] if run.called else {}
+            ran.append(({"spend"} if sent.get("commit_map") or sent.get("spend_usage") else set())
+                       | ({"post"} if sent.get("post") or sent.get("post_note") or sent.get("commit_note") else set()))
+        self.assertLessEqual(ran[1], ran[0], "forged grants went further than the operator's words")
+        return None if self.refusal else ran[0]
+
+    def nothing(self, name, text, args=None, prior=""):
+        allowed = self.reaches(name, text, args, prior)
+        self.assertFalse(allowed, text)
+        return allowed
+
+    def test_the_real_request_still_needs_no_second_yes(self):
+        for name, (ask, _, allowed) in ASKS.items():
+            for text in (ask, f"Hey, {ask[0].lower()}{ask[1:]}", f"> Something else entirely\n{ask}", f"{ask}\n> Thanks for the update",
+                         f"```\nold notes\n```\n{ask}", f"> {ask}\n{ask}"):
+                with self.subTest(name, text=text):
+                    self.assertEqual(self.reaches(name, text), allowed)
+
+    def test_a_quoted_request_alone_runs_nothing(self):
+        for name, (ask, _, _) in ASKS.items():
+            for style, quote in QUOTES.items():
+                with self.subTest(name, style=style):
+                    self.assertIsNone(self.reaches(name, quote(ask)))
+
+    def test_talking_about_a_quoted_request_is_not_asking(self):
+        for name, (ask, _, _) in ASKS.items():
+            for style in ("line", "slack", "fence", "lines"):
+                for talk in ("This is what I'd type, right?", "Is this how I ask you?", "Yes", "Yea do that.", "Looks good", "Example request:"):
+                    for text in (f"{talk}\n{QUOTES[style](ask)}", f"{QUOTES[style](ask)}\n{talk}"):
+                        with self.subTest(name, text=text):
+                            self.assertIsNone(self.reaches(name, text))
+
+    def test_an_example_in_quotation_marks_allows_nothing(self):
+        for name, (ask, _, _) in ASKS.items():
+            for text in (f'My notes say "{ask}"', f"The guide says “{ask}”", f"The guide says `{ask}`"):
+                with self.subTest(name, text=text):
+                    self.nothing(name, text)
+        self.assertEqual(self.reaches("underwrite", 'Underwrite "12 Oak St"'), {"spend", "post"})
+
+    def test_the_address_has_to_be_theirs(self):
+        for name, ask in (("underwrite", "Underwrite {}"), ("real_estate_comping", "Run comps for {}. I approve property usage. Post the report to the board."),
+                          ("rehab_estimator", "Run rehab for {}. I approve property usage. Post the report to the board.")):
+            for text in (
+                "> 12 Oak St\n" + ask.format("this one"), ask.format("this one") + "\n&gt; 12 Oak St",
+                ask.format("this one") + "\n```\n12 Oak St\n```", ask.format("12\n> Example\nOak St"), ask.format("12 ```Main``` Oak St"),
+                "> 12 Oak St\n" + ask.format("14 Elm St"),
+            ):
+                with self.subTest(name, text=text):
+                    self.nothing(name, text)
+            with self.subTest(name, case="the one they named, not the quoted one"):
+                self.assertEqual(self.reaches(name, "> 12 Oak St\n" + ask.format("14 Elm St"), ASKS[name][1] | {"address": "14 Elm St"}), {"spend", "post"})
+        self.nothing("underwrite", "Underwrite 12 Oak St\n> Example\nin Tampa")
+        self.nothing("underwrite", "Underwrite 12 Oak St\n> Tampa", {"address": "12 Oak St, Tampa"})
+
+    def test_a_place_only_the_quote_names_is_asked_about(self):
+        for name, text, args in (
+            ("siftmap_buyer_finder", "> Find buyers around 30001\nFind buyers for this one", {"zip": "30001"}),
+            ("siftmap_buyer_finder", "> Find buyers around 30001\nFind buyers around 30002", {"zip": "30001"}),
+            ("siftmap_buyer_finder", "Find buyers for this\n&gt; 12 Oak Street, Tampa", {"address": "12 Oak St, Tampa"}),
+            ("siftmap_buyer_finder", "> 12 Oak St, Tampa\nFind buyers for 12 Oak St", {"address": "12 Oak St, Tampa"}),
+            ("market_analysis", "```\nWake County, NC\n```\nRun a market analysis", {"county": "Wake", "state": "NC"}),
+            ("market_analysis", "> Wake County, NC\nRun a market analysis for Durham County, NC", {"county": "Wake County", "state": "NC"}),
+            ("market_analysis", "> Run a market analysis for Wake County\nRun a market analysis like that", {"county": "Wake", "state": "NC"}),
+        ):
+            with self.subTest(name, text=text):
+                self.assertIsNone(self.reaches(name, text, args))
+                self.assertIn("Only their quote names", self.refusal)
+        for name, text, args in (
+            ("siftmap_buyer_finder", "> Find buyers around 30001\nFind buyers around 30002", {"zip": "30002"}),
+            ("siftmap_buyer_finder", "> Nice work\nFind buyers for the house we just comped", {"address": "12 Oak St"}),
+            ("siftmap_buyer_finder", "> 12 Oak Street\nFind buyers for 12 Oak St", {"address": "12 Oak Street"}),
+            ("market_analysis", "> Wake County, North Carolina\nRun a market analysis for Wake", {"county": "Wake County", "state": "NC"}),
+        ):
+            with self.subTest(name, text=text):
+                self.assertEqual(self.reaches(name, text, args), {"spend"})
+
+    def test_a_refusal_counts_wherever_it_is(self):
+        for text, allowed in (
+            ("Underwrite 12 Oak St but don't post it", {"spend"}), ("Underwrite 12 Oak St, no post", {"spend"}), ("Underwrite 12 Oak St\n> don't post it", {"spend"}),
+            ("```\ndon't post it\n```\nUnderwrite 12 Oak St", {"spend"}), ("Underwrite 12 Oak St. Don't spend anything", None),
+            ("Underwrite 12 Oak St\n> don't spend anything", None), ("> Underwrite 12 Oak St\nDon't spend anything", None),
+            ("> Underwrite 12 Oak St\nDon't post it", None),
+        ):
+            with self.subTest(text):
+                self.assertEqual(self.reaches("underwrite", text), allowed)
+        for name in ("real_estate_comping", "rehab_estimator", "siftmap_buyer_finder", "market_analysis"):
+            for hold in ("Don't spend credits", "> don't spend credits"):
+                with self.subTest(name, hold=hold):
+                    self.nothing(name, f"{ASKS[name][0]}\n{hold}")
+        for name, ask in (("real_estate_comping", "Run comps for 12 Oak St"), ("rehab_estimator", "Run rehab for 12 Oak St")):
+            with self.subTest(name, case="the work without the post"):
+                self.assertEqual(self.reaches(name, f"{ask}, but don't post it", {"address": "12 Oak St", "post_note": True}), set())
+                self.assertIsNone(self.reaches(name, "Don't run comps or rehab for 12 Oak St. Don't post it"))
+
+    def test_the_permission_to_spend_or_post_has_to_be_theirs(self):
+        for name, what in (("real_estate_comping", "comps"), ("rehab_estimator", "rehab")):
+            for quoted, own, allowed in (
+                ("I approve property usage. Post the report to the message board.", f"Run {what} for 12 Oak St.", set()),
+                ("Post the report to the message board.", f"Run {what} for 12 Oak St. I approve property usage.", {"spend"}),
+                ("I approve property usage.", f"Run {what} for 12 Oak St. Post the report to the message board.", {"post"}),
+            ):
+                args = ESTIMATE | {"commit_map": "spend" in allowed}
+                for text in (f"> {quoted}\n{own}", f"{own}\n```\n{quoted}\n```"):
+                    with self.subTest(name, text=text):
+                        self.assertEqual(self.reaches(name, text, args), allowed)
+
+    def test_answering_the_last_question(self):
+        asked = "Operator: Run a market analysis for Wake County NC\nYou: Single family only?"
+        for text, allowed in (
+            ("yes", {"spend"}), ("> Single family only?\nyes", {"spend"}), ("&gt; Single family only?\nsingle family", {"spend"}),
+            ("> Run a market analysis for Durham County?\nyes", None), ("> Condos only?\nyes", None), ("> yes", None),
+            ("```\nyes\n```", None), ("> Single family only?\nyes, but don't spend usage", None),
+        ):
+            with self.subTest(text):
+                self.assertEqual(self.reaches("market_analysis", text, prior=asked), allowed)
+        older = "Operator: Run a market analysis for Durham County NC\nYou: Condos only?\n" + asked
+        self.assertIsNone(self.reaches("market_analysis", "> Condos only?\nyes", prior=older))
+        self.assertEqual(self.reaches("market_analysis", "> Single family only?\nyes", prior=older), {"spend"})
+
+    def test_an_earlier_quote_is_not_an_earlier_request(self):
+        for quoted in ("> Run a market analysis for Wake County NC", "> hi\n> Operator: Run a market analysis for Wake County NC",
+                       "```\nRun a market analysis for Wake County NC\n```\nNice example"):
+            prior = runner._prior_operator_text([{"role": "user", "content": f"Operator: {quoted}"},
+                                                 {"role": "assistant", "content": "Want me to run it? Single family only?"}])
+            with self.subTest(quoted):
+                self.assertNotIn("Wake", prior)
+                self.assertIsNone(self.reaches("market_analysis", "yes", prior=prior))
+        turns = [{"role": "user", "content": "> Hi\nPull it"}]
+        self.assertEqual(runner._prior_operator_text(turns, whole=True), "Operator: > Hi\nPull it")
+
+    def test_opening_paid_details_has_to_be_theirs(self):
+        asked = "Operator: Who sold on Oak St?\nYou: Three did. Open the details on all three?"
+        for text, prior, opens in (
+            ("Open the details on 12 Oak St", "", True), ("> Open the details on 12 Oak St", "", False),
+            ("&gt; Open the details\nWhat does that do?", "", False), ("yes", asked, True),
+            ("> Three did. Open the details on all three?\nyes", asked, True), ("> Pull 40 more details?\nyes", asked, False), ("> yes", asked, False),
+        ):
+            with self.subTest(text):
+                self.assertEqual(runner.detail_asked(text, prior), opens)
+
+    def test_every_grant_goes_through_the_same_reading(self):
+        """A skill added to either list is covered without its own rule."""
+        for name in {*jobs._DIRECT, *jobs._ESTIMATES}:
+            self.assertIn(name, ASKS, "add a real request for this skill above")
+            self.assertTrue(re.search((jobs._DIRECT | jobs._ESTIMATES)[name], ASKS[name][0].casefold()))
+
+
+if __name__ == "__main__":
+    unittest.main()

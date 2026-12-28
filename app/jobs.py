@@ -9,7 +9,7 @@ from typing import Any
 
 from clients import address_match
 
-from . import privacy, skills, state, usage
+from . import privacy, quotes, skills, state, usage
 from .registry import Agent
 
 from datasift_account import plan_digest, write_plans  # noqa: E402 — skills puts clients/ on sys.path
@@ -543,6 +543,13 @@ _NO_SPEND = re.compile(
 )
 
 
+_POST_REPORT = re.compile(
+    r"\b(?:post|put|write|save) (?:it |that |the |this |a |my |your |comps? |rehab |"
+    r"report |summary |estimate |results? |on |to |record |message )*(?:board|note)\b"
+)
+_USE_USAGE = re.compile(
+    r"\b(?:i (?:approve|authorize)|use|spend) (?:the |my |our )?(?:property usage|siftmap usage|credits)\b"
+)
 _STOP_AFTER_ADDRESS = re.compile(
     r"\b(?:but|without|and|or|please|pls|for|with|using|then|also|today|now|asap|thanks?|"
     r"don t|dont|do not|no|never|skip|quick|full|mode|arv|buyers?)\b"
@@ -567,23 +574,61 @@ def _address_matches_operator(operator_text: str, tool_address: str) -> bool:
     return address_match.compare(said, raw_addr) == "match"
 
 
+def _fold(text: str) -> str:
+    return " ".join(str(text or "").replace("’", "'").casefold().split())
+
+
+def _asked(text: str, request: re.Pattern) -> bool:
+    """They asked for it themselves, in one unbroken piece. A quote or a written-out example isn't asking."""
+    return any(request.search(_fold(quotes.without_examples(piece, request))) for piece in quotes.pieces(text))
+
+
+def _place_words(text: str) -> set[str]:
+    text = str(text or "")
+    words, _ = address_match.locality(text)
+    unit = address_match.unit_of(text)
+    return (words | set(re.findall(r"\b\d{5}\b", text)) | ({f"unit {unit}"} if unit else set())) - {"county"}
+
+
+def quoted_place(text: str, args: dict) -> str:
+    """The place this would run on, when only a quote named it. A place from the conversation is fine."""
+    cited = _place_words("\n".join(quotes.cited(text)))
+    if not cited:
+        return ""
+    own = _place_words(quotes.own_words(text))
+    named = False
+    for field in ("address", "zip", "county", "city", "neighborhood", "state"):
+        place = _place_words(args.get(field) or "")
+        if field == "state" and named:
+            continue  # They named the county or address. Its state can come from what they quoted.
+        if place & cited - own:
+            return str(args[field]).strip()
+        named = named or bool(place and place <= own)
+    return ""
+
+
 def direct_grants(payload: dict, args: dict, tool_name: str) -> list[str]:
-    """Underwrite and buyer finder: the operator asking for it in their own words is the approval.
+    """Underwrite, buyer finder and market analysis: the operator asking for it in their own words is the approval.
 
     Underwrite gets usage and the record write (note, tags, PDF) unless they hold one back.
-    The buyer finder gets paid opens. A teammate's request or a rerun grants nothing.
+    The other two get paid opens. A teammate's request, a rerun, or a request or place that is only in a quote
+    grants nothing. Anything that holds spending or posting back counts wherever it is in the message.
     """
     pattern = _DIRECT.get(tool_name)
     if pattern is None or not payload.get("operator_id") or any(payload.get(k) for k in (
         "internal", "delegated", "handed_off_by", "rerun", "correction", "practice_id",
     )):
         return []
-    text = " ".join(str(payload.get("text") or "").replace("’", "'").casefold().split())
-    if not pattern.search(text) or re.search(r"\b(?:how (?:do|does|would|could)|what happens|explain|(?<!where )should we)\b", text):
+    said = str(payload.get("text") or "")
+    text = _fold(said)
+    if (not _asked(said, pattern) or quoted_place(said, args)
+            or re.search(r"\b(?:how (?:do|does|would|could)|what happens|explain|(?<!where )should we)\b", _fold(quotes.doubts(said)))):
         return []
     grants = [] if _NO_SPEND.search(text) else ["commit_map"]
     if tool_name == "underwrite":
-        if not _address_matches_operator(text, str(args.get("address") or "")):
+        address = str(args.get("address") or "")
+        if not all(any(_address_matches_operator(part, address) for part in parts)
+                   for parts in (quotes.pieces(said), [quotes.own_words(said)])):
             return []
         if "commit_map" not in grants:
             return []
@@ -616,22 +661,22 @@ def approvals(payload: dict, args: dict, tool_name: str) -> list[str]:
         "internal", "delegated", "handed_off_by", "rerun", "correction", "practice_id",
     )):
         return []
-    text = " ".join(str(payload.get("text") or "").replace("’", "'").casefold().split())
-    if re.search(r"\b(?:no|not|never|don't|dont|without|should|would|if|unless|avoid|except|maybe|might|"
-                 r"preview|example|explain|how to|how do|how can|what happens|what does|could we)\b", text):
+    said = str(payload.get("text") or "")
+    if (re.search(r"\b(?:no|not|never|don't|dont|without|unless|avoid|except)\b", _fold(said))
+            or re.search(r"\b(?:should|would|if|maybe|might|preview|example|explain|how to|how do|how can|what happens|"
+                         r"what does|could we)\b", _fold(quotes.doubts(said)))):
         return []
     # Don't infer which report to publish or expand a partial address to a different city.
-    named = [name for name, pattern in _ESTIMATES.items() if pattern.search(text)]
+    named = [name for name, pattern in _ESTIMATES.items() if _asked(said, pattern)]
     address = " ".join(re.findall(r"\w+", str(args.get("address") or "").casefold()))
-    request = " ".join(re.findall(r"\w+", text))
+    requests = [" ".join(re.findall(r"\w+", _fold(piece))) for piece in quotes.pieces(said)]
     if (named != [tool_name] or not re.match(r"\d+\w* \w", address)
-            or f" {address} " not in f" {request} "):
+            or not any(f" {address} " in f" {request} " for request in requests)):
         return []
     grants = []
-    if re.search(r"\b(?:post|put|write|save) (?:it |that |the |this |a |my |your |comps? |rehab |"
-                 r"report |summary |estimate |results? |on |to |record |message )*(?:board|note)\b", text):
+    if _asked(said, _POST_REPORT):
         grants.append("post_note")
-    if re.search(r"\b(?:i (?:approve|authorize)|use|spend) (?:the |my |our )?(?:property usage|siftmap usage|credits)\b", text):
+    if _asked(said, _USE_USAGE):
         grants.append("commit_map")
     return grants
 

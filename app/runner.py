@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import batch, brain, chat, config, datasets, jobs, llm, objectives, privacy, scope, skills, spend, timings, usage
+from . import batch, brain, chat, config, datasets, jobs, llm, objectives, privacy, quotes, scope, skills, spend, timings, usage
 from .hello import CHAIN
 from .registry import Agent, load_agents, playbook_path
 
@@ -576,8 +576,12 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
         if args.get("commit_map") and "commit_map" not in grants:
             return "Opening property detail needs the operator's explicit usage approval for this address."
     if tool.name in jobs._DIRECT:
-        grants = [] if managed else jobs.direct_grants(_direct_operator(payload, tool.name, heard, prior), args, tool.name)
+        operator = _direct_operator(payload, tool.name, heard, prior)
+        grants = [] if managed else jobs.direct_grants(operator, args, tool.name)
         args.update(jobs.apply_direct(tool.name, args, grants))
+        place = "" if managed or _not_operator(payload) else jobs.quoted_place(operator.get("text") or "", args)
+        if place and tool.name != "underwrite":
+            return f"Only their quote names {place}. Nothing ran. Ask whether that's the place they want."
         if tool.name == "underwrite" and "commit_map" not in grants:
             return ("Underwrite runs only when the operator asks for it in their own words and names the address. "
                     "Ask them to confirm the address, or run comps or rehab alone.")
@@ -1415,13 +1419,22 @@ _DETAIL_GO = re.compile(
 )
 
 
+def _answers_last(heard: str, prior: str) -> bool:
+    """A short answer goes with the last thing we said. A quote of anything else means they're answering that instead."""
+    if not quotes.cited(heard):
+        return True
+    turns = re.split(r"(?m)^(?=(?:You|Operator): )", prior or "")
+    ours = [turn[5:] for turn in turns if turn.startswith("You: ")]
+    return bool(ours) and not quotes.mismatch(heard, ours[-1], [turn for turn in ours[:-1] if turn.strip() != ours[-1].strip()])
+
+
 def detail_asked(heard: str, prior: str = "") -> bool:
     """True when this turn, or a continue after a prior open, asks to spend a detail pull."""
     if _NO_USAGE.search(heard or ""):
         return False
-    if _DETAIL_ASK.search(heard or ""):
+    if any(_DETAIL_ASK.search(piece) for piece in quotes.pieces(heard)):
         return True
-    return bool(prior and _DETAIL_ASK.search(prior) and _DETAIL_GO.search(heard or ""))
+    return bool(prior and _DETAIL_ASK.search(prior) and _DETAIL_GO.search(quotes.own_words(heard)) and _answers_last(heard, prior))
 
 
 def owner_map_detail(payload: dict, heard: str, prior: str, action: str) -> bool:
@@ -1437,8 +1450,9 @@ def owner_map_detail(payload: dict, heard: str, prior: str, action: str) -> bool
     )
 
 
-def _prior_operator_text(talk: list | None) -> str:
-    """The live thread, both sides. A follow-up has to see what was just said."""
+def _prior_operator_text(talk: list | None, *, whole: bool = False) -> str:
+    """The live thread, both sides. A follow-up has to see what was just said. What the operator quoted isn't a
+    request, so it's left out unless the whole thread is for reading."""
     chunks: list[str] = []
     for turn in (talk or [])[-8:]:
         role = turn.get("role")
@@ -1450,6 +1464,8 @@ def _prior_operator_text(talk: list | None) -> str:
         ).strip()
         if not content:
             continue
+        if role != "assistant" and not whole:
+            content = quotes.own_words(content) or "(only a quote)"
         who = "You" if role == "assistant" else "Operator"
         chunks.append(f"{who}: {content}")
     return "\n".join(chunks)
@@ -1484,7 +1500,10 @@ def _answered_request(heard: str, prior: str) -> str:
     """The operator request a short answer completes: our last line asked them one question."""
     before, _, last = (prior or "").rpartition("You: ")
     request = before.rsplit("Operator: ", 1)[-1].strip()
-    if not before or "?" not in last or "Operator: " in last or "?" in heard:
+    if not before or "?" not in last or "Operator: " in last or not _answers_last(heard, prior):
+        return ""
+    heard = quotes.own_words(heard)
+    if "?" in heard:
         return ""
     if _location_answer(heard, last) or _type_answer(heard, last) or _GO_AHEAD.fullmatch(heard.strip()):
         return request
@@ -1498,7 +1517,7 @@ def _direct_operator(payload: dict, tool_name: str, heard: str, prior: str) -> d
     request = _answered_request(heard, prior)
     if not request or not jobs._DIRECT["market_analysis"].search(" ".join(request.casefold().split())):
         return payload
-    return {**payload, "text": f"{request} {heard}"}
+    return {**payload, "text": f"{request}\n{heard}"}
 
 
 def _location_answer(heard, question):
@@ -1573,23 +1592,30 @@ def skill_was_requested(heard: str, skill: str = "", *, prior: str = "") -> bool
     """Ideation is not a skill run. Executing the named deliverable is.
 
     'What do you think about comps in Wake' stays a conversation.
-    'Run comps on 12 Main' runs the skill. 'Run it' after they named comps does too.
+    'Run comps on 12 Main' runs the skill. 'Run it' after they named comps does too. A quoted example does not.
     """
     heard = heard or ""
-    if spend.is_question(heard) or re.search(
-        r"\b(?:don['’]?t|do not|never|without|no need to|skip)\s+(?:ask|have|run|check|pull|execute|do|send|give|show|get|post|share)\b",
-        heard, re.I,
+    # For these, "don't post it" holds back the post, not the work (jobs.direct_grants and jobs.approvals).
+    posts = {*jobs._DIRECT, *jobs._ESTIMATES}
+    if spend.is_question(quotes.doubts(heard)) or any(
+        held[1].casefold() != "post" or skill.replace("-", "_") not in posts for held in re.finditer(
+            r"\b(?:don['’]?t|do not|never|without|no need to|skip)\s+"
+            r"(ask|have|run|check|pull|execute|do|send|give|show|get|post|share)\b", heard, re.I,
+        )
     ):
         return False
-    if _ask_matches(heard, skill):
+    parts = quotes.pieces(heard)
+    asked = prior if _answers_last(heard, prior) else ""  # What a short answer can complete.
+    heard = quotes.own_words(heard)
+    if _ask_matches(heard, skill) and any(_ask_matches(part, skill) for part in parts):
         return True
     named = _SKILL_NAMED.get(skill)
-    if named and _EXECUTE_IT.search(heard) and prior and named.search(prior) and not _wondering(heard):
+    if named and _EXECUTE_IT.search(heard) and asked and named.search(asked) and not _wondering(heard):
         return True
-    if named and prior:
+    if named and asked:
         # Only complete the immediately preceding request for a missing field or confirmation.
         # A bare yes after some unrelated exchange is not an instruction to rerun a report.
-        before, _, last = prior.rpartition("You: ")
+        before, _, last = asked.rpartition("You: ")
         request = before.rsplit("Operator: ", 1)[-1]
         if before and "?" in last and _ask_matches(request, skill) and "Operator: " not in last:
             if _GO_AHEAD.fullmatch(heard) and named.search(last) and re.search(r"\b(run|pull|execute)\b", last, re.I):
@@ -1603,7 +1629,7 @@ def skill_was_requested(heard: str, skill: str = "", *, prior: str = "") -> bool
                     return True
                 if re.search(r"\b(address|property)\b", last, re.I) and _RECORD_ASK.search(heard):
                     return True
-    elif prior and _GO_AHEAD.fullmatch(heard) and _ask_matches(prior, skill):
+    elif asked and _GO_AHEAD.fullmatch(heard) and _ask_matches(asked, skill):
         return True
     if (
         skill == "datasift-account"
@@ -2039,7 +2065,7 @@ def voice_messages(
     ledger = spend.note(heard, speaker=agent.name)
     opened = brain.opened_note(heard, skip=brain.loaded(agent.brain))
     said = f"They are speaking out loud.\n\nOperator: {heard}"
-    thread = _prior_operator_text(talk)
+    thread = _prior_operator_text(talk, whole=True)
     if thread:
         said = (
             "Active conversation, just spoken. Stay on it. "

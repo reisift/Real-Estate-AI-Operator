@@ -1274,6 +1274,7 @@ def check_replays() -> None:
         "test_custom_team",
         "test_new_agent",
         "test_usage_policy",
+        "test_quoted_requests",
         "test_property_resolver",
         "test_skill_dependencies",
         "test_assignments",
