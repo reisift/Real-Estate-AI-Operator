@@ -10,7 +10,7 @@ from typing import Any
 
 from clients import address_match
 
-from . import batch, privacy, skills, state, usage
+from . import batch, config, privacy, skills, state, usage
 from .registry import Agent, load_agents
 
 from datasift_account import plan_digest, write_plans  # noqa: E402 — skills puts clients/ on sys.path
@@ -1079,6 +1079,32 @@ def close_question(tx, row: dict) -> None:
             tx.put(key, {**saved, "open": None})
 
 
+def _room_posts(channel: Any, thread: Any) -> str:
+    return f"approval_room:{channel}:{thread or ''}"
+
+
+def posted(tx, row: dict, message: Any) -> None:
+    """Part of a message went up. One nobody asked for, like a scheduled report, belongs to no conversation, so it can't
+    close a question itself. Everyone in that room or thread reads it, so keep its place there."""
+    if row["payload"].get("operator_id") or row.get("conversation_id") or not row.get("slack_channel"):
+        return
+    # On Discord a thread is its own channel, and this column is only the message being replied to.
+    key = _room_posts(row["slack_channel"], row.get("slack_thread") if config.CHAT_PLATFORM == "slack" else "")
+    tx.put(key, [*(tx.get(key, lock=True) or [])[-_KEPT:], str(message)])
+
+
+def _moved_on(question: dict, messages: list[dict], room: Any) -> bool:
+    """Something else was posted to the room between the question and their answer, so a plain yes isn't about the question.
+    Replying to it still is, and so is what they add after that reply."""
+    last = (question.get("posts") or [""])[-1]
+    for message in messages:
+        sent = message.get("first_message_id")
+        if not message.get("reply_ref") and any(sent_before(last, post) and not sent_before(sent, post) for post in room or ()):
+            return True
+        last = sent or last
+    return False
+
+
 def delivered(tx, row: dict) -> None:
     """The whole message is posted. Only now were its previews shown, and only now can its question be answered.
     A pending, partial, failed or unconfirmed post never gets here."""
@@ -1143,7 +1169,8 @@ def _question_in(saved: dict, message: str) -> dict | None:
 def take_question(tx, payload: dict, message: dict) -> dict | None:
     """The question this message answers, fixed when it arrives. A question gets one answer: whatever they say next
     closes it. Replying to a certain message picks the question in that message, or none. A message that was sent before
-    the whole question was posted, or is a reply to something else, leaves it open."""
+    the whole question was posted, or is a reply to something else, leaves it open. So does one that comes after a report
+    to the room: it doesn't answer the question, which can only be asked again."""
     key = _question_scope(payload)
     saved = tx.get(key, lock=True)
     if not isinstance(saved, dict):
@@ -1152,6 +1179,8 @@ def take_question(tx, payload: dict, message: dict) -> dict | None:
     question = _question_in(saved, ref) if ref else waiting
     if question and not _had_seen(message, question):
         return None  # They can reply to the first part of a long message before the part with the question is up.
+    if question and _moved_on(question, [message], tx.get(_room_posts(message.get("channel_id"), message.get("thread")))):
+        return None
     if question and question == waiting:
         tx.put(key, {**saved, "open": None})
     return question if question and question["operator_id"] == str(payload.get("operator_id") or "") else None
@@ -1229,13 +1258,14 @@ def _answer(payload: dict, heard: str, items: list) -> dict:
     answer, so a write can't change what the rest of the message meant."""
     turn = _turn_id(payload)
     said = hashlib.sha1(str(heard or "").encode()).hexdigest()[:20]
+    room = state.get(_room_posts(payload.get("channel_id"), payload.get("thread")))
 
     def _once(old):
         saved = dict(old) if isinstance(old, dict) else {}
         answers = dict(saved.get("answers") or {})
         if turn and (answers.get(turn) or {}).get("said") == said:
             return saved, answers[turn]
-        answer = {"said": said, **_read_answer(payload, heard, items, saved)}
+        answer = {"said": said, **_read_answer(payload, heard, items, saved, room)}
         if turn:
             answers.pop(turn, None)
             saved["answers"] = {**dict(list(answers.items())[-_KEPT:]), turn: answer}
@@ -1244,12 +1274,15 @@ def _answer(payload: dict, heard: str, items: list) -> dict:
     return state.update(_question_scope(payload), _once)
 
 
-def _read_answer(payload: dict, heard: str, items: list, saved: dict) -> dict:
+def _read_answer(payload: dict, heard: str, items: list, saved: dict, room: Any = None) -> dict:
     """{"ops": the exact changes approved}, or {"why": what to tell the agent, "ask": the question to post}."""
     plan = _shown_plan(items, str(payload.get("operator_id") or ""), _turn_id(payload))
     question = payload.get("answering")
     if question and payload.get("owner") and question.get("agent") != payload["owner"]:
         question = None  # A teammate asked it.
+    passed = question if question and _moved_on(question, _messages(payload), room) else None
+    if passed:
+        question = None  # A report went up in between, and we only heard about it after their message.
     asked = _positions(question, plan)
     question = question if asked is not None else None
     choosing = bool(question) and question.get("kind") == "choose"
@@ -1262,7 +1295,7 @@ def _read_answer(payload: dict, heard: str, items: list, saved: dict) -> dict:
         return {"why": why + added, "ask": ask}
 
     # What's still open: the choice or the changes we last asked about, else everything that's waiting.
-    waiting = saved.get("open")
+    waiting = saved.get("open") or passed
     if waiting and (waiting["agent"] != payload.get("owner", waiting["agent"]) or _positions(waiting, plan) is None):
         waiting = None
     reask = question if choosing else waiting if asked is None else None

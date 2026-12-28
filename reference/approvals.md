@@ -20,7 +20,7 @@ Every write and every paid pull needs the operator's yes. This page says what co
 
 **It counts only once it's posted.** The question opens when the whole message has gone out. A post that's waiting, failed or cut off opens nothing, and a preview that never arrived has to be previewed again.
 
-**It gets one answer, from the person who was asked.** Their next message closes it, whatever it says. So does another answer posted after it, a newer preview, or a cancel. In a call the question is also posted in text, and the yes has to be typed.
+**It gets one answer, from the person who was asked.** Their next message closes it, whatever it says. So does another answer posted after it, a newer preview, or a cancel. After a scheduled report in the same room or thread, a plain yes is taken as being about the report. The app asks again, and a Discord reply to the question or a yes that names the change still works. In a call the question is also posted in text, and the yes has to be typed.
 
 **It can't reach a change they weren't talking about.** This covers a plain yes, a name and a code.
 

@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 import test_handoffs  # noqa: E402 — the module, so its own tests don't run again here
 
-from app import bus, chat, config, dispatcher, jobs, rooms, runner, skills, state  # noqa: E402
+from app import bus, chat, config, dispatcher, hello, jobs, rooms, runner, scheduler, skills, state  # noqa: E402
 from app.channels import Room  # noqa: E402
 from test_shared_work import PRIVATE, response, use  # noqa: E402
 
@@ -595,6 +595,127 @@ class ApprovalQuestions(unittest.TestCase):
             tx.save(row)
         self.assertTrue(dispatcher.deliver(row))
         self.wrote(self.reply("yea do that", TAG))
+
+    # ── H15: a report to the room comes between the question and the yes ─────
+    def report(self, text="9 records need a task. Want me to list them?", *, channel="", ok=True, row=None):
+        """The real scheduled task and its real delivery. It belongs to no operator and no conversation."""
+        row = row or scheduler.enqueue(self.agents["quinn"], {"skill": "kpi-engine"}, reason="scheduled", channel_id=channel or self.channel)
+        self.change(row, status="ready", result={"text": text})
+        self.assertEqual(dispatcher.deliver(self.row(row)), ok)
+        return self.row(row)
+
+    def test_a_plain_yes_after_a_report_saves_nothing_and_is_asked_again(self):
+        for source, direct in self.both_platforms():
+            for words in ASSENT[:4]:
+                with self.subTest(words, source=source, direct=direct):
+                    self.begin(direct)
+                    self.numbered(200, 400, 700, 1100, 1300)
+                    self.shown(TAG, BRAVO, ask=lambda: {"changes": [self.op("account_tags", "Alpha")]})
+                    self.report()
+                    self.wrote(self.reply(words, TAG, BRAVO, uid=self.at(600)))
+                    self.assertEqual(self.entries("done"), [])
+                    self.assertEqual(self.last(), "Okay.\n\nCreate just the Alpha tag in DataSift?")  # The same question, and only that one.
+                    self.wrote(self.reply(words, TAG, BRAVO, uid=self.at(1000)), "Alpha tag")
+                    self.wrote(self.reply(words, TAG, BRAVO, uid=self.at(1200)))
+
+    def test_what_still_answers_the_question_around_a_report(self):
+        for source, direct in self.both_platforms():
+            for name, at, words, ref, expected in (
+                ("sent before the report, heard after it", 300, "yea do that", None, True),
+                ("names the change", 600, "Yes, create the Alpha tag.", None, True),
+                ("replies to the question", 600, "yea do that", 200, True),
+                ("replies to the report", 600, "yea do that", 400, False),
+                ("a no", 600, "No, wait.", None, False), ("a no to the question", 600, "No, wait.", 200, False),
+            ):
+                if ref and source == "slack":
+                    continue
+                with self.subTest(name, source=source, direct=direct):
+                    self.begin(direct)
+                    self.numbered(200, 400, 700)
+                    self.shown(TAG)
+                    self.report()
+                    self.wrote(self.reply(words, TAG, uid=self.at(at), reply_ref=ref and self.at(ref)), *["Alpha tag"] * expected)
+
+    def test_only_a_report_that_was_posted_here_after_the_question_counts(self):
+        for source, direct in self.both_platforms():
+            for name in ("another room", "never posted", "before the question", "after the yes"):
+                with self.subTest(name, source=source, direct=direct):
+                    self.begin(direct)
+                    if name == "before the question":
+                        self.numbered(*([100, 150, 200, 700] if not direct else [150, 200, 700]))
+                        self.report()
+                        self.numbered(200, 700)
+                    else:
+                        self.numbered(200, 650 if name == "after the yes" else 400, 700)
+                    self.shown(TAG)
+                    if name == "never posted":
+                        with patch.object(chat, "post_message", return_value=None):
+                            self.report(ok=False)
+                    elif name == "another room":
+                        self.report(channel="999999999999999999")
+                    elif name == "after the yes":
+                        self.report()
+                    self.wrote(self.reply("yea do that", TAG, uid=self.at(600)), "Alpha tag")
+
+    def test_a_report_that_failed_partway_still_came_between(self):
+        for source, direct in self.both_platforms():
+            with self.subTest(source=source, direct=direct):
+                self.begin(direct)
+                self.numbered(200, 700)
+                self.shown(TAG)
+                with patch.object(chat, "post_message", side_effect=[self.at(400), None]):
+                    self.report("9 records need a task. Want me to list them? " * 100, ok=False)
+                self.wrote(self.reply("yea do that", TAG, uid=self.at(600)))
+
+    def test_a_report_we_hear_about_after_the_yes_is_still_checked_before_the_write(self):
+        """The message arrives while the report is going up. The report's place is saved before the write is tried."""
+        for source, direct in self.both_platforms():
+            for ref, expected in ((None, ()), (200, ("Alpha tag",))):
+                if ref and source == "slack":
+                    continue
+                with self.subTest(ref=ref, source=source, direct=direct):
+                    self.begin(direct)
+                    self.numbered(200, 400, 700, 1100)
+                    self.shown(TAG)
+                    task, = self.send("yea do that", channel=self.channel, room=self.room, uid=self.at(600), reply_ref=ref and self.at(ref))
+                    self.assertTrue(self.row(task)["payload"].get("answering"))
+                    self.report()
+                    self.quinn(self.writes(TAG), "Okay.")
+                    self.wrote(self.sent, *expected)
+                    if not expected:
+                        self.assertTrue(self.last().endswith("Create the Alpha tag in DataSift?"), self.last())
+                        self.wrote(self.reply("yea do that", TAG, uid=self.at(1000)), "Alpha tag")
+
+    def test_a_question_asked_after_the_report_is_answered(self):
+        for source, direct in self.both_platforms():
+            with self.subTest(source=source, direct=direct):
+                self.begin(direct)
+                self.numbered(200, 400, 500, 700)
+                self.shown(TAG)
+                self.report()
+                self.say("Quinn, preview the Delta tag instead", self.room)
+                self.shown(DELTA, ask=lambda: {"changes": [self.op("account_tags", "Delta")]})
+                self.wrote(self.reply("yea do that", TAG, DELTA, uid=self.at(600)), "Delta tag")
+
+    def test_a_report_in_the_channel_is_not_in_the_thread(self):
+        with patch.object(type(self), "source", "slack"), patch.object(config, "CHAT_PLATFORM", "slack"):
+            for where in ("channel", "thread"):
+                with self.subTest(where), bus.transaction() as tx:
+                    row = {"payload": {}, "slack_channel": "C1", "slack_thread": self.at(100) if where == "thread" else None}
+                    jobs.posted(tx, row, self.at(400))
+                    question, message = {"posts": [self.at(200)]}, {"first_message_id": self.at(600)}
+                    seen = {t: jobs._moved_on(question, [message], tx.get(jobs._room_posts("C1", t))) for t in (None, self.at(100))}
+                    self.assertEqual(seen, {None: True, self.at(100): where == "thread"})
+
+    def test_the_team_pitch_comes_between_too(self):
+        """Not scheduled, but it belongs to no conversation either. On Discord it replies to a message, and that isn't a thread."""
+        for _, direct in self.both_platforms():
+            self.begin(direct)
+            self.numbered(200, 400, 700)
+            self.shown(TAG)
+            reply_to = self.at(300) if self.source == "discord" else None
+            self.report("I map markets. Want to see yours?", row=hello.start_datasift_pitch(self.channel, reply_to, ["quinn"]))
+            self.wrote(self.reply("yea do that", TAG, uid=self.at(600)))
 
     def test_a_handoff_after_asking_asks_nothing(self):
         self.begin()
