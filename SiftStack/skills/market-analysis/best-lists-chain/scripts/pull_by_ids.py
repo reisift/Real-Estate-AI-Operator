@@ -16,8 +16,6 @@ Which account
   default          your own: DATASIFT_API_KEY in .env (the account the key belongs to)
   --key-env NAME   another account by its Open API key (.env NAME) plus --expect-email <the key owner's email>; the
                    search and the add route both take the key (verified 2026-11-05)
-  --target EMAIL   staff only: an allowlisted account by a pasted bearer token in REISIFT_TARGET_JWT_FILE; the
-                   token's email AND account id must match before anything is written
 
 pull    the dry run asks DataSift's documented quote how many new records the pull would add and how much of
         the record allowance is left, and stops there. --commit refuses on that same quote (more than the
@@ -48,7 +46,6 @@ import argparse
 import csv
 import json
 import os
-import re
 import sys
 import time
 from datetime import datetime
@@ -61,75 +58,8 @@ import d4d_call_list as d4d  # noqa: E402
 from d4d_call_list import Api, attach_to_record, env  # noqa: E402  (the uploader, loaded on first use)
 
 
-def _sp():
-    """siftmap_pull, loaded only for the staff --target path (a pasted token reaches SiftMap through its Map).
-    The allowance comes off the documented quote on every path."""
-    import siftmap_pull  # noqa: PLC0415
-    return siftmap_pull
-
-# Same allowlist as franklin_top30k.TARGETS: a pasted token may only ever write to one of these.
-TARGETS = {"staging@example.com": "00000000-0000-0000-0000-000000000001",
-           "data-staging@example.com": "00000000-0000-0000-0000-000000000002"}
-
-
-class _SessionApi:
-    """reisift_session.Session shaped like datasift_api_upload.Api, so d4d._call, attach_to_record and
-    siftmap_pull.Map run on a pasted token. Session.call takes method/body as keywords and the method
-    override as its own argument, and raises SessionError ("HTTP 429 on ...") where d4d._call's backoff
-    expects ApiError; calling it the Api way raised a TypeError before the first write (caught 2026-11-05)."""
-
-    def __init__(self, session):
-        self.s, self.api_key = session, ""
-
-    @property
-    def token(self):
-        return self.s.token
-
-    def _mint(self):
-        self.s._mint()
-
-    def call(self, path, method="GET", body=None, _retry=True, headers=None):
-        from datasift_api_upload import ApiError
-        from reisift_session import SessionError
-        try:
-            return self.s.call(path, method=method, body=body,
-                               method_override=(headers or {}).get("x-http-method-override"))
-        except SessionError as e:
-            hit = re.search(r"HTTP (\d{3})", str(e))
-            if not hit:
-                raise
-            raise ApiError(int(hit.group(1)), method, path, str(e)) from e
-
-
-class _MapSearch:
-    """search_by_ids / poll_saved call `_request`; siftmap_pull.Map speaks a key and a pasted JWT alike."""
-
-    def __init__(self, api):
-        self.map = _sp().Map(api)
-
-    def _request(self, path, method="POST", body=None):
-        return self.map._post(path, body or {})
-
-
 def clients(args) -> tuple:
-    """(CRM client, SiftMap client) for the target: prod-account's default login, a --key-env key, or a --target token."""
-    if args.target:
-        if args.target not in TARGETS:
-            raise SystemExit("REFUSING: %s is not an allowed target %s" % (args.target, sorted(TARGETS)))
-        f = os.environ.get("REISIFT_TARGET_JWT_FILE", "").strip()
-        if f and not os.environ.get("REISIFT_TARGET_JWT"):
-            os.environ["REISIFT_TARGET_JWT"] = Path(f).read_text(encoding="utf-8").strip()
-        try:
-            from reisift_session import Session
-        except ImportError:  # staff-only: the public release leaves it out
-            raise SystemExit("--target is a staff path (a pasted token on another account) and is not in this "
-                             "copy of SiftStack: use --key-env with the account's Open API key") from None
-        s = Session(target_email=args.target)
-        ident = s.verify_target()
-        d4d.gate(ident.get("account") == TARGETS[args.target],
-                 "token account %s is not %s (%s)" % (ident.get("account"), args.target, TARGETS[args.target]))
-        api = _SessionApi(s)
-        return api, _MapSearch(api)
+    """(CRM client, SiftMap client): your own key, or another account's key named by --key-env."""
     if not args.key_env:
         return Api(), d4d._siftmap()
     key = (os.environ.get(args.key_env) or env().get(args.key_env) or "").strip()
@@ -426,7 +356,6 @@ def main() -> int:
     ap.add_argument("--ids", required=True, help="JSON list of rows carrying dataflik_id")
     ap.add_argument("--list", dest="list_name", required=True, help="DataSift list the records go on")
     ap.add_argument("--tag", default="", help="tag to add (default: the list name)")
-    ap.add_argument("--target", default="", help="staff only: an allowlisted account email, token in REISIFT_TARGET_JWT_FILE")
     ap.add_argument("--key-env", default="", help="env var holding another account's Open API key (default: DATASIFT_API_KEY)")
     ap.add_argument("--expect-email", default="",
                     help="with --key-env: the email of the user the key belongs to; writes refuse otherwise")
@@ -441,8 +370,7 @@ def main() -> int:
     ap.add_argument("--probe-wait", type=float, default=5.0, help="minutes to wait for the probe id")
     ap.add_argument("--wait-min", type=float, default=15.0, help="minutes to wait for the batch to land")
     args = ap.parse_args()
-    d4d.gate(not (args.target and args.key_env), "pass --target or --key-env, not both")
-    account = args.key_env.lower() or args.target.split("@")[0].replace("+", "_")
+    account = args.key_env.lower()
     ids_path = Path(args.ids).resolve()
     run = Path("output/pull_by_ids") / account / ("%s_%s" % (ids_path.parent.name, ids_path.stem))
     if args.phase == "pull":

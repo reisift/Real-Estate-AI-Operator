@@ -1,8 +1,6 @@
 """reisift / DataSift bridge.
 
-Reuses the shared Deal Room `_api/clients` auth + CRM client rather than
-re-implementing them, and degrades to a stated reason when that path is not
-available (the receiver may run on a box that has no Deal Room checkout).
+Signs in with your own DATASIFT_API_KEY (`crm_standalone`) and degrades to a stated reason when it is not set.
 
 Every write here is gated on config.DRY_RUN so the whole agent can be run
 end-to-end against production data without touching a record.
@@ -13,8 +11,7 @@ import functools
 import logging
 import time
 import re
-import sys
-from typing import Any, Optional
+from typing import Optional
 
 from . import config, store
 
@@ -24,63 +21,16 @@ _UNAVAILABLE = ""
 
 
 @functools.lru_cache(maxsize=1)
-def _load():
-    """Import the Deal Room client modules once. Returns (reisift_auth, CRMClient)."""
-    global _UNAVAILABLE
-    if config.DEALROOM_API is None:     # staff-only opt-in; unset, the key client below is the one used
-        _UNAVAILABLE = "no Deal Room checkout (DEALROOM_API_PATH is unset)"
-        return None, None
-    clients = config.DEALROOM_API / "clients"
-    if not clients.exists():
-        _UNAVAILABLE = f"Deal Room clients not found at {clients} (set DEALROOM_API_PATH)"
-        return None, None
-    if str(clients) not in sys.path:
-        sys.path.insert(0, str(clients))
-    try:
-        import reisift_auth  # type: ignore
-        from crm_api import CRMClient  # type: ignore
-    except Exception as exc:  # noqa: BLE001 - any import failure degrades the same way
-        _UNAVAILABLE = f"cannot import reisift clients: {exc}"
-        return None, None
-    return reisift_auth, CRMClient
-
-
-@functools.lru_cache(maxsize=1)
 def client():
-    """A CRM client, or None.
-
-    Prefers the shared Deal Room CRMClient (richer and better tested). Falls
-    back to the self-contained `crm_standalone` client driven by DATASIFT_API_KEY
-    so a cloud box does not need a Deal Room checkout on disk.
-
-    Pinning REISIFT_ACCOUNT matters on the shared path: the default
-    `active_account` is the ~48h admin JWT, and when it expires every call
-    throws while the run still exits zero. That is exactly the silent
-    degradation the buyer sweep hit.
-    """
-    import os
-
+    """A CRM client on DATASIFT_API_KEY, or None. The key has no expiry, so it can't go stale mid-run."""
     global _UNAVAILABLE
-    auth, CRMClient = _load()
-    if auth is not None:
-        os.environ.setdefault("REISIFT_ACCOUNT", config.SIFT_ACCOUNT)
-        try:
-            if config.SIFT_IMPERSONATE:
-                auth.start_impersonation(config.SIFT_IMPERSONATE)
-            return _budgeted(CRMClient())
-        except Exception as exc:  # noqa: BLE001
-            _UNAVAILABLE = f"CRM auth failed: {exc}"
-
     from . import crm_standalone
 
     standalone = crm_standalone.from_env()
     if standalone is not None:
         log.info("using the standalone reisift client (DATASIFT_API_KEY)")
         return _budgeted(standalone)
-    _UNAVAILABLE = (
-        _UNAVAILABLE
-        or "no Deal Room clients and no DATASIFT_API_KEY; CRM writes are unavailable"
-    )
+    _UNAVAILABLE = "DATASIFT_API_KEY is not set; CRM writes are unavailable"
     return None
 
 

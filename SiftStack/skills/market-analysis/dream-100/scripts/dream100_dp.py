@@ -59,9 +59,6 @@ FULL = ROOT / "output/dream100/full_records.json"
 VENDOR_GLOB = "output/visual_distress/job_*.jsonl"
 D4D_SCORES = ROOT / "output/d4d_call_list/phone_scores.json"
 SKILL_SCRIPTS = ROOT / "skills/research/deep-prospecting/scripts"
-# The Deal Room checkout is an opt-in for the team's own workstation (SIFTSTACK_DEAL_ROOM_CLIENTS, as in
-# post_walkthrough); everywhere else the same reads go over the Open API key alone (_crm_clients).
-API_CLIENTS = Path(os.environ["SIFTSTACK_DEAL_ROOM_CLIENTS"]) if os.environ.get("SIFTSTACK_DEAL_ROOM_CLIENTS") else None
 LOGO = ROOT / "data" / "brand" / "datasift-logo-dark.png"     # the DataSift wordmark on the pack and the workbook
 TAXAPI = "https://knox-tn.mygovonline.com/api/v2/parcels/%s?detailLevel=public&start=0&length=25"
 SV_META = "https://maps.googleapis.com/maps/api/streetview/metadata"
@@ -182,19 +179,10 @@ def top_rows(n: int) -> list[dict]:
 # ------------------------------------------------------------------ records --
 
 def _crm_clients():
-    if API_CLIENTS is None or not API_CLIENTS.exists():
-        # Off the workstation (the agents box on Fly, a customer install): the same reads over
-        # the Open API key alone, no Deal Room checkout, no password.
-        import crm_key_client as kc            # noqa: E402
-        from siftmap_standalone import SiftMapClient as KeySiftMap  # noqa: E402
-        return kc.from_env(), KeySiftMap(), kc.resolve_actor, kc.summarize_activity_log
-    # staff-only: the Deal Room checkout, opted into with SIFTSTACK_DEAL_ROOM_CLIENTS on the team's workstation
-    sys.path.insert(0, str(API_CLIENTS))
-    os.environ["REISIFT_ACCOUNT"] = "datasift-apikey"
-    from crm_api import CRMClient            # noqa: E402  staff-only
-    from siftmap_api import SiftMapClient    # noqa: E402  staff-only
-    from dossier import resolve_actor, summarize_activity_log  # noqa: E402  staff-only
-    return CRMClient(), SiftMapClient(), resolve_actor, summarize_activity_log
+    """Every read goes over your own Open API key."""
+    import crm_key_client as kc            # noqa: E402
+    from siftmap_standalone import SiftMapClient as KeySiftMap  # noqa: E402
+    return kc.from_env(), KeySiftMap(), kc.resolve_actor, kc.summarize_activity_log
 
 
 def _when(s) -> str:
