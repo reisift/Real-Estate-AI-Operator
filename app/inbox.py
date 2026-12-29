@@ -1,7 +1,7 @@
 """Register each message immediately. Debounce is a due time, never an untracked sleep."""
 from __future__ import annotations
 
-from . import conversation, spend
+from . import conversation, quotes, spend
 from .channels import Room, named_members
 from .hello import CHAIN, is_hello_trigger, is_pitch_trigger
 
@@ -26,7 +26,7 @@ def dispatch(
         text = text.strip()
         if not text or not message_id:
             continue
-        called = named_members(room, text)
+        called = named_members(room, quotes.own_words(text) or text)  # A name in a quote isn't who they're talking to.
         payload = dict(
             text=text, channel_id=channel_id, operator_id=operator_id, thread=thread, room=room.name,
             room_kind=room.kind, members=list(room.members), first_message_id=message_id,

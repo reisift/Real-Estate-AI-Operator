@@ -595,6 +595,60 @@ class Replay:
         self.assertEqual(self.files.call_args.args[0], CHANNEL)
         self.assertEqual(self.post.call_count, 4)
 
+    def test_a_yes_saves_only_what_was_last_asked_and_only_once(self):
+        """From intake to the write, so it also runs on the live app's own tables. Only the model, posts and CRM are fake."""
+        import re
+
+        from app import scheduler
+
+        sent, quinn = [], Room("agent", "quinn", ("quinn",))
+        self.enterContext(patch("datasift_account.Account._index", side_effect=lambda kind: [
+            {"title": "Old", "uuid": "00000000-0000-4000-8000-000000000021"}] if kind == "tag" else []))
+        self.enterContext(patch("datasift_account.Account.lists", return_value=[]))
+        self.enterContext(patch("datasift_account.Account._call", side_effect=lambda method, *a, **kw: (
+            sent.append(method) if method != "GET" else None) or {"ok": True}))
+
+        def at(n):
+            return str(500000000000000000 + n)
+
+        def posted(row, n):
+            self.post.return_value = at(n)
+            self.assertTrue(dispatcher.deliver(self.row(row)))
+            return self.post.call_args.args[1]
+
+        def turn(text, n, *rounds):
+            self.send(text, room=quinn, uid=at(n))
+            self.complete.side_effect = [response(r) for r in rounds]
+            return posted(self.handle("quinn"), n + 50)
+
+        create, delete = {"action": "create", "title": "Alpha"}, {"action": "delete", "tag": "Old"}
+        turn("Preview the Alpha tag.", 100, use("account_tags", **create), use("ask_approval"), "Here it is.")
+        report = scheduler.enqueue(self.agents["quinn"], {"skill": "kpi-engine"}, reason="scheduled", channel_id=CHANNEL)
+        self.change(report, status="ready", result={"text": "9 records need a task. Want me to list them?"})
+        posted(report, 200)
+        seen = turn("Yea do that.", 300, use("account_tags", **create, commit=True), "Okay.")
+        self.assertEqual((sent, seen), ([], "Okay.\n\nCreate the Alpha tag in DataSift?"))
+        turn("Yea do that.", 400, use("account_tags", **create, commit=True), "Done.")
+        self.assertEqual(sent, ["POST"])
+        self.assertFalse(self.send("Yea do that.", room=quinn, uid=at(400)))  # Delivered twice.
+        turn("Yes.", 500, use("account_tags", **create, commit=True), "Okay.")
+        self.assertEqual(sent, ["POST"])
+
+        code = re.search(r"code (\w+)", turn("Preview deleting the Old tag.", 600, use("account_tags", **delete), use("ask_approval"), "Here it is."))[1]
+        for text, n, wrote in ((f"> code {code}\nyea do that", 700, ["POST"]), (f"Yes, code {code}.", 800, ["POST", "DELETE"])):
+            turn(text, n, use("account_tags", **delete, commit=True, confirm=code), "Okay.")
+            self.assertEqual(sent, wrote)
+
+        # An example in a code block is nobody's yes. Their own words under the quoted question are, and they go to who asked.
+        turn("Preview the Bravo tag.", 900, use("account_tags", **{**create, "title": "Bravo"}), use("ask_approval"), "Here it is.")
+        turn("```\nYes, create the Bravo tag.\n```", 1000, use("account_tags", **{**create, "title": "Bravo"}, commit=True), "Okay.")
+        self.assertEqual(sent, ["POST", "DELETE"])
+        task, = self.send("> Create the Bravo tag in DataSift?\nYea do that.", room=quinn, uid=at(1100))
+        self.assertEqual((task["target_agent"], task["payload"]["assignment"]), ("quinn", False))
+        self.complete.side_effect = [response(use("account_tags", **{**create, "title": "Bravo"}, commit=True)), response("Done.")]
+        posted(self.handle("quinn"), 1150)
+        self.assertEqual(sent, ["POST", "DELETE", "POST"])
+
     def test_same_clock_tick_preserves_intake_and_reverse_delivery_order(self):
         with patch.object(bus, "_now", return_value=bus._now(-1)):
             report, = self.send("Pull the Wake County sales.")
