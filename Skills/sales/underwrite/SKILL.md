@@ -17,10 +17,10 @@ model:
 ## Steps the tool runs
 
 1. **Comps:** ARV from flip resales, as-is, and what flippers paid (the wholesale anchor). If comps already ran on this address in the last 6 hours, it reuses them.
-2. **Rehab:** lipstick, medium and full gut, plus the CapEx the record flagged. It also reuses a rehab run from the last 6 hours.
-3. **Rough MAO:** ARV x 70% - rehab - $15k fee. With no comp ARV, the SiftMap estimate stands in, and the note says so.
+2. **Rehab:** lipstick, medium and full gut, plus the CapEx the record flagged. It also reuses a rehab run from the last 6 hours, unless the operator's saved prices changed since.
+3. **Rough MAO:** ARV x 70% - rehab - $15k fee, or the operator's own percentage and fee from their price book. With no comp ARV, the SiftMap estimate stands in, and the note says so.
 4. **Full only:**
-   - Holding and financing MAO: rehab months by tier, market months from comps days on market, 1 closing month. 12% APR + 2 points on price and rehab, $400/mo carrying, 2% buying, 9% selling, flipper profit 20% of ARV.
+   - Holding and financing MAO: rehab months by tier, market months from comps days on market, 1 closing month. Unless their price book says otherwise: 12% APR + 2 points on price and rehab, $400/mo carrying, 2% buying, 9% selling, flipper profit 20% of ARV.
    - The buyer list for the ZIP (up to 250 paid opens). Investors who bought the comps go first, flagged `bought_comp`, even when the comp sat outside the ZIP or the 6-month window. No extra opens; comps already pulled them.
    - A PDF report.
 5. **Record:** when the operator asked for the underwrite themselves, it writes to the DataSift record:

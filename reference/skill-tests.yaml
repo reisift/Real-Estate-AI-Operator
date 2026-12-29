@@ -44,8 +44,9 @@ rehab-estimator:
   - test_skill_runs.PropertyNumbers.test_rehab_with_nothing_known_recommends_medium_and_adds_no_system_dollars
   - test_skill_runs.PropertyNumbers.test_rehab_stops_at_a_preview_when_the_size_costs_usage
   - test_agent_access.Access
+  - test_rehab_price_book
 siftmap-buyer-finder: [test_limits.BuyerFinder, test_playbooks.DirectGrants]
-underwrite: [test_playbooks.PropertyIdentityAndApproval, test_playbooks.PdfClaim, test_skill_dependencies, test_limits.ChildSteps]
+underwrite: [test_playbooks.PropertyIdentityAndApproval, test_playbooks.PdfClaim, test_skill_dependencies, test_limits.ChildSteps, test_rehab_price_book]
 
 # Quinn
 account-lists: [test_agent_access.FrozenApproval]

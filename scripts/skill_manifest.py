@@ -51,20 +51,18 @@ def resources(folder: Path) -> dict[str, str]:
     }
 
 
-def _tool(skill: str, folder: Path):
+def _tools(skill: str, folder: Path) -> list:
     from app import skills
     from app.registry import load_agents
 
     if skill not in skills._ADAPTERS:
-        return None, ""
+        return []
     any_agent = next(iter(load_agents().values()))
     shell = dataclasses.replace(any_agent, skills_path=folder.parent, assignments={})
-    tool = skills._ADAPTERS[skill](shell)
     from app import fingerprint
 
-    fn = skills._ADAPTERS[skill]
-    source = "\n".join(inspect.getsource(f) for f in fingerprint._helpers(fn, inspect.getmodule(fn)))
-    return tool, source
+    return [(fn(shell), "\n".join(inspect.getsource(f) for f in fingerprint._helpers(fn, inspect.getmodule(fn))))
+            for fn in (skills._ADAPTERS[skill], *skills._COMPANIONS.get(skill, ()))]
 
 
 def _outputs(folder: Path) -> list[str]:
@@ -93,7 +91,6 @@ def build(skill: str) -> dict:
     folder = find_skill_dir(REPO, skill)
     if folder is None:
         raise SystemExit(f"No Skills/<category>/{skill}")
-    tool, source = _tool(skill, folder)
     files = resources(folder)
     scripts = [folder / f for f in files if f.startswith("scripts/") and f.endswith(".py")]
     manifest: dict = {
@@ -110,7 +107,7 @@ def build(skill: str) -> dict:
         },
         "resources": files,
     }
-    if tool is not None:
+    for tool, source in _tools(skill, folder):
         from app import jobs
 
         spec = tool.schema.get("input_schema") or {}

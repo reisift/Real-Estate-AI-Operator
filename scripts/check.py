@@ -1271,6 +1271,7 @@ def check_replays() -> None:
         "test_agent_access.SequenceSwitch",
         "test_limits",
         "test_skill_runs",
+        "test_rehab_price_book",
         "test_skill_tests",
         "test_live_team",
         "test_custom_team",

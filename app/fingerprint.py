@@ -140,7 +140,10 @@ def adapter(skill: str) -> str:
     if not isinstance(fn, types.FunctionType):
         return _sha(inspect.getsource(type(fn)).encode())
     module = inspect.getmodule(fn)
-    return _sha("\n".join(inspect.getsource(f) for f in _helpers(fn, module)).encode())
+    parts = [inspect.getsource(f) for f in _helpers(fn, module)]
+    for extra in skills._COMPANIONS.get(skill, ()):  # a second tool on the same skill
+        parts += [inspect.getsource(f) for f in _helpers(extra, module)]
+    return _sha("\n".join(parts).encode())
 
 
 def _access(agent: Agent, skill: str) -> str:

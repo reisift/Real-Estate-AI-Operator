@@ -185,3 +185,20 @@ Permit costs are one of the most variable local factors. They range from $100 fo
 | Window replacement (same size) | Sometimes |
 | Cosmetic only (paint, flooring, cabinets) | Rarely |
 | Water heater replacement | Often |
+
+---
+
+## Calibration Method (New Market or Drifting Numbers)
+
+The regional multiplier is a living number. Calibrate it with real data, not guesses.
+
+1. **Start** with the closest market in the tables above. If the exact city is not listed, use the state or metro average, or interpolate between two nearby markets.
+2. **Collect** 3-5 actual contractor SOWs (scopes of work) on properties in the target market. Use the same property scope the estimator would see.
+3. **Compare** each SOW total against the estimator's output at multiplier 1.0 for the same scope. Exclude items the SOW does not include, and note them.
+4. **Calculate** the actual multiplier:
+   ```
+   Actual Multiplier = Average(Real SOW Total / Estimator Total at 1.0)
+   ```
+5. **Record** the calibrated multiplier with the date and sample size. Re-calibrate yearly, or when lumber or labor shifts sharply.
+
+If estimates run more than 10% off real SOWs for a market, change that market's multiplier and log the change. Do not apply a calibration to a different market.
