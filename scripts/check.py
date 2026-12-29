@@ -1225,6 +1225,7 @@ def check_replays() -> None:
 
     names = [
         "test_ab_routing",
+        "test_quotes",
         "test_llm.ModelTests",
         "test_llm.BrainTierTests",
         "test_llm.SkillTierTests",
