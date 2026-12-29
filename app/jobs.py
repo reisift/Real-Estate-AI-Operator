@@ -970,7 +970,8 @@ def _yes_or_no(those: set[int], plan: list[dict], others: bool) -> str:
         ask = f"{verbs.pop()} {just}{_listed([what for _, what in said])}"
     else:
         ask = ("just " if others else "") + _listed([f"{verb} {what}" for verb, what in said])
-    ask = f"{ask[0].upper()}{ask[1:]} in DataSift?"
+    ours = all(plan[n].get("tool") == "rehab_price_book" for n in those)  # Saved here, not in DataSift.
+    ask = f"{ask[0].upper()}{ask[1:]}{'' if ours else ' in DataSift'}?"
     if any(plan[n].get("confirm_code") for n in those):
         ways = ("",) if len(those) == 1 else ("save both" if len(those) == 2 else f"save all {len(those)}", "save them")
         reply = next(filter(None, (_full_reply(words, those, plan, those) for words in ways)), "")

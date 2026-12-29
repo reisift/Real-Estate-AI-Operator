@@ -16,6 +16,7 @@ _SCRIPTS = _REPO / "Skills" / "sales" / "rehab-estimator" / "scripts"
 sys.path.insert(0, str(_SCRIPTS))
 sys.path.insert(0, str(_REPO))
 sys.path.insert(0, str(_REPO / "clients"))
+sys.path.insert(0, str(_REPO / "scripts"))
 
 import price_book as pb  # noqa: E402
 import rehab  # noqa: E402
@@ -25,6 +26,8 @@ with patch("dotenv.load_dotenv", return_value=False):
     import deal_packet  # noqa: E402
     from app import config, jobs, runner, skills, state  # noqa: E402
     from app.registry import load_agents  # noqa: E402
+
+from test_agent_access import asked  # noqa: E402
 
 ADDRESS = "41 Example Row, Sampleton, FL 33604"
 SKILLS = {"rehab-estimator": "sales", "underwrite": "sales", "real-estate-comping": "sales"}
@@ -233,17 +236,21 @@ class SharedApproval(_Chat):
                     out, error = skills.run_tool(tool, args)
                 self.assertFalse(error)
                 jobs.record_preview(ask, tool.name, args, out)
+                question = asked(ask)
+                self.assertEqual(question["text"], "Save the price change shown above?")
                 commit = args | {"commit": True}
                 same_turn = runner._permission(tool, dict(commit), ask, "yes", "")
                 self.assertIn("earlier turn", same_turn)
                 refused = self.turn("no, don't save that", "t2")
                 self.assertIn("not to save", runner._permission(tool, dict(commit), refused, refused["text"], ""))
-                yes = self.turn("yes, save it", "t3")
+                unasked = self.turn("yes, save it", "t3")
+                self.assertTrue(runner._permission(tool, dict(commit), unasked, unasked["text"], ""))
+                yes = self.turn("yes, save it", "t4", answering=question)
                 self.assertEqual(runner._permission(tool, dict(commit), yes, yes["text"], ""), "")
                 saved = self.commit(tool, commit, yes)
                 self.assertTrue(saved["committed"], saved)
                 self.assertEqual(saved["reviewer"], "op-a")
-                again = self.turn("yes", "t4")
+                again = self.turn("yes", "t5")
                 if not runner._permission(tool, dict(commit), again, "yes", ""):
                     # The once-only journal hands back the first result instead of saving twice.
                     self.assertEqual(self.commit(tool, commit, again), saved)
@@ -256,8 +263,9 @@ class SharedApproval(_Chat):
         ask = self.turn("set door knobs to $20", "t1")
         with skills.trusted_turn(ask):
             jobs.record_preview(ask, tool.name, args, skills.run_tool(tool, args)[0])
+        question = asked(ask)
         self.save("set", updates=[{"key": "lvp", "price": 4.5}])
-        yes = self.turn("yes", "t2")
+        yes = self.turn("yes", "t2", answering=question)
         self.assertEqual(runner._permission(tool, args | {"commit": True}, yes, "yes", ""), "")
         stale = self.commit(tool, args | {"commit": True}, yes)
         self.assertFalse(stale["ok"], stale)
@@ -475,7 +483,7 @@ class OneAccount(_Chat):
         ask = {"operator_id": "op-a", "conversation_id": "c9", "channel_id": "roma", "task_id": "t1", "text": "Set knobs to $20"}
         with skills.trusted_turn(ask):
             jobs.record_preview(ask, tool.name, args, skills.run_tool(tool, args)[0])
-        yes, commit = ask | {"task_id": "t2", "text": "yes, save it"}, args | {"commit": True}
+        yes, commit = ask | {"task_id": "t2", "text": "yes, save it", "answering": asked(ask)}, args | {"commit": True}
         self.assertEqual(runner._permission(tool, dict(commit), yes, yes["text"], ""), "")
         with patch.dict(os.environ, {"DATASIFT_API_KEY": "synthetic-account-b"}), skills.trusted_turn(yes):
             out, failed = runner._run_commit(tool, dict(commit), yes, agent=self.roma)
