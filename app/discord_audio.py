@@ -12,7 +12,7 @@ from contextlib import suppress
 import discord
 from discord.ext import voice_recv
 
-from . import rooms, voice
+from . import echo, rooms, voice
 from .ear import THRESHOLD, TURN_SILENCE, level
 from .listening import FRAME, Listener
 
@@ -26,6 +26,8 @@ class Sink(voice_recv.AudioSink):
     def __init__(self, allowed_users: set[str] | None = None):
         super().__init__()
         self.allowed_users = allowed_users
+        self.reference: echo.Reference | None = None
+        self.filtered = 0
         self.frames = queue.Queue(maxsize=MAX_FRAMES)
         self.overrun = False
         self.last_packet = 0.0
@@ -43,7 +45,13 @@ class Sink(voice_recv.AudioSink):
         if self.allowed_users is not None and str(uid) not in self.allowed_users:
             return
         self.heard += 1
-        self.loudest = max(self.loudest, level(pcm))
+        rms = level(pcm)
+        self.loudest = max(self.loudest, rms)
+        if self.reference is not None and rms >= THRESHOLD:
+            cleaned = self.reference.clean(pcm, rms)
+            if cleaned is not pcm:
+                self.filtered += 1
+            pcm = cleaned
         if self.overrun:
             # Some clients send silence continuously. Only an actual voice should
             # hold the overload fence; these discarded packets never reach Listener.
@@ -64,7 +72,8 @@ class Sink(voice_recv.AudioSink):
     def summary(self):
         """Counts and loudness only, never words. Tells 'too quiet' from 'could not decrypt'."""
         return (f"mic packets={self.heard} loudest={self.loudest} threshold={THRESHOLD} "
-                f"undecrypted={self.undecrypted} turns={self.turns}")
+                f"undecrypted={self.undecrypted} turns={self.turns}"
+                + (f" echo_filtered={self.filtered}" if self.filtered else ""))
 
 
 class Playback(discord.AudioSource):
@@ -72,6 +81,7 @@ class Playback(discord.AudioSource):
 
     def __init__(self, item, *, in_room=None):
         self.item = item
+        self.reference: echo.Reference | None = None
         self.in_room = in_room
         self.sentences = re.split(r"(?<=[.!?])\s+", item["text"].strip())
         self.delivered = 0
@@ -124,6 +134,8 @@ class Playback(discord.AudioSource):
                 # Reached only after Discord consumed the preceding sentence.
                 self.delivered = frame
             else:
+                if self.reference is not None and len(frame) == FRAME:
+                    self.reference.played(self.item["session"], frame)
                 return frame
         return b""
 
@@ -150,10 +162,11 @@ class Call:
         self.link = link
         self.dispatch = dispatch
         self.allowed_users = allowed_users
-        self.sink: Sink | None = None
+        self.reference = echo.for_room(link["room"])
+        self._sink: Sink | None = None
         self.listener: Listener | None = None
         self.hearing: asyncio.Task | None = None
-        self.player: Playback | None = None
+        self._player: Playback | None = None
         self.producer: asyncio.Task | None = None
         self.talking: set[str] = set()
         self.fragments: dict[str, tuple[float, str]] = {}
@@ -161,6 +174,28 @@ class Call:
         self.retry_at = 0.0
         self.listen_at = 0.0
         self.expires = time.monotonic() + rooms.LEASE
+
+    # Attach both ends to the same room when they are installed. A different
+    # bot can own the mic, and either end can be replaced during a call.
+    @property
+    def sink(self):
+        return self._sink
+
+    @sink.setter
+    def sink(self, value):
+        if value is not None:
+            value.reference = self.reference
+        self._sink = value
+
+    @property
+    def player(self):
+        return self._player
+
+    @player.setter
+    def player(self, value):
+        if value is not None:
+            value.reference = self.reference
+        self._player = value
 
     def _in_room(self):
         return bool(self.connection and self.connection.is_connected()
@@ -269,6 +304,7 @@ class Call:
     async def _repair(self):
         """A slow voice handshake must not stall lease renewal or Discord's heartbeat."""
         if self.connection:
+            self.reference.expire(self.link["session"])
             await self._release_mic()
             await self._finish()
             old, self.connection = self.connection, None
@@ -285,6 +321,7 @@ class Call:
         try:
             while True:
                 try:
+                    self.reference.expire()
                     connected = bool(self.connection and self.connection.is_connected())
                     if connected and self.connection.channel.id != self.channel.id:
                         break  # a move is never permission to speak in the new room
@@ -329,6 +366,7 @@ class Call:
             await self._release_mic()
             await self._finish()
         finally:
+            self.reference.expire(self.link["session"])
             if self.connection:
                 with suppress(Exception):
                     await self.connection.disconnect(force=True)

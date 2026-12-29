@@ -16,9 +16,9 @@ RATE = 48_000
 CHANNELS = 2
 WIDTH = 2
 BYTES_PER_SECOND = RATE * CHANNELS * WIDTH
-# 750 left a normal voice on a quiet mic below the line, and nothing said so. Other people in the
-# room are already left out by speaker (discord_audio.Sink), not by loudness.
-THRESHOLD = int(os.getenv("VOICE_RMS_THRESHOLD", "400"))
+# Some Discord mics peak below 400. Keep the idle floor above the 250 room-noise fixture.
+# The per-speaker noise estimate can raise this minimum.
+THRESHOLD = int(os.getenv("VOICE_RMS_THRESHOLD", "275"))
 # A breath is not the end of a sentence. The full reply waits this long.
 TURN_SILENCE = 1.15
 # Prefer a pause after 20s. Split continuous speech well before Scribe's

@@ -405,6 +405,146 @@ class DiscordFlow(unittest.IsolatedAsyncioTestCase):
         moved.frames.put_nowait(FRAME)
         self.assertEqual(moved.read(), b"")
 
+    def _playing(self, listener, speaker):
+        """Loop back the frames Discord actually pulled, never queued or paused frames."""
+        channel = SimpleNamespace(id=listener["room"])
+        link = audio.Call(channel, Mock(), listener, Mock())
+        mouth = audio.Call(channel, Mock(), speaker, Mock())
+        link.sink = audio.Sink(allowed_users={"123"})
+        mouth.player = audio.Playback({"agent": speaker["agent"], "session": speaker["session"],
+                                       "text": "Synthetic test."})
+        self.addCleanup(mouth.reference.expire, speaker["session"])
+        return link, mouth
+
+    def test_low_mic_is_heard_and_steady_noise_stays_below_default(self):
+        from app import ear
+        mic = ear.Ear()
+        for n in [250] * 30:
+            mic.push(n.to_bytes(2, "little") * (audio.FRAME // 2))
+        self.assertFalse(mic.mid_sentence())
+        # A separate speaker has their own noise floor.
+        quiet = ear.Ear()
+        for n in [290, 310, 350, 310, 305, 285, 320, 295, 310, 300] * 3:
+            quiet.push(n.to_bytes(2, "little") * (audio.FRAME // 2))
+        self.assertIsNotNone(quiet.push(bytes(audio.FRAME * 60)))
+
+    def test_only_recent_played_audio_in_this_room_is_filtered(self):
+        import audioop
+        import random
+
+        link, mouth = self._playing(self.atlas, self.roma)
+        other = audio.Call(Mock(), Mock(), {**self.atlas, "room": "different"}, Mock())
+        rng = random.Random(111)
+        outgoing = audioop.mul(rng.randbytes(audio.FRAME), 2, .2)
+        mic = audioop.mul(outgoing, 2, .12)
+        mouth.player.frames.put_nowait(outgoing)
+        mouth.player.paused.set()
+        self.assertEqual(mouth.player.read(), bytes(audio.FRAME))
+        self.assertEqual(link.reference.clean(mic, audio.level(mic)), mic)
+        mouth.player.paused.clear()
+        self.assertEqual(mouth.player.read(), outgoing)
+        self.assertEqual(other.reference.clean(mic, audio.level(mic)), mic)
+        self.assertLess(audio.level(link.reference.clean(mic, audio.level(mic))), 5)
+        with patch("app.echo.time.monotonic", return_value=time.monotonic() + 2):
+            self.assertEqual(link.reference.clean(mic, audio.level(mic)), mic)
+            link.reference.expire()
+        self.assertEqual(link.reference.clean(mic, audio.level(mic)), mic)
+
+    def test_delayed_echo_and_operator_speaking_over_it(self):
+        import audioop
+        import random
+
+        link, mouth = self._playing(self.atlas, self.roma)
+        rng = random.Random(220)
+        mouth.player.frames.put_nowait(bytes(audio.FRAME))
+        for _ in range(18):
+            mono = audioop.mul(rng.randbytes(audio.FRAME // 2), 2, .15)
+            mouth.player.frames.put_nowait(audioop.tostereo(mono, 2, 1, 1))
+        # Delay and shift the returning sound so packet boundaries no longer line up.
+        sent = b"".join(mouth.player.read() for _ in range(19))
+        for n in range(1, 13):
+            at = n * audio.FRAME + 97 * 4
+            echo = audioop.mul(sent[at:at + audio.FRAME], 2, .23)
+            noise = audioop.mul(rng.randbytes(audio.FRAME), 2, .002)
+            link.sink.write(USER, SimpleNamespace(pcm=audioop.add(echo, noise, 2)))
+            self.assertLess(audio.level(link.sink.frames.get_nowait()[1]), 100)
+            human = audioop.mul(rng.randbytes(audio.FRAME), 2, .018)
+            link.sink.write(USER, SimpleNamespace(pcm=audioop.add(echo, human, 2)))
+            got = link.sink.frames.get_nowait()[1]
+            self.assertGreaterEqual(audio.level(got), audio.THRESHOLD)
+            self.assertLess(audio.level(audioop.add(got, audioop.mul(human, 2, -1), 2)), 100)
+        mouth.reference.expire(self.roma["session"])
+        self.assertEqual(link.reference.clean(echo, audio.level(echo)), echo)
+
+    async def _onsets(self, link, mouth, *, words=(), level=1000, gain=.2, uid=123):
+        """A reply plays and comes back through the invited mic 200 ms later. `words` are the frames they talk over it.
+        The real sink, echo check and listener run; only the clock and the transcription are fake."""
+        import audioop
+        import random
+
+        rng, starts = random.Random(41), []
+        clock = SimpleNamespace(now=1000.0)
+        clock.monotonic = lambda: clock.now
+
+        async def ignore(*_):
+            pass
+
+        async def onset(user, _):
+            starts.append(user)
+
+        def noise(loud):
+            return audioop.mul(audioop.tostereo(rng.randbytes(audio.FRAME // 2), 2, 1, 1), 2, loud / 18918)
+
+        with patch("app.echo.time", clock), patch("app.listening.time", clock), patch(
+                "app.listening.Listener._drain", new=lambda *_: asyncio.Event().wait()):
+            listener, played = audio.Listener(onset, ignore, ignore), []
+            for n in range(90):
+                clock.now += .02
+                mouth.player.frames.put_nowait(noise(4000))
+                played.append(mouth.player.read())
+                mic = audioop.mul(played[n - 10], 2, gain) if n >= 10 else bytes(audio.FRAME)
+                if n in words:
+                    mic = audioop.add(mic, noise(level), 2)
+                link.sink.write(SimpleNamespace(id=uid, bot=False), SimpleNamespace(pcm=mic))
+                while not link.sink.frames.empty():
+                    listener.feed(*link.sink.frames.get_nowait())
+                await asyncio.sleep(0)
+            await listener.close()
+        return starts
+
+    async def test_a_short_word_interrupts_and_the_reply_coming_back_does_not(self):
+        for mouth in (self.atlas, self.roma):  # Atlas has the mic. Either of them can be the one talking.
+            for name, words in (("only the reply", ()), ("stop", range(40, 52)), ("wait, and then stop", (*range(30, 42), *range(60, 72)))):
+                with self.subTest(name, speaker=mouth["agent"]):
+                    link, playing = self._playing(self.atlas, mouth)
+                    self.assertEqual(await self._onsets(link, playing, words=words), ["123"] if words else [])
+        link, playing = self._playing(self.atlas, self.roma)  # Someone who wasn't invited is never heard or compared.
+        self.assertEqual(await self._onsets(link, playing, words=range(40, 52), uid=456), [])
+        self.assertEqual((link.sink.heard, link.sink.filtered), (0, 0))
+
+    async def test_played_audio_is_forgotten_on_leaving_and_reconnecting(self):
+        import random
+
+        frame = random.Random(7).randbytes(audio.FRAME)
+        for how in ("close", "_repair"):
+            with self.subTest(how):
+                link, mouth = self._playing(self.atlas, self.roma)
+                for call in (link, mouth):
+                    call.connection = Mock(disconnect=AsyncMock())
+                    call.connection.is_listening.return_value = False
+                for _ in range(60):
+                    link.reference.played(self.atlas["session"], frame)
+                self.assertEqual(len(link.reference._recent), 40)  # 0.8 seconds, however long the reply is.
+                link.reference.played(self.roma["session"], frame)
+                mouth.player = None
+                with patch.object(audio, "connect", AsyncMock()), patch.object(rooms, "leave"):
+                    await getattr(mouth, how)()
+                self.assertEqual({entry[1] for entry in link.reference._recent}, {self.atlas["session"]})  # Atlas is still in the room.
+                with patch.object(audio, "connect", AsyncMock()), patch.object(rooms, "leave"):
+                    await getattr(link, how)()
+                self.assertFalse(link.reference._recent)
+        self.assertNotIn("echo", " ".join(audio.Sink().summary().split()))
+
     def test_the_mic_log_separates_a_quiet_speaker_from_a_decrypt_failure_and_has_no_words(self):
         sink = audio.Sink(allowed_users={"123"})
         quiet = (300).to_bytes(2, "little", signed=True) * (audio.FRAME // 2)
