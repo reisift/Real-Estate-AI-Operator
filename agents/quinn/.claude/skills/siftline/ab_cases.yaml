@@ -1,0 +1,46 @@
+# Synthetic completed SiftLine reads and previews. Lookup shortlist: reference/models.md.
+agent: quinn
+tool: siftline
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: lead management phases
+    prompt: What phases are on the Lead Management board?
+    args: {action: columns, board: Lead Management}
+    result:
+      ok: true
+      exit_code: 0
+      action: columns
+      result:
+        board: Lead Management
+        columns:
+          - title: New Lead (Unqualified)
+          - title: Send to Acquisitions
+    checks:
+      require:
+        - 'Lead Management'
+        - 'New Lead \(Unqualified\)'
+        - 'Send to Acquisitions'
+
+  - name: preview a phase
+    prompt: Preview a phase named Needs Review on Lead Management. Did anything get written?
+    args: {action: create-column, board: Lead Management, title: Needs Review}
+    result:
+      ok: true
+      exit_code: 0
+      action: create-column
+      result:
+        commit: false
+        risk: write
+        body: {title: Needs Review, order: 12}
+        next: Nothing was sent.
+    checks:
+      require:
+        - 'Needs Review'
+        - 'Lead Management'
+        - '\b(?:preview|would|not sent|nothing was sent|need(?:s)? (?:your )?(?:yes|ok|approval))\b'

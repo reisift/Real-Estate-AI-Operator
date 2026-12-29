@@ -1,0 +1,25 @@
+# Rename `app` before launch. The name is theirs. https://that-name.fly.dev is the run log.
+# It is not a process on the employee app: that app's image is Python and does not run a browser.
+# `ftm_data` is this app's disk. Create it in the same region before the first deploy.
+# The county pull itself runs on the machine that has the browser. This Fly app is the page.
+
+app = "your-siftftm"
+primary_region = "iad"
+
+[build]
+
+[mounts]
+  source = "ftm_data"
+  destination = "/app/server-data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

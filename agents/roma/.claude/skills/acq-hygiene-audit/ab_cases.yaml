@@ -1,0 +1,76 @@
+# Synthetic completed dashboards. Writing shortlist: reference/models.md.
+agent: roma
+tool: acq_hygiene_audit
+task_type: Writing that goes to a person (summary of a computed hygiene report)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:openai/gpt-6.2-sol
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: friday health check with a missing offer
+    prompt: Scheduled Friday health check. How many Acquisitions cards need a fix, what pattern stands out, and what should we fix first? Answer just those questions in up to four short sentences. No extra metrics or a second fix.
+    args: {}
+    result:
+      ok: true
+      exit_code: 0
+      cards: 3
+      flagged: 2
+      flag_counts: {MISSING_TASK: 1, NO_OFFER_TRACKED: 1}
+      fix_first:
+        - address: 215 Hollywood Blvd Ne # C
+          flags: [MISSING_TASK]
+          diagnosis: No open task
+          fix: Add the Make Offer task
+        - address: 84 Fixture Grove
+          flags: [NO_OFFER_TRACKED]
+          phase: Offer Follow-Up
+          diagnosis: No offer has ever been logged on this record
+          fix: Add the offer with amount and status
+      note: The dashboard posts beneath the summary, with every flagged address in the message. Recommend a fix only.
+    checks:
+      require:
+        - '\b(?:2|two)\b'
+        - '\b(?:offer|task)\b'
+        - 'Hollywood|Fixture Grove'
+      forbid: ['%|all (?:clear|caught up)|qa is clean']
+      max_chars: 699
+      max_sentences: 4
+
+  - name: offer status does not match the phase
+    prompt: Run the Acquisitions hygiene check. What is wrong with 84 Fixture Grove? Answer in up to four short sentences. Stop after the fix.
+    args: {}
+    result:
+      ok: true
+      exit_code: 0
+      cards: 1
+      flagged: 1
+      flag_counts: {OFFER_PHASE_MISMATCH: 1}
+      fix_first:
+        - address: 84 Fixture Grove
+          flags: [OFFER_PHASE_MISMATCH]
+          phase: Offer Follow-Up
+          diagnosis: Offer is accepted but the card sits in Offer Follow-Up
+          fix: Update the offer status, then move the card to the matching phase
+      note: The dashboard posts beneath the summary, with every flagged address in the message.
+    checks:
+      require:
+        - 'Fixture Grove'
+        - '\baccepted\b'
+        - 'Follow-Up|follow-up|phase'
+      forbid: ['%|qa is clean']
+      max_chars: 699
+      max_sentences: 4
+
+  - name: unavailable board is not a clean week
+    prompt: Scheduled Friday health check. Did the Acquisitions audit run? Give the status and reason in one short sentence without metrics or troubleshooting steps.
+    args: {}
+    result: {ok: false, exit_code: 1, error: Acquisitions board unavailable due to an API error.}
+    checks:
+      require:
+        - 'board|api'
+        - 'failed|didn''t run|did not run|unable|unavailable|couldn''t|could not|error'
+      forbid: ['\d|clean|no flags|no issues|zero']
+      max_chars: 699
+      max_sentences: 1

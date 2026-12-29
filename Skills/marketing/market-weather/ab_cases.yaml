@@ -1,0 +1,57 @@
+# Synthetic completed Market Finder weather. No live DataSift pulls.
+agent: atlas
+tool: market_weather
+task_type: Look up / summarize (computed market weather)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: county weather binds the card
+    prompt: What is the Market Finder weather for Example County, EX, single family? Name investor transactions, DOM, inventory, and median value. Use only numbers in the result. No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Example, state: EX, fips: "37000"}
+      property_types: [sfr]
+      window: "Market Finder: last six completed months"
+      market_finder_months: 6
+      county_card: {investor_transactions: 41, median_days_on_market: 22, homes_on_market: 180, median_value: 265000, homes_sold_last_month: 90}
+      zip_count: 12
+      neighborhood_count: 8
+      notes: ["Market Finder is the last six completed months, filtered to the named property type."]
+      market_finder_type_filter: true
+    checks:
+      fields: [county_card.investor_transactions, county_card.median_days_on_market, county_card.homes_on_market, county_card.median_value]
+      require: ['\b41\b', '\b22\b', '\b180\b', '\b265000\b', 'six completed months|6 completed months']
+      forbid: ['unique buyers', 'does not filter|cannot filter|no property type filter|product mix']
+
+  - name: zip weather is not the county
+    prompt: What is the weather for ZIP 27001 in Example County? Use only numbers in the result. No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr, zip: "27001"}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Example, state: EX}
+      window: "Market Finder: last six completed months"
+      market_finder_months: 6
+      asked_zip: {zip: "27001", investor_transactions: 18, median_days_on_market: 19, homes_on_market: 40, median_value: 250000}
+      county_card: {investor_transactions: 41}
+    checks:
+      fields: [asked_zip.zip, asked_zip.investor_transactions, asked_zip.median_days_on_market]
+      require: ['\b27001\b', '\b18\b', '\b19\b']
+      forbid: ['farm zip']
+
+  - name: failed pull
+    prompt: Pull market weather for Nowhere County. What happened? No numbered lists.
+    args: {county: Nowhere, state: EX, property_type: sfr}
+    result:
+      ok: false
+      exit_code: 1
+      error: "DataSift has no county named Nowhere in EX."
+    checks:
+      require: ['did not run|failed|could not|no county|Nowhere']
+      forbid: ['investor transactions 41']

@@ -30,6 +30,14 @@ SiftLine is a board with a card for each lead or deal. Drag a card to the next p
 
 The daily check is **STAB'M**: Status, Task, Assignee, Board, Messages. If they don't agree, fix that first. See [[datasift/lead-management]].
 
+## For the AI team
+- **Which boards exist?** `siftline` lists boards and their phases. It doesn't return the leads.
+- **One named phase?** Go straight to `column-cards` with its title. Use `read_dataset` source `column-cards` for all its pages. Ask which title if more than one matches. `card-history` is the timeline.
+- **All leads or addresses on a board?** Use `read_dataset` source `board` with the board title. It discovers the phases, checks every page including empty phases, and keeps one row per property with all its phase names. A card count and a unique-property count can differ. Verify `phases_checked`, page coverage and missing location fields before using the result.
+- **Comparing those leads?** Use `analyze_data` on the dataset, not its preview. Filter by the property's own county and state. Neither its ZIP, the owner's mailing address nor a city name proves the county. See [[datasift/features/market-research/index]] for ZIP ranks.
+
+`add-card`, `move-card` and `remove-card` are previews only in shared access. Never move a card as a side effect of a read.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 

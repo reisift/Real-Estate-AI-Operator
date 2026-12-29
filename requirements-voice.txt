@@ -1,0 +1,14 @@
+# Optional: talk out loud in a Discord voice channel. Text chat never needs this file.
+#   pip install -r requirements-voice.txt
+#   python scripts/verify_setup.py --voice
+# Guide: guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md
+-r requirements.txt
+
+discord.py[voice]>=2.5
+# 0.2 moved the voice-key switch into prepare_transition, which discord.py 2.7 never calls.
+# app/discord_gateway.py applies it. Do not let a future install jump past that wiring.
+davey>=0.2.1
+discord-ext-voice-recv>=0.5.2a179
+PyNaCl>=1.5,<1.6
+# Live transcription (app/scribe.py).
+websockets>=13

@@ -1,0 +1,55 @@
+"""Offline: example-tag-report returns the script's own numbers, and a failed read says so.
+
+Copy to scripts/test_<skill>.py, rename, and name it in reference/skill-tests.yaml:
+    example-tag-report: [test_example_tag_report]
+Synthetic data only, and no network. Fake the account's answers, never the skill's own script:
+the lock counts only tests that call it. Run: python scripts/test_<skill>.py
+scripts/test_skill_template.py runs this exact text, so keep it valid Python.
+"""
+from __future__ import annotations
+
+import dataclasses
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+for folder in (ROOT, ROOT / "clients", ROOT / "scripts"):
+    sys.path.insert(0, str(folder))
+os.environ["MEMORY_BUS"] = "1"
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+
+import datasift_account  # noqa: E402
+import skill_paths  # noqa: E402
+
+from app import registry, skills  # noqa: E402
+
+SKILL = "example-tag-report"
+TAGS = [{"title": "Vacant", "records": 40}, {"title": "Probate", "records": 120}]
+
+
+class ExampleTagReport(unittest.TestCase):
+    def setUp(self):
+        folder = skill_paths.find_skill_dir(ROOT, SKILL)  # the copy in Skills/, so this runs before it's installed
+        agent = dataclasses.replace(registry._load_one(ROOT / "templates" / "agent"), skills_path=folder.parent)
+        self.tool = skills._ADAPTERS[SKILL](agent)
+        self.enterContext(patch.dict(os.environ, {"DATASIFT_API_KEY": "offline"}))
+        self.enterContext(patch("urllib.request.urlopen", side_effect=AssertionError("unexpected network")))
+
+    def test_biggest_tag_comes_first(self):
+        with patch.object(datasift_account.Account, "tags", return_value=TAGS):
+            got = self.tool.run({"limit": 1})
+        self.assertEqual((got["ok"], got["total_tags"]), (True, 2))
+        self.assertEqual(got["tags"], [{"title": "Probate", "records": 120}])
+
+    def test_a_failed_read_is_a_failure_not_an_empty_report(self):
+        with patch.object(datasift_account.Account, "tags", side_effect=datasift_account.CRMError("HTTP 500")):
+            got = self.tool.run({})
+        self.assertFalse(got["ok"])
+        self.assertNotIn("tags", got)
+
+
+if __name__ == "__main__":
+    unittest.main()

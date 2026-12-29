@@ -1,0 +1,63 @@
+# The offline tests that prove each skill works. Kept by hand, checked by scripts/skill_tests.py.
+#
+#   skill: [test_module.Class or test_module.Class.test_name, ...]   (modules are in scripts/)
+#
+# scripts/assignments.py accept won't lock an assignment, and scripts/check.py fails, unless every
+# test named here ran and passed and at least one of them called the skill's own script. A new skill
+# needs a line here and a synthetic test: start from templates/skill/test_example.py.txt.
+# They run on scripts/starter_team.py, so switching a skill off or moving it doesn't break its tests.
+# accept also runs scripts/test_live_team.py on the employee as it's set up in agents/ now.
+# See what each one runs: python scripts/skill_tests.py
+
+# Atlas
+buy-box: [test_playbooks.BuyBox, test_usage_policy, test_limits.ChildSteps]
+closed-deal-overlay: [test_skill_runs.MarketOverlays.test_closed_deals_land_on_the_farm_and_an_unmatched_one_is_named]
+demand-score: [test_usage_policy, test_limits.ChildSteps]
+doors-to-deal: [test_skill_runs.MarketOverlays.test_doors_to_deal_ranks_by_doors_per_sale_and_refuses_wrong_sales]
+farm-rank: [test_usage_policy, test_limits.ChildSteps]
+leads-overlay: [test_skill_runs.MarketOverlays.test_leads_overlay_counts_a_sold_lead_as_lost]
+market-analysis: [test_playbooks.MarketAnalysis, test_skill_dependencies, test_usage_policy, test_limits.ChildSteps]
+market-weather: [test_usage_policy, test_limits.ChildSteps]
+property-counts: [test_usage_policy, test_limits.ChildSteps]
+unique-buyers: [test_playbooks.BuyerRanking, test_usage_policy, test_limits]
+value-band: [test_usage_policy, test_limits.ChildSteps]
+
+# Diggs
+datasift-record-lookup: [test_property_resolver]
+
+# Roma
+acq-hygiene-audit:
+  - test_skill_runs.HygieneAudits.test_acquisitions_audit_finds_each_planted_problem_and_no_others
+  - test_skill_runs.HygieneAudits.test_a_missing_board_is_a_failure_not_a_clean_report
+  - test_skill_runs.HygieneAudits.test_an_unreadable_record_is_reported
+lm-hygiene-audit:
+  - test_skill_runs.HygieneAudits.test_lead_management_audit_finds_each_planted_problem_and_no_others
+  - test_skill_runs.HygieneAudits.test_a_missing_board_is_a_failure_not_a_clean_report
+lead-management-kpi-qa:
+  - test_skill_runs.LeadManagementKpi
+  - test_skill_runs.HygieneAudits.test_a_missing_board_is_a_failure_not_a_clean_report
+real-estate-comping:
+  - test_skill_runs.PropertyNumbers.test_comps_price_the_flip_resales_and_the_investor_buys
+  - test_skill_runs.PropertyNumbers.test_comps_stop_at_a_preview_when_opening_costs_usage
+  - test_agent_access.Access
+rehab-estimator:
+  - test_skill_runs.PropertyNumbers.test_rehab_with_nothing_known_recommends_medium_and_adds_no_system_dollars
+  - test_skill_runs.PropertyNumbers.test_rehab_stops_at_a_preview_when_the_size_costs_usage
+  - test_agent_access.Access
+siftmap-buyer-finder: [test_limits.BuyerFinder, test_playbooks.DirectGrants]
+underwrite: [test_playbooks.PropertyIdentityAndApproval, test_playbooks.PdfClaim, test_skill_dependencies, test_limits.ChildSteps]
+
+# Quinn
+account-lists: [test_agent_access.FrozenApproval]
+account-statuses: [test_skill_runs.AccountSetup.test_account_statuses]
+account-tags: [test_agent_access.FrozenApproval]
+custom-fields: [test_skill_runs.AccountSetup.test_custom_fields]
+kpi-engine: [test_kpi_engine]
+records-filter-presets: [test_agent_access.WriteApprovalGate]
+sequences: [test_agent_access.SequenceSwitch]
+siftline: [test_skill_runs.AccountSetup.test_siftline]
+siftmap-filter-presets: [test_skill_runs.AccountSetup.test_siftmap_filter_presets]
+task-presets: [test_skill_runs.AccountSetup.test_task_presets]
+
+# Everyone
+datasift-account: [test_agent_access.Access, test_agent_access.FrozenApproval, test_assignments, test_limits]

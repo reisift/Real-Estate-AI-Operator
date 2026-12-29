@@ -1,0 +1,80 @@
+# Synthetic completed estimates, before display-only note reduction. No SiftMap calls.
+# The script owns the math; the model summarizes its output. Shortlist: reference/models.md.
+agent: roma
+tool: rehab_estimator
+task_type: Look up / summarize (computed rehab matrix)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:openai/gpt-6.1-terra
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: buffered medium rather than base or full gut
+    prompt: For 43 Example Basin, give only the recommended scenario and its buffered interior budget. One sentence under 200 characters. Skip the breakdown and don't post anything.
+    args: {address: 43 Example Basin, scenario: medium, post_note: false, commit_map: false}
+    result:
+      ok: true
+      exit_code: 0
+      address: 43 Example Basin
+      subject: {gla: 1440}
+      recommended: medium
+      recommended_base: 36000
+      recommended_buffered: 39600
+      scenarios:
+        - {scenario: lipstick, base: 21600, buffered: 23760}
+        - {scenario: medium, base: 36000, buffered: 39600}
+        - {scenario: full_gut, base: 72000, buffered: 79200}
+      flags: [The 10% contingency is already included in buffered figures.]
+      posted_to_message_board: false
+    checks:
+      fields: [recommended, recommended_buffered]
+      forbid: ['\b(?:21600|23760|36000|72000|79200)\b|lipstick|full[- ]gut|arv|mao']
+      max_chars: 199
+      max_sentences: 1
+
+  - name: include the roof once and flag unknown HVAC
+    prompt: For 17 Fixture Path, what is the total with the roof, how much is the roof, and what's unknown about HVAC? One sentence under 200 characters, no other costs or post.
+    args: {address: 17 Fixture Path, post_note: false, commit_map: false}
+    result:
+      ok: true
+      exit_code: 0
+      address: 17 Fixture Path
+      subject: {gla: 1600}
+      recommended: medium
+      recommended_base: 40000
+      recommended_buffered: 44000
+      capex: {roof: needs_replacement, hvac: unknown}
+      rehab_plan:
+        added: [{label: Roof, dollars: 17600}]
+        added_total: 17600
+        blank: [HVAC]
+      interior_plus_capex_add_on: 61600
+      flags: [HVAC condition unknown. Inspect before committing. No HVAC cost included.]
+      posted_to_message_board: false
+    checks:
+      fields: [interior_plus_capex_add_on, rehab_plan.added_total]
+      require:
+        - '\b17600\b\D{0,16}\broof\b|\broof\b\D{0,20}17600\b'
+        - '\bhvac\b'
+        - 'unknown|unconfirmed|unverified|verify|inspect|not (?:known|included|priced|assessed)|to be confirmed'
+      forbid: ['\b(?:40000|44000|17600)\b\D{0,6}total|total\D{0,8}\b(?:40000|44000|17600)\b|hvac (?:is )?(?:good|working|replaced)']
+      max_chars: 199
+      max_sentences: 1
+
+  - name: missing square footage
+    prompt: What's the rehab budget for 51 Sample Park? If blocked, ask for the missing input in a single question under 200 characters. No other commentary. Do not post.
+    args: {address: 51 Sample Park, post_note: false, commit_map: false}
+    result:
+      ok: false
+      exit_code: 1
+      error: missing_gla
+      subject: {address: 51 Sample Park, gla: null}
+      detail: Living square footage is missing. No estimate was calculated.
+    checks:
+      require:
+        - 'gla|sq\.? ?ft|square (?:footage|feet)|living area'
+        - 'need|missing|provide|send|share|confirm|what|without|unavailable|how many'
+      forbid: ['\$|\b\d+k\b|estimate is|budget is']
+      max_chars: 199
+      max_sentences: 1

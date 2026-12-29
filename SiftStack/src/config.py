@@ -4,11 +4,18 @@ import json
 import logging
 import os
 import re
+import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
+
+_SRC = Path(__file__).resolve().parent
+for _folder in ("market", "deals", "research", "outreach"):
+    _path = str(_SRC / _folder)
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
 import model_registry
 
@@ -207,7 +214,7 @@ class SavedSearch:
 # ── Saved Searches ─────────────────────────────────────────────────────
 # These names must match the site's dropdown EXACTLY. A typo scrapes zero
 # notices and looks identical to a quiet day, so verify against the live site
-# rather than guessing:  python apps/bots-and-scrapers/src/main.py list-searches
+# rather than guessing:  python apps/SiftFTM/src/main.py list-searches
 #
 # Verified live 2026-08-14. The account also carries "Tax Sale V2 {Knox,Blount}"
 # and "Tax Delinquent V2 {Knox,Blount}"; they are deliberately not enabled here

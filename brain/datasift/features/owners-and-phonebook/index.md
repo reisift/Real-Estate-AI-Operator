@@ -8,6 +8,8 @@ see_when:
   - owner record
   - phonebook
   - contacts
+  - owner on file
+  - secondary owner
 ---
 # Owners and Phonebook
 
@@ -24,11 +26,16 @@ Properties and owners are separate. One owner can have many properties, and a de
 
 Where you start matters. Swap from the **property** page moves one property. Swap from the **owner** page lets you choose several.
 
+The property is already in the account? Open [[datasift/features/owners-and-phonebook/owner-already-on-the-property]] and answer from that page before you pick update, swap, or merge.
+
 The **Phonebook** holds people who aren't sellers: buyers, agents, lenders, contractors.
 
 ## Good to know
 - Owners with several properties are worth a filter of their own. One conversation can be about more than one house.
-- A second owner on the deed is shown for information and can't be edited.
+- A second owner on the deed is shown for information and can't be edited. Mail still goes to Owner 1. The names to compare are on [[datasift/features/owners-and-phonebook/owner-already-on-the-property]].
+
+## For the AI team
+Call `owner-current` before any owner write on a property already in the account. It does not hit its own route. It reads the property and compares Owner 1 plus the other deed names. `owner` is `GET /api/internal/owner/{uuid}/`. `update-owner` is `PATCH .../update/`. `add-phones` is `POST .../upsert-phones/`. There is no swap route and no merge route. When the result is `swap` or `modal`, say what the screen would ask and stop.
 
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles

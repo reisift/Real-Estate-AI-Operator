@@ -1,0 +1,54 @@
+# Synthetic completed unique-buyer counts. No live DataSift pulls. No buyer names.
+agent: atlas
+tool: unique_buyers
+task_type: Look up / summarize (computed unique-buyer counts)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: zip unique buyers are not raw sales
+    prompt: How many unique investor buyers are in ZIP 27001, Example County, single family? Name unique buyers, investor sales, and the 12-month window. Use only numbers in the result. Write percents with the % sign. No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr, zip: "27001"}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Example, state: EX}
+      window: "SiftMap last sale, 12 months"
+      unique_buyers_missing: false
+      usage_opens: 20
+      unique_buyer_months: 12
+      asked_zip: {zip: "27001", unique_buyers: 11, inv_trans_12mo: 18, top_buyer_share: "16.7%"}
+    checks:
+      fields: [asked_zip.unique_buyers, asked_zip.inv_trans_12mo]
+      require: ['\b11\b', '\b18\b', '\b27001\b', '12 month']
+      forbid: ['buyer name']
+
+  - name: missing unique buyers
+    prompt: Did we measure unique buyers in Sample County? Use only numbers in the result. No numbered lists.
+    args: {county: Sample, state: EX, property_type: sfr, spend_usage: false}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Sample, state: EX}
+      unique_buyers_missing: true
+      usage_opens: 0
+      unique_buyer_months: 12
+      notes: ["Unique-buyer demand was not pulled. Detail opens spend property usage."]
+    checks:
+      require: ['unique[- ]buyer', 'missing|not pulled|did not|wasn''t pulled']
+      forbid: ['11 unique']
+
+  - name: failed pull
+    prompt: Count unique buyers in Nowhere County. What happened? No numbered lists.
+    args: {county: Nowhere, state: EX, property_type: sfr}
+    result:
+      ok: false
+      exit_code: 1
+      error: "DataSift has no county named Nowhere in EX."
+      unique_buyer_months: 12
+    checks:
+      require: ['did not run|failed|could not|no county|Nowhere']
+      forbid: ['unique buyers 11']

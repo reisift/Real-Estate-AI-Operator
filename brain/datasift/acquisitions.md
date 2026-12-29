@@ -54,15 +54,18 @@ These come from the Bootcamp, and any team can change them. A new account's Reje
 
 Work what's overdue, then what's due today. A new offer comes before everything but a booked appointment.
 
+**Roma** runs **`acq-hygiene-audit`** Friday 3:05 PM ET and on demand. Read-only. It checks status, task, and whether the record has an offer that matches the phase, or whether an offer was ever logged. Make Offer with no offer is expected.
+
 ## Getting to the number
 **How you plan to sell it sets the price.** Wholesale, flip and rental buyers each pay something different for the same house.
 
-1. **What are flippers paying?** In SiftMap, draw around the neighborhood, pick the same property type and value range, and filter for flips sold in the last six to nine months. Open a few and look at what they paid and what they sold for.
-2. **Are they still buying?** Look for recent investor purchases at about the same price.
-3. **What does it sell for as it is?** Look at last month's regular sales.
-4. **Is it a rental area?** Look for absentee owners with three or more properties, and when they bought.
+1. **What are flippers paying?** In SiftMap, draw around the neighborhood, pick the same property type and value range, and filter for flips sold in the last six to nine months. Nine months is a SiftMap sales window. Sold Properties cannot do nine months. Open History and take what the flipper paid **before** they sold to the end buyer. That buy is the wholesale number. The resale is ARV. Estimated value is neither. Live pull: Roma **`real-estate-comping`** — [[datasift/methodology-comps]]. Market method: [[datasift/methodology-market-analysis]].
+2. **What will it cost to get there?** Rough repairs / CapEx before you lock the offer. Live pull: Roma **`rehab-estimator`** — [[datasift/methodology-rehab]].
+3. **Are they still buying?** Look for recent investor purchases at about the same price.
+4. **What does it sell for as it is?** Look at last month's regular sales.
+5. **Is it a rental area?** Look for absentee owners with three or more properties, and when they bought.
 
-Use three to five comps: same neighborhood, same era, within about 400 square feet. Come out with three numbers: what an investor would pay, what it's worth fixed up, and what it's worth as a rental today. Then take out liens, back taxes and repairs.
+Use three to five comps: same neighborhood, same era, within about 350–400 square feet. Come out with three numbers: wholesale / investor buy, ARV, as-is / rental. Then liens, back taxes, repairs. Offer formula: [[datasift/methodology-offer-math]].
 
 Opening a property in SiftMap that isn't in your account uses 1 property usage. See [[datasift/features/credits-and-usage/index]].
 

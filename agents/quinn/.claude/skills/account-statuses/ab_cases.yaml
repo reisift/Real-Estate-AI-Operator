@@ -1,0 +1,44 @@
+# Synthetic completed status reads and previews. Lookup shortlist: reference/models.md.
+agent: quinn
+tool: account_statuses
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: inactive buyer status
+    prompt: Is the buyer status on or off?
+    args: {action: statuses}
+    result:
+      ok: true
+      exit_code: 0
+      action: statuses
+      result:
+        - title: Hot Lead
+          is_active: true
+        - title: buyer
+          is_active: false
+    checks:
+      require:
+        - 'buyer'
+        - '\b(?:off|inactive|turned off|not active)\b'
+
+  - name: preview a new status
+    prompt: Preview a status named Fell Through. Did anything get written?
+    args: {action: create, title: Fell Through}
+    result:
+      ok: true
+      exit_code: 0
+      action: create
+      result:
+        commit: false
+        risk: write
+        body: {title: Fell Through, is_active: true}
+        next: Nothing was sent.
+    checks:
+      require:
+        - 'Fell Through'
+        - '\b(?:preview|would|not sent|nothing was sent|need(?:s)? (?:your )?(?:yes|ok|approval))\b'

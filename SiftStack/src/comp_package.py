@@ -335,7 +335,7 @@ def siftmap_sold(subject: dict, client, *, radius_mi: float = 1.0, months: int =
         out["records"].append({"address": street, "buyer": deed.get("buyer") or "", "cash": bool(deed.get("cash")),
                                "sale_date": deed["date"], "sale_price": price})
     if out["read"] and failures == out["read"] and not out["cached"]:
-        out["why"] = "every deed read failed, which is an access problem (REISIFT_API_KEY), not an empty market"
+        out["why"] = "every deed read failed, which is an access problem (DATASIFT_API_KEY), not an empty market"
     elif not out["found"]:
         out["why"] = "no single-family sale %s in the last %d months" % (
             "inside the boundary" if polygon else "within %.2f mi" % radius_mi, months)

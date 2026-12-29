@@ -6,7 +6,7 @@ first, so re-running never duplicates. Run with --commit to actually write.
     python src/datasift_schema_setup.py            # show the plan
     python src/datasift_schema_setup.py --commit   # apply it
 
-Runs on the account's own Open API key (REISIFT_API_KEY in .env), or the uploader's login where one is set.
+Runs on the account's own Open API key (DATASIFT_API_KEY in .env), or the uploader's login where one is set.
 
 Discovery notes that shaped this (verified live 2026-08-03):
   * "Tax delinquency amount" (money) and "Number of years tax-linked" (number)

@@ -62,7 +62,7 @@ def _map_transport():
     class _Budgeted:
         def __init__(self):
             from siftmap_standalone import SiftMapClient  # noqa: PLC0415
-            self.c = SiftMapClient((os.environ.get("REISIFT_API_KEY") or "").strip(), min_interval=0.5)
+            self.c = SiftMapClient((os.environ.get("DATASIFT_API_KEY") or "").strip(), min_interval=0.5)
 
         def post(self, path, method="GET", body=None):
             from ..autopilot import budget  # noqa: PLC0415

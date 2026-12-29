@@ -50,7 +50,8 @@ It resets on the 1st. Unused usage doesn't roll over.
 ## If you run out
 Anything that needs new property data pauses, including the API your AI team uses. The rest of the account keeps working. In Settings > Credits you can turn on **auto-use** (spend credits past the limit) and **auto top-up** (buy credits when low). The owner, Super Admins and Admins can change those.
 
-**For the AI team:** say what a lookup or a pull will use before doing it, and ask first. Check the account before SiftMap, because a record that is already there is free.
+## For the AI team
+`usage` is `POST /api/internal/upload/usage/`. The documented `GET /api/internal/account/details/` returns 401 for this key, so the client does not use it. `usage-history` is `GET /api/internal/property-usage/history/`. `map-search` and `map-find` are free. `map-detail` and `add-from-map` spend usage. `skip-trace` and `visual-distress` spend credits. Out of usage stops the pull unless Auto-use is already on. Agents cannot turn Auto-use on. `credits/settings` is refused.
 
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles

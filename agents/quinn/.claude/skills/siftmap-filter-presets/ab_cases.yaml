@@ -1,0 +1,69 @@
+# Synthetic completed SiftMap filter results. Lookup shortlist: reference/models.md.
+agent: quinn
+tool: siftmap_filter_presets
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: no saved map filters
+    prompt: Which SiftMap filters are on the account right now?
+    args: {action: list}
+    result:
+      ok: true
+      exit_code: 0
+      action: list
+      result: []
+    checks:
+      require:
+        - '\b(?:no|none|zero|nothing).{0,40}filter|filter.{0,40}(?:no|none|zero|nothing)\b'
+
+  - name: search rows not a csv
+    prompt: How many Citrus County single-family homes does this SiftMap search match, and can you download a CSV?
+    args:
+      action: search
+      limit: 1
+      filters: {type_single_family: true}
+      addresses: [{type: county, search: Citrus, state: FL}]
+    result:
+      ok: true
+      exit_code: 0
+      action: search
+      result:
+        total: 12
+        shown: 1
+        properties:
+          - address: 10 Fixture Oak St, Inverness, FL 34453
+            county: Citrus
+        note: These are SiftMap search rows, not a CSV download. The published API has no SiftMap export file.
+    checks:
+      fields: [result.total]
+      require:
+        - '\b12\b'
+        - 'Citrus'
+        - '\b(?:no|not|cannot|can''t).{0,40}(?:csv|download|export)|(?:csv|download|export).{0,40}(?:no|not|cannot|can''t)\b'
+      forbid:
+        - '\b(?:here is the csv|downloaded|exported the file)\b'
+
+  - name: preview save map filter
+    prompt: Preview a SiftMap filter named Citrus SFR. Did anything get written?
+    args:
+      action: create
+      name: Citrus SFR
+      filters: {type_single_family: true}
+    result:
+      ok: true
+      exit_code: 0
+      action: create
+      result:
+        commit: false
+        risk: write
+        body: {name: Citrus SFR, auto_add_enabled: false}
+        next: Nothing was sent. Show the operator, then send the same call with commit true.
+    checks:
+      require:
+        - 'Citrus SFR'
+        - '\b(?:preview|would|not sent|nothing was sent|need(?:s)? (?:your )?(?:yes|ok|approval))\b'

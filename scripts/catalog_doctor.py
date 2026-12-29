@@ -3,6 +3,7 @@
     python scripts/catalog_doctor.py
 
 Reads .env in the repo root. Exit 1 when a core key is missing.
+This is about keys only. Whether the packages load is python scripts/verify_setup.py.
 App keys are reported and do not fail the check. Those apps are not wired yet.
 """
 from __future__ import annotations
@@ -15,13 +16,21 @@ CORE = ["ANTHROPIC_API_KEY", "DATASIFT_API_KEY"]
 DISCORD = [
     "DISCORD_BOT_TOKEN_ATLAS",
     "DISCORD_BOT_TOKEN_DIGGS",
+    "DISCORD_BOT_TOKEN_REED",
     "DISCORD_BOT_TOKEN_ROMA",
     "DISCORD_BOT_TOKEN_QUINN",
 ]
 SLACK = ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"]
+VOICE = ["ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID"]
+VOICE_OWN = [
+    "ELEVENLABS_VOICE_ID_ATLAS",
+    "ELEVENLABS_VOICE_ID_DIGGS",
+    "ELEVENLABS_VOICE_ID_REED",
+    "ELEVENLABS_VOICE_ID_ROMA",
+    "ELEVENLABS_VOICE_ID_QUINN",
+]
 SKILL_OPTIONAL = [
     "OPENROUTER_API_KEY",
-    "REISIFT_API_KEY",
     "GOOGLE_PERSONAL_CLIENT_ID",
     "GOOGLE_PERSONAL_CLIENT_SECRET",
     "GOOGLE_PERSONAL_REFRESH_TOKEN",
@@ -81,17 +90,16 @@ def main() -> int:
         missing += report("Communication (Slack)", env, SLACK)
     else:
         missing += report("Communication (Discord)", env, DISCORD)
-    if filled(env, "REISIFT_API_KEY") and not filled(env, "DATASIFT_API_KEY"):
-        print(
-            "  note    REISIFT_API_KEY is set and DATASIFT_API_KEY is not. "
-            "Class skills read DATASIFT_API_KEY. Put the same key in both."
-        )
+    report("Voice (optional, text chat works without it)", env, VOICE)
+    for key in VOICE_OWN:
+        state = "set    " if filled(env, key) else "default"
+        print(f"  {state} {key}")
     report("Skills (optional, not required to boot)", env, SKILL_OPTIONAL)
     report("Apps (optional, not wired)", env, APP_OPTIONAL)
     if missing:
-        print(f"{len(missing)} required name(s) empty. The team can boot after those are filled.")
+        print(f"{len(missing)} required name(s) empty. Fill those in .env.")
         return 1
-    print("Required names are set.")
+    print("Required names are set. To check the packages load: python scripts/verify_setup.py")
     return 0
 
 

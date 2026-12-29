@@ -5,7 +5,8 @@
 # The main team chat. Every agent is here (invite all Discord bots to #general).
 #   "hello world" starts the meet-the-team chain.
 #   @Diggs or "diggs, look up ..." goes to that agent only.
-#   Anything else: the whole room answers, lead speaks first.
+#   An unnamed job gets one owner (lead); follow-ups stay with the conversation.
+#   "Discuss ..." gets a tool-free team discussion. "Have Roma ..." asks for help.
 team:
   channels: [general, ai-team]
   lead: atlas
@@ -14,7 +15,7 @@ team:
 # Without it, the channel is the agent's name (#atlas, #diggs, ...).
 
 # Shared channels: only the agents listed work there.
-#   The first agent listed answers unless the message names another one on the list.
+#   The first agent listed owns new unnamed jobs. A direct address switches speakers.
 #   "hello world" there introduces just those agents.
 shared:
   # marketing: [atlas, quinn]

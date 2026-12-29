@@ -26,14 +26,14 @@ How you build and change it:  an AI coding assistant (Claude Code or Cursor) tha
 ### DataSift
 **What:** your CRM, where your leads, properties, owners, tasks and boards live.
 **Here:** Diggs looks up property records. Roma runs the daily Lead Management KPI and QA report. Both are **read-only**, so nothing in your account gets changed. New skills should use DataSift as the **primary** data source (market, comps, lists, pipelines); other vendor APIs are optional extras.
-**Account:** your DataSift account → create an **Open API key**. That's `DATASIFT_API_KEY` (put the same value in `REISIFT_API_KEY` too).
+**Account:** your DataSift account → create an **Open API key**. That's `DATASIFT_API_KEY`.
 **Docs:** [developers.datasift.ai](https://developers.datasift.ai/)
 
 ### Discord
 **What:** a free chat app, like Slack.
-**Here:** it's the office. Each employee is a separate Discord **bot** with its own channel (`#atlas`, `#diggs`, `#roma`, `#quinn`), and they all share `#general`.
-**Account:** free. You create a server, then make four bot "applications" in the [Developer Portal](https://discord.com/developers/applications). Each bot gives you a token (`DISCORD_BOT_TOKEN_ATLAS`, and so on).
-**Cost:** free.
+**Here:** it's the office. Each employee is a separate Discord **bot** with its own channel (`#atlas`, `#diggs`, `#reed`, `#roma`, `#quinn`), and they all share `#general`.
+**Account:** free. You create a server, then make five bot "applications" in the [Developer Portal](https://discord.com/developers/applications). Each bot gives you a token (`DISCORD_BOT_TOKEN_ATLAS`, and so on).
+**Cost:** free. Hearing an employee in a voice channel is [`HOW_TO_GIVE_AN_AGENT_A_VOICE.md`](HOW_TO_GIVE_AN_AGENT_A_VOICE.md) (ElevenLabs speaks; the bot joins). That is optional.
 
 ### Slack (instead of Discord)
 **What:** the chat app many businesses already use for work.
@@ -81,7 +81,7 @@ On your computer, the whole team runs from one terminal window. It stops when yo
 **What:** a hosting company that runs your code on its servers.
 **Here:** it runs three small machines: `web` (a health-check page), `worker` (the employees and the daily schedule) and `chat` (Discord or Slack gateway, from `CHAT_PLATFORM`).
 **Setup:** [`HOW_TO_DEPLOY_TO_THE_CLOUD.md`](HOW_TO_DEPLOY_TO_THE_CLOUD.md). Install the `fly` command (see [`START_HERE.md`](../START_HERE.md)), run `fly auth login`, then deploy. Your keys go into **Fly secrets**, never into the code. One Fly app for the whole team — add machines later for SMS/scrapers; do not create a second Fly project.
-**Cost:** about $10–15 a month for the three machines. Needs a credit card.
+**Cost:** about $15–20 a month for the three machines. Needs a credit card.
 
 ---
 

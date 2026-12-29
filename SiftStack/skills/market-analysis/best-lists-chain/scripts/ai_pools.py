@@ -48,7 +48,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-_BOT = Path(__file__).resolve().parents[4] / "apps" / "bots-and-scrapers" / "src"
+_BOT = Path(__file__).resolve().parents[4] / "apps" / "SiftFTM" / "src"
 sys.path.insert(0, str(_BOT))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dpd_live as D  # noqa: E402
@@ -397,9 +397,9 @@ def main(argv=None) -> int:
     ap.add_argument("--max-searches", type=int, default=4000, help="stop the run past this many searches")
     args = ap.parse_args(argv)
     import datasift_api_upload as up
-    key = (os.environ.get("REISIFT_API_KEY") or up.env().get("REISIFT_API_KEY") or "").strip()
+    key = (os.environ.get("DATASIFT_API_KEY") or up.env().get("DATASIFT_API_KEY") or "").strip()
     if not key:
-        raise SystemExit("REISIFT_API_KEY is not set: put your DataSift Open API key in .env at the repo root")
+        raise SystemExit("DATASIFT_API_KEY is not set: put your DataSift Open API key in .env at the repo root")
     if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
         raise SystemExit("--since is a day like 2023-01-01")
     counties = resolve_counties(args.county)

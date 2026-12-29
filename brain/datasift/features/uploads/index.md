@@ -31,6 +31,10 @@ Upload File > Add or Update > choose a list > add tags > upload > map the column
 - Only new addresses use property usage. Updating your own records is free.
 - If rows say **Not Uploaded**, open the breakdown. Usually it's a missing field or the usage limit.
 - Create a custom status **before** you upload records with it, or they come in with no status.
+- The address is already in the account? Do not assume the owner name in the file should replace Owner 1. Answer from [[datasift/features/owners-and-phonebook/owner-already-on-the-property]].
+
+## For the AI team
+There is no upload action. A finished or failed file shows on `activity` (`GET /api/internal/activity/`). One new address by hand is `add-property`. A property already in the account goes through `owner-current` before any owner change. Adding from SiftMap is `add-from-map`, and it spends usage.
 
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles

@@ -1449,9 +1449,9 @@ def key_only_crm(gap: float = 2.0):
     """The autopilot's CRM client on the Open API key and nothing else. No login is ever minted."""
     import datasift_api_upload as up
     from agents.autopilot.crm import CRM
-    key = (up.env().get("REISIFT_API_KEY") or "").strip()
+    key = (up.env().get("DATASIFT_API_KEY") or "").strip()
     if not key:
-        raise PlanError("REISIFT_API_KEY is not set (run from the repo root); this tool uses the Open API key only")
+        raise PlanError("DATASIFT_API_KEY is not set (run from the repo root); this tool uses the Open API key only")
     return CRM(api=up.Api(api_key=key), min_gap=max(gap, float(os.environ.get("AUTOPILOT_API_GAP_S") or 0)))
 
 

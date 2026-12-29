@@ -7,6 +7,10 @@
 # Local only — Tyler + Ty (Slack). Not for student clones.
 internal/
 
+# DataSift staff. Refreshes the public brain library and the API catalog.
+# Students get the pages. They do not get the scripts that rebuild them.
+datasift-team/
+
 # Runtime brain notes (kv_state is the durable store on Fly)
 brain/learned.md
 
@@ -22,8 +26,12 @@ SiftStack/logs/
 SiftStack/output/
 *.log
 ab-testing/
+.cache/
 .DS_Store
 .cursor/
+
+# Session wrap command. Writes to Tyler's brain. Not for student clones.
+.claude/commands/wrap.md
 .ruff_cache/
 
 # Database: GitHub gets supabase/schema.sql only (empty tables). Never a live dump,

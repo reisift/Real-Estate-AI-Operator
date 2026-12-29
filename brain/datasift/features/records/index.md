@@ -30,7 +30,10 @@ Add from SiftMap, upload a CSV, or add one by hand. New uploads are filled in wi
 ## Getting them out
 Select records and export, or put a weekly or monthly export on a saved filter. Files land in Activity > Downloads.
 
-**For the AI team:** deleting a record deletes its history. Show the exact list and count, and get a clear yes first.
+## For the AI team
+The Records page is the account. Diggs `datasift-record-lookup` finds one address. Everyone else uses `datasift_account`.
+
+`record`, `find-record`, `records`, and `record-count` read `/api/internal/property/` (`autocomplete/` for a typed address, `POST` with a GET override for a filter). Account questions use Records filters. Read `record-filter-keys` before building one. Keys: `reference/records-filters.md`. SiftMap `in_my_account_mode` and Sold Properties `in_my_records` only flag market rows already in the account. `add-property` is `POST /api/internal/property/` and can spend one usage when the address is new. `record-notes` is `/message/`. `record-log` is `/logs/`. `record-fields` is `/custom-field/`. `record-documents` is `/document/`. `record-cards` is `/api/internal/siftline/property/{uuid}/card/`. Deletes are `DELETE /api/internal/property/{uuid}/`. Show the exact list and count, and get a clear yes first. There is no CSV upload and no export action. Whether an upload or export finished is `activity`.
 
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
-from typing import Any
+from typing import Any, Callable
 
 from . import bus
 
@@ -72,6 +72,17 @@ def get(key: str) -> Any:
         return None
     value = row["value"]
     return json.loads(value) if isinstance(value, str) else value
+
+
+def update(key: str, decide: Callable[[Any], tuple[Any, Any]]) -> Any:
+    """Read, change and write one key as a single step across every process.
+
+    `decide(old)` returns (new value, result). Keep it fast: no network or model calls."""
+    with bus.transaction(f"kv:{key}") as tx:
+        old = tx.get(key, lock=True)
+        value, result = decide(json.loads(old) if isinstance(old, str) else old)
+        tx.put(key, value)
+    return result
 
 
 def put(key: str, value: Any) -> None:

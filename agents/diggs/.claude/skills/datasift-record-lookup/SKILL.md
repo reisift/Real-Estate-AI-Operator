@@ -8,12 +8,11 @@ description: >
   "check sift for", "who owns [address]", "any notes on", or gives an address
   and wants CRM context.
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# rules in reference/models.md
-# A/B result 2026-12-04: 96% cheaper on the skill step than anthropic:claude-sonnet-4-6 (65% whole run).
-# Savings table: reference/cost-savings.md. Log: reference/models.md.
+# A/B result 2026-12-24: 78.8% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.004215667 → $0.00089265).
+# Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
-  primary: openrouter:meta/muse-ember
-  fallback: anthropic:claude-sonnet-4-6
+  primary: openrouter:openai/gpt-6.1-terra
+  fallback: anthropic:claude-sonnet-5-5
 ---
 
 # DataSift Record Lookup (Diggs)
@@ -30,7 +29,7 @@ missing, check the CRM spec:
 - Docs: https://developers.datasift.ai/apis/datasift (Properties section)
 - Raw spec: https://developers.datasift.ai/_bundle/apis/datasift.json?download
 
-If the portal disagrees with `clients/datasift_crm.py` or this file, the portal
+If the portal disagrees with `clients/datasift_account.py` or this file, the portal
 wins. Report the mismatch in your reply so the operator can get the client fixed.
 Shared rules: `reference/datasift-api.md`.
 

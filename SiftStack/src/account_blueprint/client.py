@@ -1,7 +1,7 @@
 """Stdlib HTTP client for apiv2.reisift.io and map.reisift.io.
 
 A community install reaches DataSift with its Open API key ("Api-Key <key>",
-no expiry): Client.from_api_key(). The key comes from REISIFT_API_KEY, or from
+no expiry): Client.from_api_key(). The key comes from DATASIFT_API_KEY, or from
 the environment variable --key-env names. DataSift allows 120 requests a
 minute per account, shared by every tool on it, so a key client paces itself
 at about 80.

@@ -1,5 +1,6 @@
 ---
 type: person
+load: always
 see_when:
   - role
   - my role

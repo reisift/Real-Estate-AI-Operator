@@ -1,0 +1,65 @@
+# Synthetic completed closed-deal overlay. No live DataSift pulls.
+agent: atlas
+tool: closed_deal_overlay
+task_type: Look up / summarize (computed closed-deal overlay)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: keep closing and missed farm
+    prompt: Overlay these closings on the Example County farm. Where do they already close, and which farm ZIP are they missing? Use only numbers in the result. Write percents with the % sign. No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr, addresses: "1 Main St\n2 Oak St"}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Example, state: EX}
+      addresses: ["1 Main St", "2 Oak St"]
+      closings: 5
+      matched: 5
+      match_rate: "100%"
+      farm_share: "60%"
+      unmatched_count: 0
+      thin_below: 4
+      keep_closing: ["27001"]
+      farm_zips_with_no_closings: ["27004"]
+      sample_thin: false
+    checks:
+      fields: [matched, farm_share]
+      require: ['\b5\b', '60%', '\b27001\b', '\b27004\b']
+      forbid: ['invent']
+
+  - name: thin sample
+    prompt: Can 3 closings rewrite the Example County value band? Use only numbers in the result. No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr, addresses: "1 Main St"}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Example, state: EX}
+      addresses: ["1 Main St"]
+      closings: 3
+      matched: 3
+      match_rate: "100%"
+      unmatched_count: 0
+      sample_thin: true
+      thin_below: 4
+      notes: ["Fewer than 4 closings is too thin to rewrite the market value band."]
+    checks:
+      fields: [matched]
+      require: ['\b3\b', 'too thin|fewer than 4|cannot rewrite|do not rewrite']
+      forbid: ['rewrote the band']
+
+  - name: no addresses
+    prompt: Overlay our closed deals. What happened? No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr, addresses: ""}
+    result:
+      ok: false
+      exit_code: 1
+      error: "Need the closed-deal addresses. Do not invent closings."
+      address_count: 0
+      thin_below: 4
+    checks:
+      require: ['address', 'did not run|need|missing|do not invent']
+      forbid: ['farm share']

@@ -24,6 +24,9 @@ Try the numbers three to six times first. Then try a second source, then mail, t
 
 Finding a number isn't permission to call it. Scrub against Do Not Call lists and follow the calling and texting laws where you and the owner live.
 
+## For the AI team
+`skip-trace` is `POST /api/internal/property/skip-trace/`. It spends credits, not property usage. Preview the spend and wait for a yes. Trace clean records first. Finding a number is not permission to call it.
+
 <!-- help articles: written by scripts/update_help_center.py -->
 ## Help articles
 

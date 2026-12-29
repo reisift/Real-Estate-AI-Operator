@@ -1,6 +1,6 @@
 # Start here
 
-You're setting up four AI employees — **Atlas, Diggs, Roma, Quinn** — that work in your **DataSift** account and talk to you in **Discord** (first choice) or **Slack**. You don't need to code. Your AI assistant does the technical work while you paste keys and approve steps.
+You're setting up five AI employees — **Atlas, Diggs, Reed, Roma, Quinn** — that work in your **DataSift** account and talk to you in **Discord** (first choice) or **Slack**. You don't need to code. Your AI assistant does the technical work while you paste keys and approve steps.
 
 **The short version:** install the tools (step 1), get this folder (step 2), then **paste the starter prompt into your AI** (step 3). The AI walks you through everything after that. Already have this folder open in Claude or Cursor? Go straight to [step 3](#3-paste-the-starter-prompt).
 
@@ -16,7 +16,7 @@ You're setting up four AI employees — **Atlas, Diggs, Roma, Quinn** — that w
 
 Also install **before** you start (bring these to an in-person session too):
 
-1. **Python 3.12+** — [python.org/downloads](https://www.python.org/downloads/). On Windows, tick **Add python.exe to PATH**.
+1. **Python 3.12 to 3.15** — [python.org/downloads](https://www.python.org/downloads/). On Windows, tick **Add python.exe to PATH**.
 2. **Git** — [git-scm.com](https://git-scm.com/) / [downloads](https://git-scm.com/downloads). Defaults are fine. Clone and push through your IDE. You do **not** need the GitHub CLI (`gh`).
 3. **Fly CLI** — when you deploy: [fly.io/docs/hands-on/install-flyctl](https://fly.io/docs/hands-on/install-flyctl/).
 
@@ -26,9 +26,9 @@ Close and reopen the terminal after installing. Bring a laptop.
 
 ## 2. Get the project
 
-Repo: [`reisift/AI-Operator`](https://github.com/reisift/AI-Operator) (private — ask for an invite).
+Repo: [`reisift/Real-Estate-AI-Operator`](https://github.com/reisift/Real-Estate-AI-Operator).
 
-In **VS Code or Cursor**: Command Palette → **Git: Clone** → paste `https://github.com/reisift/AI-Operator.git` → pick a folder → **Open**. Sign in to GitHub when asked.
+In **VS Code or Cursor**: Command Palette → **Git: Clone** → paste `https://github.com/reisift/Real-Estate-AI-Operator.git` → pick a folder → **Open**.
 
 That folder should contain `START_HERE.md`, `AGENTS.md`, and `STARTER_PROMPT.md`.
 
@@ -42,10 +42,10 @@ That folder should contain `START_HERE.md`, `AGENTS.md`, and `STARTER_PROMPT.md`
 
 ```text
 Read STARTER_PROMPT.md and follow the prompt in its box as if I pasted it.
-I'm new. Start with your setup questions, then walk me through one step at a time.
+Check what I already have first. Then start at the first thing that isn't done, one step at a time.
 ```
 
-The AI asks a few questions, then gives you a checklist. The full prompt it follows is in [`STARTER_PROMPT.md`](STARTER_PROMPT.md).
+The AI checks what you already have, shows you a short list, and starts at the first thing that isn't done. You can paste it again any time. The full prompt it follows is in [`STARTER_PROMPT.md`](STARTER_PROMPT.md).
 
 Agents always know DataSift from [`brain/datasift/`](brain/datasift/). After [`brain/interview.md`](brain/interview.md) fills your pages, they also know *your* company.
 
@@ -63,7 +63,7 @@ The AI sets up your `.env`, Discord (or Slack), and your first messages in chat.
 | **Anthropic API key** ([platform.claude.com](https://platform.claude.com)) | Employee replies in chat | Yes |
 | **Claude Pro** (or Cursor) | The coding assistant helping you | Yes |
 | **OpenRouter** | Cheaper models for skills / A/B | Yes for class (create before an in-person event) |
-| **Supabase** + **Fly** | 24/7 in the cloud (~$10–15/mo on Fly) | Yes for class cloud path (create before an in-person event) |
+| **Supabase** + **Fly** | 24/7 in the cloud (~$15–20/mo on Fly) | Yes for class cloud path (create before an in-person event) |
 
 Your **Claude plan** pays for the coding assistant. The **Anthropic API key** pays for Atlas / Diggs / Roma / Quinn. You need both.
 
@@ -73,8 +73,8 @@ Your **Claude plan** pays for the coding assistant. The **Anthropic API key** pa
 
 | Milestone | You can… |
 |---|---|
-| **DataSift pitch** | `how cool is DataSift` in `#general` → all four weigh in from `brain/datasift/` |
-| **Hello World** | `hello world` in `#general` → all four introduce themselves |
+| **DataSift pitch** | `how cool is DataSift` in `#general` → all five weigh in from `brain/datasift/` |
+| **Hello World** | `hello world` in `#general` → all five introduce themselves |
 | **Your brain** | Interview fills root `brain/` pages (your company) |
 | **Chat** | Talk in an agent channel, or `@` someone in `#general` |
 | **Live skills** | Diggs looks up an address; Roma's report runs (or `run_schedule_now`) |
@@ -83,23 +83,25 @@ Your **Claude plan** pays for the coding assistant. The **Anthropic API key** pa
 
 | Employee | Already installed |
 |---|---|
-| Atlas | none — ready for skills you add |
+| Atlas | `doors-to-deal`, and the market pieces: weather, counts, unique buyers, value band, Demand Score, farm rank, buy box, closed-deal overlay, leads overlay |
 | Diggs | `datasift-record-lookup` (read-only) |
-| Roma | `lead-management-kpi-qa` daily at 8:54 AM ET → `#roma` (read-only) |
-| Quinn | none — ready for skills you add |
+| Roma | `lead-management-kpi-qa` daily at 8:54 AM ET → `#roma`; Friday 3:00 PM ET LM hygiene and 3:05 PM ET Acq hygiene (read-only) |
+| Quinn | Daily business brief at 8:00 AM ET in `#quinn` (read-only). Records presets, SiftMap presets, tags, custom lists, task presets, SiftLine, custom fields, statuses, and sequences. Preview first. Saves only after you say yes. |
 
-Those two skills are already mapped. You do not install them. Nothing they do changes your DataSift data.
+Those skills are already mapped. You do not install them. Atlas, Diggs, and Roma stay read-only. Quinn can save those account objects after you say yes.
 
 ---
 
 ## Discord `#general`
 
-Invite **all four** bots to `#general`.
+Invite **all five** bots to `#general`.
 
 - Untagged message → **everyone** answers, Atlas first. If someone disagrees, they get one more line.
 - `@Diggs` or "diggs, …" → only Diggs answers.
-- `how cool is DataSift` → all four pitch from `brain/datasift/`.
-- `hello world` / `meet the team` → all four introduce themselves in order.
+- `how cool is DataSift` → all five pitch from `brain/datasift/`.
+- `hello world` / `meet the team` → all five introduce themselves in order.
+
+Voice is optional and not part of this setup. Text chat is the whole team. If you want them to talk out loud, that is a Discord voice channel later: [`guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md`](guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md). Slack does not have that room.
 
 A few messages inside 4 seconds count as one. Another message in that window resets the 4 seconds.
 

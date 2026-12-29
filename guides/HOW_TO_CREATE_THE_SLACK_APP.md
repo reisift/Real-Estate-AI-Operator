@@ -1,6 +1,6 @@
 # How to create the Slack app
 
-Use this if your team chats in **Slack** instead of Discord. On Discord, each employee is a separate bot. On Slack, **one app** posts as all four employees, each with its own name and icon, so it reads like four teammates. About 10 minutes.
+Use this if your team chats in **Slack** instead of Discord. On Discord, each employee is a separate bot. On Slack, **one app** posts as all five employees, each with its own name and icon, so it reads like five teammates. About 10 minutes.
 
 You need a Slack workspace where you can install apps. On a company workspace, an admin may have to approve it; Slack tells you when you install.
 
@@ -15,7 +15,7 @@ You need a Slack workspace where you can install apps. On a company workspace, a
    ```yaml
    display_information:
      name: AI Team
-     description: Atlas, Diggs, Roma and Quinn, your real estate AI operators
+     description: Atlas, Diggs, Reed, Roma and Quinn, your real estate AI operators
      background_color: "#1f2937"
    features:
      bot_user:
@@ -29,6 +29,7 @@ You need a Slack workspace where you can install apps. On a company workspace, a
          - chat:write
          - chat:write.customize
          - files:write
+         - reactions:write
          - groups:history
          - groups:read
          - users:read
@@ -46,7 +47,7 @@ You need a Slack workspace where you can install apps. On a company workspace, a
 
 4. **Next** → **Create**.
 
-What the scopes allow: reading messages in channels the app is invited to (`*:history`, `*:read`), posting (`chat:write`), posting under each employee's name and icon (`chat:write.customize`), uploading Roma's spreadsheet (`files:write`), and showing your name to the employees (`users:read`). **Socket Mode** means the app connects out to Slack, so you don't need a public web address.
+What the scopes allow: reading messages in channels the app is invited to (`*:history`, `*:read`), posting (`chat:write`), posting under each employee's name and icon (`chat:write.customize`), uploading Roma's spreadsheet (`files:write`), putting a fist bump on your message (`reactions:write`), and showing your name to the employees (`users:read`). **Socket Mode** means the app connects out to Slack, so you don't need a public web address.
 
 ## 2. Get the two tokens
 
@@ -60,30 +61,38 @@ If you change scopes later, Slack asks you to **reinstall** the app. The bot tok
 
 ## 3. Make the channels and invite the app
 
-Create these channels (or use ones you have):
+Same layout as Discord: one team channel where all five work, plus **a separate channel for each employee**. That's six channels:
 
-| Channel | What it's for |
-|---|---|
-| `#ai-team` (or `#general`) | Main team chat. Name one employee and only they answer. Otherwise the whole room answers, Atlas first. `hello world` makes all four introduce themselves. |
-| `#atlas`, `#diggs`, `#roma`, `#quinn` | One-on-one with that employee. |
+| Channel | Who answers | What it's for |
+|---|---|---|
+| `#ai-team` (or `#general`) | **All five** | Name an owner (`atlas, …`), or the lead takes a new assignment. `Have Roma …` asks for help without changing owners. Ask for a group discussion to hear from the team. |
+| `#atlas` | Atlas only | One-on-one with Atlas. Ask for Doors to Deal by county. |
+| `#diggs` | Diggs only | One-on-one with Diggs. Property record lookups. |
+| `#reed` | Reed only | One-on-one with Reed. Prospecting conversations. |
+| `#roma` | Roma only | One-on-one with Roma. Her daily KPI report posts here. |
+| `#quinn` | Quinn only | One-on-one with Quinn. |
 
-**Invite the app to every one of them.** In each channel, type `/invite @AI Team` and send it. The app only hears channels it's in. Public or private channels both work.
+Create each one: in the sidebar, **+** next to **Channels** → **Create a channel** → type the name → **Create**. Repeat until all six exist.
+
+**Invite the app to every one of them.** In each of the six channels, type `/invite @AI Team` and send it. The app only hears channels it's in, so a missed invite means that employee stays silent there. Public or private channels both work.
+
+Different names? Put each employee's channel in `channel:` in `agents/<name>/agent.yaml`, and in the schedule's `channel:` too if that employee has one.
 
 Newer Slack workspaces name the default channel `#all-<your-workspace>` instead of `#general`. To use a different name for the team chat, put it in `channels.yaml` under `team: channels:` ([`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md)).
 
 ## 4. Check it
 
 1. Start the team: `python -m app.gateway` (your AI can run it). You should see `[slack] connected as ...`.
-2. Type `hello world` in the team chat. Atlas, Diggs, Roma and Quinn introduce themselves in order.
+2. Type `hello world` in the team chat. Atlas, Diggs, Reed, Roma and Quinn introduce themselves in order.
 3. Ask something in `#diggs`.
 
 How it behaves:
 
-- Employees wait for 4 seconds of quiet before answering, so a few messages in a row are read as one.
+- The default text delay is four seconds. Short fragments can be joined. Distinct questions stay separate, and repeating an open question doesn't create another job.
 - Write in the channel and they answer in the channel. Write inside a thread and they answer in that thread.
 - Slack shows an **APP** tag next to each employee's name. That's normal for apps posting under custom names.
-- Icons come from `icon:` in each `agents/<name>/agent.yaml` (any Slack emoji, e.g. `":compass:"`). To use the portraits in [`avatars/`](../avatars/), upload each PNG as a custom emoji named `atlas`, `diggs`, `roma`, and `quinn` (workspace name → **Customize** → **Add emoji**), then set that agent's `icon:` to `":atlas:"`, `":diggs:"`, `":roma:"`, or `":quinn:"`.
-- Roma's report can @mention you: put your **Slack member ID** (your profile → **⋮** → **Copy member ID**) in `Skills/lead-management-kpi-qa/config.json` under `mention_user_id`, then reinstall the skill: `python scripts/install_skill.py lead-management-kpi-qa roma`.
+- Icons come from `icon:` in each `agents/<name>/agent.yaml`. To use the portraits in [`avatars/`](../avatars/), upload each PNG as a custom emoji named `atlas`, `diggs`, `reed`, `roma` or `quinn` (workspace name → **Customize** → **Add emoji**). Set each agent's `icon:` to the matching emoji, e.g. `":reed:"`.
+- Roma's report can @mention you on alerts. Put your **Slack member ID** (your profile → **⋮** → **Copy member ID**) in `Skills/sales/lead-management-kpi-qa/config.json` under `discord.mention_user_id` (shared by both platforms), then reinstall the skill: `python scripts/install_skill.py lead-management-kpi-qa roma`.
 
 ## 5. Cloud
 

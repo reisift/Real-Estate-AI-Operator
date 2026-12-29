@@ -1,6 +1,6 @@
 """The cold email program's four jobs, run by the brain instead of Ty's PC (2026-11-20).
 
-    cold_email_replies  every 5 minutes  Instantly replies read and acted on (src/cold_email/replies.py). A
+    cold_email_replies  every 5 minutes  Instantly replies read and acted on (apps/SiftEmail/replies.py). A
                                          hand raise still goes to the TEXT LEADS channel through
                                          SMS_AGENT_SLACK_WEBHOOK, the same handoff a text gets (Ty, 2026-11-16).
     cold_email_topup    nightly          about three sending days of checked leads kept queued (daily.topup_run:
@@ -11,7 +11,7 @@
 The code is the cold email program's own: this module calls it and turns what it says into a stage
 summary, so the board and #issues carry cold email like any other stage. It copies none of the rules.
 
-ONE install runs these jobs (src/cold_email/coldstate.py). A stage acts only where the state folder's
+ONE install runs these jobs (apps/SiftEmail/coldstate.py). A stage acts only where the state folder's
 home.json names this install; anywhere else it does nothing at all, not even a read. So the brain can
 be deployed before the cutover and changes nothing until deploy/cold_email_cutover.py stops the PC's
 scheduled tasks, copies the state to /data/cold_email and names this box the home, in one step.
@@ -25,7 +25,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-_COLD_EMAIL = Path(__file__).resolve().parents[2] / "cold_email"     # src/cold_email
+_COLD_EMAIL = Path(__file__).resolve().parents[3] / "apps" / "SiftEmail"
 
 
 def mods():

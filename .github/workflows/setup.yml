@@ -1,0 +1,55 @@
+# Can a beginner install this today? Runs the same commands the setup guide gives them, on each kind of
+# computer and Python version we support. Weekly too, because packages and Python change without us.
+# A GitHub computer can't reproduce Windows Smart App Control, so a pass here isn't proof against it.
+name: Setup on every computer
+
+on:
+  pull_request:
+    paths:
+      - "requirements*.txt"
+      - constraints.txt
+      - app/**
+      - scripts/verify_setup.py
+      - scripts/test_setup.py
+      - .github/workflows/setup.yml
+  schedule:
+    - cron: "17 11 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    # Only the class repo. A student's private copy would spend their GitHub minutes on this.
+    if: github.repository == 'reisift/Real-Estate-AI-Operator'
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        python: ["3.12", "3.13", "3.14", "3.15"]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: The beginner install
+        run: pip install -r requirements.txt
+
+      - name: Installed on this computer
+        run: python scripts/verify_setup.py
+
+      - name: Setup tests (text only)
+        run: python scripts/test_setup.py
+
+      - name: Add voice
+        run: |
+          pip install -r requirements-voice.txt
+          python scripts/verify_setup.py --voice
+
+      - name: Setup tests (with voice)
+        run: python scripts/test_setup.py

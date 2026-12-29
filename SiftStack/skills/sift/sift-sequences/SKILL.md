@@ -15,7 +15,7 @@ Sequences are not in DataSift's published API, so this skill never builds one by
 
 ### With your Open API key (optional)
 
-If `REISIFT_API_KEY` (your DataSift Open API key) is set, the bundled script reads what the account already has, so the walkthrough skips what exists and names anything a sequence needs that is missing. It only reads: nothing in the account changes. An account admin creates the key in DataSift (developers.datasift.ai explains it).
+If `DATASIFT_API_KEY` (your DataSift Open API key) is set, the bundled script reads what the account already has, so the walkthrough skips what exists and names anything a sequence needs that is missing. It only reads: nothing in the account changes. An account admin creates the key in DataSift (developers.datasift.ai explains it).
 
 ```bash
 # Every sequence folder and sequence, with its trigger and whether it is on

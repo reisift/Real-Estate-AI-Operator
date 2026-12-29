@@ -9,7 +9,7 @@ house visible) and a one-paragraph explanation. The score lands on the record, w
 list and saved presets filter on it like any other range. That is driving for dollars without the
 driving: score the records you already hold, and work the ones that look rough first.
 
-This module is the whole workflow on the install's own Open API key (REISIFT_API_KEY). It never
+This module is the whole workflow on the install's own Open API key (DATASIFT_API_KEY). It never
 logs in, never reads SiftMap detail, and charges nothing without --commit.
 
     python skills/sift/visual-distress/scripts/visual_distress_api.py status                               # free
@@ -180,9 +180,9 @@ class Client:
     dropped connection: the server may have taken it, and a scoring run is charged."""
 
     def __init__(self, key: str = "", transport=None, min_gap: float = 0.75, sleep=time.sleep):
-        self.key = (key or os.environ.get("REISIFT_API_KEY") or "").strip()
+        self.key = (key or os.environ.get("DATASIFT_API_KEY") or "").strip()
         if not self.key and transport is None:
-            raise Refused("REISIFT_API_KEY is not set. Put your DataSift Open API key in .env (DataSift: "
+            raise Refused("DATASIFT_API_KEY is not set. Put your DataSift Open API key in .env (DataSift: "
                           "Settings, Integrations, Open API).")
         self.transport = transport or self._http
         self.min_gap = min_gap

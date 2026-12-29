@@ -37,7 +37,7 @@ blast, the address, the photos and any lockbox code stay with a person.
 
 | Key or account | Used for | Cost |
 | --- | --- | --- |
-| `REISIFT_API_KEY`, your DataSift Open API key (an account admin creates it; it never expires) | the lead, SiftMap search and deeds, the listing screen, the buyer search | free to read; adding shortlisted listings uses record allowance, quoted first |
+| `DATASIFT_API_KEY`, your DataSift Open API key (an account admin creates it; it never expires) | the lead, SiftMap search and deeds, the listing screen, the buyer search | free to read; adding shortlisted listings uses record allowance, quoted first |
 | `OPENWEBNINJA_API_KEY` (optional) | Zillow comps (comp-package, `post_walkthrough.py`), the "still for sale" check on listings | 100 free lookups a month, then metered; one ZIP's sold pull is about 50 to 80 calls |
 | `OPENROUTER_API_KEY` (optional) | the walkthrough video's narration | about $0.002 an audio minute |
 | `OPENROUTER_API_KEY` with `SERPER_API_KEY` or `SERPAPI_KEY` (optional) | the buyer research engine (or do that research yourself in Claude Code, step 7) | about $0.08 a buyer: searches about $0.06, the model about $0.02 |
@@ -71,7 +71,7 @@ missing one costs.
 
 The commands run from your SiftStack folder (the starter folder or a clone of
 github.com/DataSift-Ty-Personal/SiftStack) after `pip install -r requirements.txt`, with
-`REISIFT_API_KEY` in that folder's `.env`. A component skill's own script is written as
+`DATASIFT_API_KEY` in that folder's `.env`. A component skill's own script is written as
 `<skill>/scripts/<file>`: it sits in that skill's installed folder, or under `skills/` in a clone.
 You also need `ffmpeg` (video frames) and `curl` (the listing screen's public mortgage data) on the
 PATH.
@@ -390,8 +390,8 @@ python dispo-deal-blast/scripts/cohort.py output/deal-desk-dispo-chain/<slug>/co
   under 320 characters, and it names a city that buyer has bought in.
 - Load the cohort into your texting tool as a held or scheduled batch. A person releases it.
 - If you run SiftStack's own texting app with a dispo number pool, it stages from the same deal
-  sheet: `python apps/sms/sms_agent/dispo_campaign.py --deal deals/<id>.json` (dry), add `--queue` to
-  stage it held, and `python apps/sms/sms_agent/cli.py release --touch 1` sends it.
+  sheet: `python apps/SiftSMS/sms_agent/dispo_campaign.py --deal deals/<id>.json` (dry), add `--queue` to
+  stage it held, and `python apps/SiftSMS/sms_agent/cli.py release --touch 1` sends it.
 - Output: `output/deal-desk-dispo-chain/<slug>/messages.csv` (buyer, number, message).
 
 You MUST NOT put the contract price or a lockbox code in the deal sheet, because what never enters

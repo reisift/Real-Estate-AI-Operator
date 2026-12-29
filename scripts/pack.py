@@ -17,11 +17,17 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from skill_paths import find_skill_dir  # noqa: E402
+
 FLY_APP = "re-ai-operator-bootcamp"  # the original builder's app; Fly names are global
 PLACEHOLDER = "your-app-name"
 SWAP_SUFFIXES = {".md", ".mdc", ".toml", ".sh"}
 
-EXCLUDE_DIRS = {".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "ab-testing"}
+EXCLUDE_DIRS = {
+    ".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+    "ab-testing", "internal", "datasift-team",
+}
 EXCLUDE_FILES = [".env", ".env.*", "*.env", "*.pyc", "*.log", ".DS_Store"]
 KEEP_FILES = {".env.example"}
 
@@ -49,8 +55,10 @@ def installed_skill_sources() -> dict[Path, Path]:
     """agents/<a>/.claude/skills/<s>/<file> → Skills/<s>/<file>, so the zip ships the canonical copy."""
     mapping = {}
     for installed in (REPO / "agents").glob("*/.claude/skills/*"):
-        canonical = REPO / "Skills" / installed.name
-        if not canonical.is_dir():
+        if not installed.is_dir():
+            continue
+        canonical = find_skill_dir(REPO, installed.name)
+        if canonical is None:
             continue
         for src in canonical.rglob("*"):
             if src.is_file() and not _excluded(src.relative_to(REPO)):

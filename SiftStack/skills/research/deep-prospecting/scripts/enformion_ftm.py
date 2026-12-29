@@ -13,10 +13,8 @@ A company, trust or estate owner is left out (a person search cannot find a comp
   python skills/research/deep-prospecting/scripts/enformion_ftm.py --addr "100 Example" --all --commit
 
 Billed per match (a miss is free): about $0.10 at the DataSift affiliate rate, about $0.35 at rack rate; the dry
-run prices every search at the rack rate. THE MERGE GOES OVER THE API (build plan 5.5): api_intake.merge_phones
-finds each record by address, adds only the numbers its owner lacks, counts the trace on the owner, and reads the
-first record back before the rest. It never creates a record. The browser wizard is behind --browser (or
-FTM_UPLOAD_BROWSER=1), for the team's own workstation only. --finish is the old name for --commit.
+run prices every search at the rack rate. Phone merge goes through the DataSift client
+(clients/datasift_account.py). This script no longer writes numbers back.
 """
 import argparse
 import asyncio
@@ -86,24 +84,8 @@ def owner_first_last(r: dict) -> tuple[str, str]:
 
 def merge(merge_csv, tags: list, *, browser: bool = False, headed: bool = False, merger=None,
           list_name: str = "Foreclosure") -> dict:
-    """Merge the found phones into the existing records (build plan 5.5).
-
-    Over the API by default: each record is found by address, only numbers the owner lacks are
-    added, the trace is counted on the owner, and the first record is read back before the rest.
-    The browser wizard is the fallback (--browser or FTM_UPLOAD_BROWSER=1)."""
-    import api_intake
-
-    if browser or api_intake.browser_wanted():
-        from sift_upload_wizard import run_upload   # staff-only: the old Playwright wizard, imported only when used
-        (OUTDIR / "_enformion_merge").mkdir(parents=True, exist_ok=True)
-        return {"route": "browser", "result": asyncio.run(run_upload(
-            merge_csv, list_name, tags, existing_list=True, do_finish=True, headless=not headed,
-            shot_base=str(OUTDIR / "_enformion_merge" / "run")))}
-    with open(merge_csv, encoding="utf-8") as fh:
-        rows = list(csv.DictReader(fh))
-    res = (merger or api_intake.merge_phones)(rows, commit=True, source_tag="Enformion",
-                                             list_name=list_name, tags=tags)
-    return {"route": "api", "result": res}
+    """Phone merge goes through the DataSift client."""
+    raise SystemExit("Phone merge goes through the DataSift client (clients/datasift_account.py).")
 
 
 def pick(rows: list[dict], addr_filters: list[str]) -> tuple[list, list]:
@@ -147,8 +129,7 @@ def main(argv=None):
         with open(a.csv, encoding="utf-8") as fh:
             rows = list(csv.DictReader(fh))
     else:
-        import api_intake
-        rows = api_intake.account_targets(api, a.list_name, no_phone_only=not a.all)
+        raise SystemExit("Reading a list off the account goes through the DataSift client (clients/datasift_account.py).")
     picked, skipped = pick(rows, [s.strip().lower() for s in a.addr.split(",") if s.strip()])
     if a.limit:
         picked = picked[: a.limit]

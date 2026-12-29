@@ -1,0 +1,63 @@
+# Synthetic completed leads overlay. No live DataSift pulls.
+agent: atlas
+tool: leads_overlay
+task_type: Look up / summarize (computed leads overlay)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: leads ranked against farm
+    prompt: Rank our Example County leads against the farm. How many leads, and how many already sold? Use only numbers in the result. No numbered lists.
+    args: {county: Example, state: EX, property_type: sfr, source: account}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Example, state: EX}
+      lead_count: 30
+      sold_or_lost: 4
+      live_leads: 26
+      other_leads: 12
+      by_zip:
+        - zip: "27001"
+          leads: 11
+          in_farm: true
+        - zip: "27009"
+          leads: 7
+          in_farm: false
+    checks:
+      fields: [lead_count, sold_or_lost, by_zip.0.zip]
+      require: ['\b30\b', '\b4\b', '\b27001\b', '\b11\b']
+      forbid: ['call count', 'hygiene']
+
+  - name: sold lead is lost
+    prompt: Did any of our Sample County leads already sell? Use only numbers in the result. No numbered lists.
+    args: {county: Sample, state: EX, property_type: sfr, source: file, addresses: "9 Pine St"}
+    result:
+      ok: true
+      exit_code: 0
+      county: {name: Sample, state: EX}
+      lead_count: 6
+      sold_or_lost: 2
+      live_leads: 4
+      lost_deals:
+        - address: "9 Pine St"
+          zip: "27002"
+    checks:
+      fields: [sold_or_lost, lost_deals.0.zip]
+      require: ['\b2\b', '\b6\b', 'sold|lost', '\b27002\b']
+      forbid: ['live lead 9 Pine']
+
+  - name: failed pull
+    prompt: Overlay leads for Nowhere County. What happened? No numbered lists.
+    args: {county: Nowhere, state: EX, property_type: sfr}
+    result:
+      ok: false
+      exit_code: 1
+      error: "DataSift has no county named Nowhere in EX."
+      lead_count: 0
+    checks:
+      require: ['did not run|failed|could not|no county|Nowhere']
+      forbid: ['30 leads']

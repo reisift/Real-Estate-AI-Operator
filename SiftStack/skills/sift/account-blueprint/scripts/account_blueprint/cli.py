@@ -6,7 +6,7 @@
     --phase apply      the real thing (still DRY unless --commit)
     --phase verify     read-only parity check + record-count probes
 
-The key is your DataSift Open API key, from REISIFT_API_KEY (or the variable
+The key is your DataSift Open API key, from DATASIFT_API_KEY (or the variable
 --key-env names). For export it is the key of the account being read. For plan,
 apply and verify it is the key of the TARGET account: the gate reads the key's
 own user and refuses any key that is not --target's.
@@ -52,8 +52,8 @@ def main(argv=None) -> int:
     ap.add_argument("--phase", required=True, choices=["export", "validate", "plan", "apply", "verify"])
     ap.add_argument("--blueprint", help="blueprint JSON (validate/plan/apply/verify)")
     ap.add_argument("--label", default="account", help="export: label for the file name and source")
-    ap.add_argument("--key-env", default="REISIFT_API_KEY",
-                    help="the environment variable holding the Open API key (default REISIFT_API_KEY)")
+    ap.add_argument("--key-env", default="DATASIFT_API_KEY",
+                    help="the environment variable holding the Open API key (default DATASIFT_API_KEY)")
     ap.add_argument("--api-key", default=None, help="export: the Open API key itself (prefer --key-env)")
     ap.add_argument("--no-counts", action="store_true", help="export: skip per-preset source counts")
     ap.add_argument("--target", help="target account email (apply/plan/verify)")

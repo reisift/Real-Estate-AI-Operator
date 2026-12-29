@@ -8,7 +8,7 @@
     python skills/sift/account-blueprint/scripts/clone_account.py --phase apply ... --only lists,tags --commit
     python skills/sift/account-blueprint/scripts/clone_account.py --phase verify --blueprint <bp> --target you@x.com           # read-only parity + count probes
 
-Every phase runs on a DataSift Open API key, from REISIFT_API_KEY (or the
+Every phase runs on a DataSift Open API key, from DATASIFT_API_KEY (or the
 variable --key-env names): for export the key of the account being read, for
 plan, apply and verify the key of the TARGET account.
 

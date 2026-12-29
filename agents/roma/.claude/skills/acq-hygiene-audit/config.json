@@ -1,0 +1,9 @@
+{
+  "board": "acquisitions",
+  "account_name": "",
+  "timezone": "America/New_York",
+  "boards": { "lead_management": "Lead Management", "acquisitions": "Acquisitions" },
+  "status_roles": {},
+  "phase_roles": {},
+  "task_roles": {}
+}

@@ -1,3 +1,14 @@
+---
+type: concept
+load: open
+see_when:
+  - interview
+  - fill in the brain
+  - fill the brain
+  - fill out the brain
+  - set up the brain
+  - about my company
+---
 # Interview
 
 Fill this in with the operator, then write the answers into the linked pages. Agents read this page and those pages. Map: [[index]].

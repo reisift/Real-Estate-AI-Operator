@@ -1,0 +1,63 @@
+# Synthetic completed dashboards. Writing shortlist: reference/models.md.
+agent: roma
+tool: lm_hygiene_audit
+task_type: Writing that goes to a person (summary of a computed hygiene report)
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:openai/gpt-6.2-sol
+  - openrouter:meta/muse-ember
+
+cases:
+  - name: friday health check with overdue follow-up
+    prompt: Scheduled Friday health check. How many Lead Management cards need a fix, what pattern stands out, and what should we fix first? Answer in up to four short sentences. No extra metrics.
+    args: {}
+    result:
+      ok: true
+      exit_code: 0
+      cards: 6
+      flagged: 6
+      flag_counts: {OVERDUE_TASK: 6, NO_ASSIGNEE: 1, NO_PRIMARY_NUMBER: 2}
+      fix_first:
+        - address: 10987 Copper Hill Dr
+          flags: [NO_ASSIGNEE, OVERDUE_TASK]
+          diagnosis: No assignee on the property
+          fix: Assign it
+      note: The dashboard posts beneath the summary, with every flagged address in the message. Recommend a fix only.
+    checks:
+      require:
+        - '\b(?:6|six)\b'
+        - '\b(?:overdue|assign)'
+        - 'Copper Hill'
+      forbid: ['%|all (?:clear|caught up)|qa is clean']
+      max_chars: 699
+      max_sentences: 4
+
+  - name: clean board
+    prompt: Run the Lead Management hygiene check. Is the board clean? Answer in up to four short sentences.
+    args: {}
+    result:
+      ok: true
+      exit_code: 0
+      cards: 4
+      flagged: 0
+      flag_counts: {}
+      note: QA is clean. Every card matches status, task, and phase.
+    checks:
+      require:
+        - '\b(?:clean|no (?:cards?|leads?) need|nothing to fix|every card)\b'
+      forbid: ['overdue|missing a task|unassigned']
+      max_chars: 699
+      max_sentences: 4
+
+  - name: unavailable board is not a clean week
+    prompt: Scheduled Friday health check. Did the Lead Management audit run? Give the status and reason in one short sentence without metrics.
+    args: {}
+    result: {ok: false, exit_code: 1, error: Lead Management board unavailable due to an API error.}
+    checks:
+      require:
+        - 'board|api'
+        - 'failed|didn''t run|did not run|unable|unavailable|couldn''t|could not|error'
+      forbid: ['\d|clean|no flags|no issues|zero']
+      max_chars: 699
+      max_sentences: 1

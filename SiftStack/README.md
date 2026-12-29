@@ -2,7 +2,7 @@
 
 The skill catalog for this team. It is not a second product, and it does not run on its own.
 
-The point of a skill here is to teach an operator to run deals inside DataSift, and to show an integration DataSift can sit next to (Twilio for a text they approve, Gmail for one email they approve). When the API can post email and phone activity onto a record, those tools attach through the activity log, and so can other tools they already use. We do not build them a Smarty account, a campaign mailer, or a shared county-notice subscription. County pulls are `apps/bots-and-scrapers`: their source, their access, then a machine.
+The point of a skill here is to teach an operator to run deals inside DataSift, and to show an integration DataSift can sit next to (Twilio for a text they approve, Gmail for one email they approve). When the API can post email and phone activity onto a record, those tools attach through the activity log, and so can other tools they already use. We do not build them a Smarty account, a campaign mailer, or a shared county-notice subscription. County pulls are `apps/SiftFTM` (SiftFTM): their source, their access, then that app.
 
 **Skills vs apps:** folders under `skills/` become jobs you install onto an agent. Folders under `apps/` are separate machines (SMS, dialer, scrapers) — not installed onto Diggs/Roma. Mental model: [`guides/HOW_THE_PIECES_FIT.md`](../guides/HOW_THE_PIECES_FIT.md).
 
@@ -18,12 +18,13 @@ Three shelves. `playbooks/` is the strategy. `skills/` is the repository. `apps/
 |---|---|
 | Playbook | A workflow an agent runs by combining skills and apps. First to market, bulk SMS, email. One filter preset holds the records |
 | Skill | One job the agent calls. Market research, skip trace, build the preset, add a row |
-| `apps/bots-and-scrapers` | The county bot. County first-to-market uses it. SiftMap first-to-market does not |
-| `apps/sms` | The text send. A person approves every send |
+| `apps/SiftFTM` | SiftFTM. The first-to-market page. Follow `apps/SiftFTM/SETUP.md`. Its own Supabase project and its own Fly app |
+| `apps/SiftDeep` | SiftDeep. Deep prospect, one address at a time, back onto the DataSift record. Follow `apps/SiftDeep/START_HERE.md` |
+| `apps/SiftSMS` | SiftSMS. Bulk texts and one text. A person approves every send. Follow `apps/SiftSMS/START_HERE.md` |
 | `apps/SiftPhone` | The phone. Copy it out and follow `apps/SiftPhone/SETUP.md`. It gets its own Supabase project and its own Fly app |
 
-A skill's scripts live in that skill's `scripts/` folder. The county bot's example pull lives in `apps/bots-and-scrapers/src/`. The texting machine lives in `apps/sms/`. `src/` is what is left of the old operator runtime (the Slack agent package and helpers a skill has not taken). It is not the class path.
+A skill's scripts live in that skill's `scripts/` folder. The county bot's example pull lives in `apps/SiftFTM/src/`. The texting machine lives in `apps/SiftSMS/`. `src/` is what is left of the old operator runtime (the Slack agent package and helpers a skill has not taken). It is not the class path.
 
 ## Deep prospecting
 
-`skills/research/deep-prospecting` calls SmartSkip, Tracerfy, and Trestle. It does not run the county scraper. `first-market-county-data` is the skill that finds where a county keeps distress lists. The repeating download belongs to `apps/bots-and-scrapers`.
+`skills/research/deep-prospecting` is the research writeup (SmartSkip, Tracerfy, Trestle, obituaries). The machine is `apps/SiftDeep`: a queue of addresses, one at a time, and the breakdown on the record's message board. `first-market-county-data` finds where a county keeps distress lists. The repeating download belongs to `apps/SiftFTM`.

@@ -1,0 +1,9 @@
+node_modules
+dist
+server-data
+.env
+.env.local
+*.log
+.vite
+src/__pycache__
+**/*.pyc
