@@ -403,7 +403,7 @@
  },
  "roma/real-estate-comping": {
   "parts": {
-   "adapter": "a46a00afaa308668",
+   "adapter": "b2445f3efc40a75e",
    "client:address_match": "f2a0cb968756f64a",
    "client:datasift_account": "f67ad1a8a389280f",
    "client:datasift_auth": "90e99f019b4169e9",
@@ -413,20 +413,21 @@
    "installed": "9b3e1bcb693d7955",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "3ee20ce0ff79d951"
+  "revision": "20780f7debc7b392"
  },
  "roma/rehab-estimator": {
   "parts": {
-   "adapter": "de2a4873c8cc0c53",
+   "adapter": "0bcc410d574ceb7c",
    "client:address_match": "f2a0cb968756f64a",
    "client:datasift_account": "f67ad1a8a389280f",
    "client:datasift_auth": "90e99f019b4169e9",
+   "client:deal_packet": "b4fe48feba6acd88",
    "client:owner_current": "eb69b58c96a868bb",
    "client:throttle": "9dc1fc44eb1a0c9c",
-   "installed": "8ce979cbd032d6af",
+   "installed": "7c6f5c626c902954",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "c027080fc4729147"
+  "revision": "f8c1d012507bd541"
  },
  "roma/siftmap-buyer-finder": {
   "parts": {
@@ -446,23 +447,23 @@
  },
  "roma/underwrite": {
   "parts": {
-   "adapter": "b60284ac4f5de2ba",
+   "adapter": "38b515bd4cf8aee5",
    "client:address_match": "f2a0cb968756f64a",
    "client:buyer_list": "4c3a1c8dadc37835",
    "client:datasift_account": "f67ad1a8a389280f",
    "client:datasift_auth": "90e99f019b4169e9",
-   "client:deal_packet": "ddd7248183b4d959",
+   "client:deal_packet": "b4fe48feba6acd88",
    "client:market_packet": "9600b66294cc32fb",
    "client:owner_current": "eb69b58c96a868bb",
    "client:skill_gate": "83e6792677f8a86b",
    "client:tag_classifier": "3c6f7cacc0f7965e",
    "client:throttle": "9dc1fc44eb1a0c9c",
-   "installed": "2cda05ec011b8b44",
+   "installed": "23cb6034afa1c6b4",
    "settings": "e8bed0180a90c688",
    "shares:siftmap-buyer-finder": "7a48bc4df21b7029",
-   "step:real-estate-comping": "cbc8409e7d40f68a",
-   "step:rehab-estimator": "649d5f37b6ec022b"
+   "step:real-estate-comping": "cc3fcd6bd1bdbae2",
+   "step:rehab-estimator": "dce0a199f7b35989"
   },
-  "revision": "29cdd548ee81f786"
+  "revision": "99f8d1106a59261b"
  }
 }

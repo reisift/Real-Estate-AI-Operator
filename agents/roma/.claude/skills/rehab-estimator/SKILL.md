@@ -6,7 +6,7 @@ description: >
   SiftMap GLA. Trigger for: rehab estimate, rehab cost, renovation budget, scope
   of work, SOW, flip budget, wholetail cost, "how much to fix", repair estimate.
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-25: 98.4% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.011588833 → $0.000188969).
+# A/B result 2026-12-29: 95.8% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.011774233 → $0.000494824).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:meta/muse-ember-1.1
@@ -52,6 +52,20 @@ never a replacement.
 
 Args: `commit_map`, `commit_note`, `post_note`, `gla`, `arv`, `scenario`, `capex`,
 `mode` (auto|quick|custom|both), `dimensions`, `scope`, `photo_notes`, `dropbox_url`.
+
+## Cost-calibration interview (`rehab_price_book`)
+
+The repo ships uncalibrated defaults in `resources/price_book.json` (never pre-filled).
+- **Whenever `rehab_estimator` returns `interview_needed: true`:** still give the estimate, then ask if they want to run the cost-calibration interview so future estimates use their local numbers. Keep asking on future runs until they finish (`complete_interview`) or explicitly skip (`skip_interview`).
+- **How the interview works:** call `rehab_price_book(action="interview")` to get one category at a time (holding/closing defaults, flooring, paint, doors/trim, electrical, plumbing, kitchen, bath, roofing, siding, windows, HVAC, site/demo, CapEx, then Light/Medium/Heavy tier recipes).
+- **Pricing types:** `per_sqft`, `per_lf`, `per_unit`, or `flat` (asked as installed cost on a 3 bed / 2 bath / 1,500 sqft reference house). Ask whether each number includes labor or is material + labor split. Operators can also add new custom items (`add_custom: true`).
+- **Three separate jobs:** showing prices (`show`, `interview`) is a read and never runs an estimate. Estimating is `rehab_estimator`. Changing prices (`set`, `set_tiers`, `reset`, `complete_interview`, `skip_interview`) is an edit.
+- **Preview, then a later yes:** every edit passes `base_revision` from the book you showed. Call it with `commit=false`, show the change, and only after the operator approves on a later turn call again with the same inputs and `commit=true`. "No" or "preview only" saves nothing. If the reply says `stale` or `conflict`, the book changed: show it again and preview again.
+- **Whose book:** one book per DataSift account, chosen from the connected account, never from your inputs. The reviewer is the operator on the turn. Teammates and read-only work can show prices but never change them.
+- **One set of offer terms:** ARV %, contingency and wholesale fee come from the book. The estimate, its note, the underwrite, the PDF and the cache all use the same numbers and carry `price_revision`. If the saved book can't be read, nothing is estimated; say so instead of using defaults.
+- **Where a saved price counts:** CapEx lines, their totals and examples, site extras, the tier recipes, and custom SOW lines with a matching repair in the book. Lines show `price_source`. `default` means no saved price was used.
+- **Count a repair once:** a site extra with `in_custom_sow: true` is already in the custom total. Add `add_to_custom_total`, not `add_on_total`, to a custom number.
+- Overrides are stored per account in `kv_state`, never written into the skill folder.
 
 # Rehab Cost Estimator (playbook)
 
@@ -243,13 +257,13 @@ Every deal must capture the status of five capital expenditure items before buil
 
 The lipstick, medium, and full gut prices are interior only. Insurable, Working, No Known Issues, Recently Replaced, and No stay out of all three. Needs Replacement, Needs Full Replacement, Needs Panel Upgrade, galvanized, a fuse box, and Yes on junk get added on top of all three. Known Issues is not an automatic repipe or panel. Blank and Unknown add $0 and do not pick a gut. No interior detail recommends medium.
 
-### Florida-Specific Field Pricing
+### Generic CapEx Field Pricing (Defaults)
 
-FCRE's default market is Florida. Use these quotes when the scope calls for replacement — they override the national-average rates in `rehab-categories.md`:
+Use these baseline quotes when the scope calls for replacement — override them for your local market via `rehab_price_book`:
 
-| System | Florida Replacement Quote | Notes |
+| System | Default Replacement Quote | Notes |
 |--------|--------------------------|-------|
-| Roof | $12,000–$18,000 | Depends on sqft and pitch. Do NOT use $4–6K — that's a Midwest number. |
+| Roof | $12,000–$18,000 | Depends on sqft and pitch. |
 | HVAC (full system) | $6,500–$9,500 | Assume needs replacement unless confirmed ≤5 yr old. |
 | Water heater | $1,200–$2,000 | Assume needs replacement unless confirmed ≤5 yr old. |
 | Plumbing repipe (if galvanized/polybutylene) | $6,000–$12,000 | Only if visible evidence or pre-1985 build. |

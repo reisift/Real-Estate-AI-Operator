@@ -2,7 +2,7 @@
 # change the skill, then run: python scripts/skill_manifest.py underwrite
 name: underwrite
 category: sales
-version: a72492f43d1d2d8e
+version: 3983ed1bd6d1fc2a
 summary: 'Quick or full underwrite for one address: comps, rehab, Rough MAO, and on full the holding-and-financing
   MAO, a buyer list, and a PDF. Posts the note, tags, and PDF to the DataSift record when the operator asks for
   the underwrite.'
@@ -59,4 +59,4 @@ limits:
 resources:
   ab_cases.yaml: 4f9dddd857789238
   scripts/underwrite.py: fd561f5098aa821f
-  SKILL.md: ca134f8a2127d56f
+  SKILL.md: 4869789f06a973c5

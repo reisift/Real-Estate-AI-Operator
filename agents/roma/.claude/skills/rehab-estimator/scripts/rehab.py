@@ -40,26 +40,25 @@ if _CLIENTS not in sys.path:
 
 import address_match  # noqa: E402
 from datasift_account import Account, CRMError, DataSiftAuthError  # noqa: E402
+from deal_packet import max_offer, percent  # noqa: E402
 
 SCENARIOS = (
     ("lipstick", 15, "Interior cosmetic — paint, hardware, fixtures, clean; CapEx separate"),
     ("medium", 25, "Interior refresh — kitchen/bath/flooring/paint; CapEx separate"),
     ("full_gut", 50, "Heavy interior reno; CapEx still listed as add-on (not double-count silently)"),
 )
-CONTINGENCY = 0.10
-WHOLESALE_FEE = 15_000
-ARV_PCT = 0.70
+CONTINGENCY = 0.10  # Offer terms (ARV %, fee, contingency) come from resources/price_book.json.
 
-# Florida / FCRE mid baselines (labor+materials). Interior matrix does NOT include these.
-# Roof scales lightly with GLA; others are lump midpoints from SKILL CapEx + cheat sheet.
+# Generic mid baselines (labor+materials). Interior matrix does NOT include these.
+# Roof scales lightly with GLA; others are lump midpoints from the default price book.
 CAPEX_BASELINES: dict[str, dict[str, Any]] = {
     "roof": {
         "label": "Roof",
         "mid": 15_000,
         "range": (12_000, 18_000),
-        "per_sqft": 11.0,  # ~$11/sqft living as rough FL mid when GLA known
+        "per_sqft": 11.0,  # ~$11/sqft living as rough mid when GLA known
         "unit": "EA",
-        "note": "FL asphalt tear-off mid. Prefer GLA×$11 when sizing; clamp to range.",
+        "note": "Asphalt tear-off mid. Prefer GLA×$11 when sizing; clamp to range.",
     },
     "hvac": {
         "label": "HVAC (furnace + A/C)",
@@ -550,20 +549,23 @@ def _normalize_dimensions(raw: Any) -> dict[str, Any]:
     return out
 
 
-def _line(key: str, qty: float, *, note: str = "") -> dict[str, Any] | None:
+def _line(key: str, qty: float, *, note: str = "", book: dict | None = None) -> dict[str, Any] | None:
     spec = CUSTOM_COSTS.get(key)
     if not spec or qty is None or qty <= 0:
         return None
     waste = float(spec.get("waste") or 0)
     bill_qty = qty * (1 + waste)
-    total = round(bill_qty * float(spec["mid"]), 2)
+    saved, source = _pb().custom_price(book, key)
+    unit_cost = float(spec["mid"]) if saved is None else saved
+    total = round(bill_qty * unit_cost, 2)
     return {
         "key": key,
         "label": spec["label"],
         "unit": spec["unit"],
         "qty": round(qty, 2),
         "bill_qty": round(bill_qty, 2),
-        "unit_cost": float(spec["mid"]),
+        "unit_cost": round(unit_cost, 4),
+        "price_source": source,
         "total": total,
         "note": note,
     }
@@ -575,6 +577,8 @@ def _custom_sow(
     gla: int | None,
     extras: dict[str, bool] | None = None,
     baths_subject: float | None = None,
+    contingency_pct: float = CONTINGENCY,
+    book: dict | None = None,
 ) -> dict[str, Any] | None:
     """Build cheat-sheet custom SOW from dimensions / photo-derived qty. Additive to matrix."""
     if not dims and not (extras and any((extras or {}).values())):
@@ -584,7 +588,7 @@ def _custom_sow(
     extras = extras or {}
 
     def add(key: str, qty: float, note: str = "") -> None:
-        row = _line(key, qty, note=note)
+        row = _line(key, qty, note=note, book=book)
         if row:
             lines.append(row)
 
@@ -713,11 +717,10 @@ def _custom_sow(
         return None
 
     subtotal = round(sum(r["total"] for r in uniq_lines), 2)
-    contingency_pct = CONTINGENCY
     contingency = round(subtotal * contingency_pct, 2)
     buffered = round(subtotal + contingency, 2)
     return {
-        "pricing": "references/custom-costs.md (cheat sheet mid)",
+        "pricing": "your saved prices where set, otherwise references/custom-costs.md (cheat sheet mid)",
         "dimensions": {k: v for k, v in dims.items() if k != "lines"},
         "lines": uniq_lines,
         "subtotal": subtotal,
@@ -904,20 +907,23 @@ def _junk_dollars(val: str) -> int | None:
     return None
 
 
-def _rehab_plan(fields: dict, gla: int | None) -> dict[str, Any]:
+def _rehab_plan(fields: dict, gla: int | None, *, book: dict | None = None,
+                marked: dict[str, str] | None = None) -> dict[str, Any]:
     """What the Default Build dropdowns add, and what they leave off.
 
     No detail → medium. Unknown CapEx adds $0 and does not pick a gut.
     System dollars are not inside the three interior prices. They are added
-    to every row only when a dropdown says replace.
+    to every row only when a dropdown, or `marked` for this run, says replace.
+    `marked` is what was passed in for this estimate. It wins over the record.
     """
+    marked = {k: v for k, v in (marked or {}).items() if v in ("good", "needs_replacement")}
     added: list[dict[str, Any]] = []
     left: list[dict[str, Any]] = []
     blank: list[str] = []
     added_keys: set[str] = set()
 
     def add(key: str, label: str, value: str, dollars: int) -> None:
-        if key in added_keys:
+        if key in added_keys or marked.get(key) == "good":
             return
         added_keys.add(key)
         if label in blank:
@@ -925,9 +931,19 @@ def _rehab_plan(fields: dict, gla: int | None) -> dict[str, Any]:
         added.append({"key": key, "label": label, "value": value, "dollars": int(dollars)})
 
     def leave(key: str, label: str, value: str) -> None:
-        if key in added_keys:
+        if key in added_keys or any(r["key"] == key for r in left):
             return
         left.append({"key": key, "label": label, "value": value})
+
+    def cost(key: str) -> int:
+        return _capex_dollars(key, gla, book)
+
+    names = {**{key: label for key, label, _ in _SYSTEM_FIELDS}, "junk": "Junk"}
+    for key, status in marked.items():
+        if status == "good":
+            leave(key, names[key], "marked good")
+        else:
+            add(key, names[key], "marked for replacement", cost(key))
 
     for key, label, fname in _SYSTEM_FIELDS:
         raw = _field(fields, fname)
@@ -936,12 +952,12 @@ def _rehab_plan(fields: dict, gla: int | None) -> dict[str, Any]:
             age_name, limit = next((n, lim) for k, n, lim in _AGE_FIELDS if k == key) if key in {k for k, _, _ in _AGE_FIELDS} else (None, None)
             age = _num(_field(fields, age_name)) if age_name else None
             if age is not None and limit is not None and age >= limit:
-                add(key, label, f"{int(age)} years", _capex_dollars(key, gla))
+                add(key, label, f"{int(age)} years", cost(key))
             else:
                 blank.append(label)
             continue
         if low in _ADD_VALUES[key]:
-            add(key, label, raw, _capex_dollars(key, gla))
+            add(key, label, raw, cost(key))
         else:
             leave(key, label, raw)
 
@@ -949,14 +965,14 @@ def _rehab_plan(fields: dict, gla: int | None) -> dict[str, Any]:
     if plumbing_type and not _blank_value(plumbing_type):
         low = plumbing_type.lower()
         if any(w in low for w in ("galvanized", "polybutylene", "poly")):
-            add("plumbing", "Plumbing", plumbing_type, _capex_dollars("plumbing", gla))
+            add("plumbing", "Plumbing", plumbing_type, cost("plumbing"))
         elif "plumbing" not in added_keys and not any(r["key"] == "plumbing" for r in left):
             leave("plumbing", "Plumbing", plumbing_type)
     panel = _field(fields, "Panel Type")
     if panel and not _blank_value(panel):
         low = panel.lower()
         if any(w in low for w in ("fuse", "knob")):
-            add("electrical", "Electrical", panel, _capex_dollars("electrical", gla))
+            add("electrical", "Electrical", panel, cost("electrical"))
         elif "electrical" not in added_keys and not any(r["key"] == "electrical" for r in left):
             leave("electrical", "Electrical", panel)
 
@@ -979,7 +995,8 @@ def _rehab_plan(fields: dict, gla: int | None) -> dict[str, Any]:
         if not saw_junk:
             blank.append("Junk")
     elif junk_choice[0] > 0:
-        add("junk", "Junk", junk_choice[1], junk_choice[0])
+        saved = _pb().lump_price(book, _pb().CAPEX_PRICES["junk"], gla)[0]
+        add("junk", "Junk", junk_choice[1], junk_choice[0] if saved is None else saved)
     else:
         leave("junk", "Junk", junk_choice[1])
 
@@ -1016,7 +1033,8 @@ def _rehab_plan(fields: dict, gla: int | None) -> dict[str, Any]:
             "The interior is the middle tier.",
         )
 
-    capex_empty = not any(
+    blank = [label for label in blank if label not in {names[key] for key in marked}]
+    capex_empty = not marked and not any(
         _field(fields, name) and not _blank_value(_field(fields, name))
         for name in (
             "Roof Condition",
@@ -1040,7 +1058,7 @@ def _rehab_plan(fields: dict, gla: int | None) -> dict[str, Any]:
         ("Electrical", "electrical"),
         ("Junk", "junk"),
     )
-    dollars_for = {label: _capex_dollars(key, gla) for label, key in example_keys}
+    dollars_for = {label: cost(key) for label, key in example_keys}
     capex_example = None
     possible: list[dict[str, Any]] = []
     if capex_empty:
@@ -1069,8 +1087,12 @@ def _rehab_plan(fields: dict, gla: int | None) -> dict[str, Any]:
     }
 
 
-def _capex_dollars(key: str, gla: int | None) -> int:
+def _capex_dollars(key: str, gla: int | None, book: dict | None = None) -> int:
+    """The operator's saved price, or the default mid. Every line, total and example uses this."""
     spec = CAPEX_BASELINES[key]
+    saved = _pb().lump_price(book, _pb().CAPEX_PRICES[key], gla)[0]
+    if saved is not None:
+        return saved
     if key == "roof" and gla and gla >= 200:
         sized = round(gla * float(spec["per_sqft"]))
         lo, hi = spec["range"]
@@ -1078,13 +1100,15 @@ def _capex_dollars(key: str, gla: int | None) -> int:
     return int(spec["mid"])
 
 
-def _capex_block(statuses: dict[str, str], gla: int | None) -> dict[str, Any]:
+def _capex_block(statuses: dict[str, str], gla: int | None, book: dict | None = None) -> dict[str, Any]:
     lines = []
     add_on = 0
     catalog = 0
     for key in CAPEX_KEYS:
         spec = CAPEX_BASELINES[key]
-        dollars = _capex_dollars(key, gla)
+        dollars = _capex_dollars(key, gla, book)
+        source = _pb().lump_price(book, _pb().CAPEX_PRICES[key], gla)[1]
+        yours = source == "your price"
         catalog += dollars
         st = statuses.get(key, "unknown")
         # Blank fields are an inspection flag, not a replacement bill.
@@ -1097,13 +1121,14 @@ def _capex_block(statuses: dict[str, str], gla: int | None) -> dict[str, Any]:
                 "label": spec["label"],
                 "status": st,
                 "baseline_mid": dollars,
-                "range": list(spec["range"]),
+                "price_source": source,
+                "range": [dollars, dollars] if yours else list(spec["range"]),
                 "in_add_on_total": in_add,
-                "note": spec["note"],
+                "note": "Your saved price." if yours else spec["note"],
             }
         )
     return {
-        "market": "FL mid baselines (FCRE CapEx sheet)",
+        "market": "Your saved prices where set, default mids elsewhere (calibrate via rehab_price_book)",
         "lines": lines,
         "catalog_total": catalog,
         "add_on_total": add_on,
@@ -1115,14 +1140,15 @@ def _capex_block(statuses: dict[str, str], gla: int | None) -> dict[str, Any]:
     }
 
 
-def _site_extras_block(flags: dict[str, bool]) -> dict[str, Any]:
+def _site_extras_block(flags: dict[str, bool], book: dict | None = None, gla: int | None = None) -> dict[str, Any]:
     lines = []
     total = 0
     for key, on in (flags or {}).items():
         if not on or key not in SITE_EXTRAS:
             continue
         spec = SITE_EXTRAS[key]
-        mid = int(spec["mid"])
+        saved, source = _pb().lump_price(book, _pb().SITE_EXTRA_PRICES[key], gla)
+        mid = int(spec["mid"]) if saved is None else saved
         total += mid
         lines.append(
             {
@@ -1130,7 +1156,8 @@ def _site_extras_block(flags: dict[str, bool]) -> dict[str, Any]:
                 "label": spec["label"],
                 "detected": True,
                 "baseline_mid": mid,
-                "range": list(spec["range"]),
+                "price_source": source,
+                "range": list(spec["range"]) if saved is None else [mid, mid],
                 "note": spec["note"],
             }
         )
@@ -1144,41 +1171,66 @@ def _site_extras_block(flags: dict[str, bool]) -> dict[str, Any]:
     }
 
 
+def _pb():
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import price_book  # noqa: PLC0415
+
+    return price_book
+
+
+def _load_price_book(overrides: dict | None = None) -> tuple[dict[str, Any], Any]:
+    """Merged price book (defaults + company overrides) and its module."""
+    return _pb().merge_price_book(overrides), _pb()
+
+
 def _scenario_block(
     gla: int,
     arv: float | None,
     *,
     arv_source: str | None = None,
+    book: dict[str, Any] | None = None,
 ) -> list[dict]:
     rows = []
     rough = (arv_source or "") == "estimatedValue"
-    for key, ppsf, note in SCENARIOS:
+    if book is None:
+        book, pb = _load_price_book(None)
+    else:
+        pb = _load_price_book(None)[1]
+    terms = pb.deal_terms(book)
+    contingency, arv_pct, wholesale_fee = terms["contingency_pct"], terms["arv_pct"], terms["wholesale_fee"]
+    for key, default_ppsf, note in SCENARIOS:
+        tier = book.get("tiers", {}).get(key)
+        ppsf = float(tier["per_sqft"]) if tier else default_ppsf
+        price_src = tier["price_source"] if tier else "default"
         base = round(gla * ppsf)
-        buffered = round(base * (1 + CONTINGENCY))
+        buffered = round(base * (1 + contingency))
         row: dict[str, Any] = {
             "scenario": key,
             "ppsf": ppsf,
+            "price_source": price_src,
             "base": base,
             "buffered": buffered,
-            "contingency_pct": CONTINGENCY,
+            "contingency_pct": contingency,
             "note": note,
         }
         if arv and arv > 0:
-            mao = round(arv * ARV_PCT - buffered - WHOLESALE_FEE)
+            mao = max_offer(arv, buffered, terms)
             row["mao"] = mao
             row["mao_label"] = "Rough MAO" if rough else "MAO"
             row["rehabber_all_in"] = round(mao + buffered)
             row["arv"] = arv
             row["arv_source"] = arv_source or "operator"
-            row["arv_pct"] = ARV_PCT
-            row["wholesale_fee"] = WHOLESALE_FEE
+            row["arv_pct"] = arv_pct
+            row["wholesale_fee"] = wholesale_fee
             row["mao_caveat"] = (
                 "Rough MAO uses SiftMap estimatedValue as ARV stand-in. "
                 "Does NOT subtract holding, financing, buying/selling costs, CapEx, or site extras. "
                 "Walk the property + proper SOW before offering."
                 if rough
                 else (
-                    "MAO = ARV×70% − buffered interior − $15k. "
+                    f"MAO = ARV×{percent(arv_pct)} − buffered interior − ${int(round(wholesale_fee)):,}. "
                     "Does NOT subtract holding/financing/transaction costs, CapEx, or site extras."
                 )
             )
@@ -1214,14 +1266,21 @@ def _note_text(payload: dict, *, agent: str) -> str:
         rehab = int(row["buffered"]) + added
         name = "full gut" if row.get("scenario") == "full_gut" else row["scenario"]
         bit = f"{name:<10} ${rehab:,}"
-        if arv:
-            mao = round(float(arv) * ARV_PCT - rehab - WHOLESALE_FEE)
-            bit += f"    MAO ${mao:,}"
+        mao = row.get("mao_with_add_on", row.get("mao"))
+        if arv and mao is not None:
+            bit += f"    MAO ${int(mao):,}"
         if row.get("scenario") == rec:
             bit += "    ←"
         lines.append(bit)
     lines.append("")
-    lines.append("These three prices are the interior only.")
+    terms = payload.get("deal_terms") or {}
+    buffer = f" with {percent(terms['contingency_pct'])} contingency" if terms else ""
+    if added:
+        lines.append(f"Each price is the interior{buffer}, plus the ${added:,} of extras below. Don't add them again.")
+    else:
+        lines.append(f"Each price is the interior only{buffer}. No extras are in it.")
+    if arv and terms:
+        lines.append(f"MAO = value x {percent(terms['arv_pct'])} - price - ${terms['wholesale_fee']:,.0f} fee.")
     if arv:
         if payload.get("arv_source") == "estimatedValue":
             lines.append(f"Value ${int(arv):,} — SiftMap estimate, not a closed sale.")
@@ -1229,7 +1288,7 @@ def _note_text(payload: dict, *, agent: str) -> str:
             lines.append(f"Value ${int(arv):,}")
     lines.append("")
     if plan.get("added"):
-        lines.append(f"Extra on all three: ${added:,}")
+        lines.append(f"Extras already in all three: ${added:,}")
         for row in plan["added"]:
             lines.append(f"  {row['label']} — {row['value']} — ${int(row['dollars']):,}")
     if plan.get("left_off"):
@@ -1264,6 +1323,12 @@ def _note_text(payload: dict, *, agent: str) -> str:
     return "\n".join(lines)
 
 
+def _basis(line: dict) -> str:
+    if line.get("price_source") == "your price":
+        return "your price"
+    return f"range ${line['range'][0]:,}–${line['range'][1]:,}"
+
+
 def _digest(payload: dict) -> str:
     subj = payload["subject"]
     cap = payload.get("capex_costs") or {}
@@ -1276,7 +1341,8 @@ def _digest(payload: dict) -> str:
         + (f" · CapEx sources: {', '.join(payload.get('capex_sources') or []) or 'none'}"
            if payload.get("in_account") else " · CapEx unknown unless you pass it"),
         "",
-        "Interior $/sqft matrix (base × 1.10) — CapEx / site extras are separate:",
+        f"Interior $/sqft matrix (base + {percent(payload['deal_terms']['contingency_pct'])} contingency). "
+        "CapEx and site extras are not in these rows:",
     ]
     rec = payload.get("recommended")
     for row in payload["scenarios"]:
@@ -1299,13 +1365,10 @@ def _digest(payload: dict) -> str:
 
     lines += ["", "CapEx baselines (add-on to interior):"]
     for line in cap.get("lines") or []:
-        flag = "ADD" if line.get("in_add_on_total") else "ok"
-        lines.append(
-            f"- **{line['label']}** [{line['status']}/{flag}] ~${line['baseline_mid']:,} "
-            f"(range ${line['range'][0]:,}–${line['range'][1]:,})"
-        )
+        flag = "ADD" if line.get("in_add_on_total") else "not added"
+        lines.append(f"- **{line['label']}** [{line['status']}/{flag}] ~${line['baseline_mid']:,} ({_basis(line)})")
     lines.append(
-        f"**CapEx add-on total (needs + unknown): ${cap.get('add_on_total', 0):,}** · "
+        f"**CapEx add-on total (needs replacement only): ${cap.get('add_on_total', 0):,}** · "
         f"catalog mid ${cap.get('catalog_total', 0):,}"
     )
 
@@ -1313,8 +1376,8 @@ def _digest(payload: dict) -> str:
         lines += ["", "Site extras detected (notes / fields / map):"]
         for line in extras["lines"]:
             lines.append(
-                f"- **{line['label']}** ~${line['baseline_mid']:,} "
-                f"(range ${line['range'][0]:,}–${line['range'][1]:,}) — {line['note']}"
+                f"- **{line['label']}** ~${line['baseline_mid']:,} ({_basis(line)}) — {line['note']}"
+                + (" Also in the custom SOW below: count it once." if line.get("in_custom_sow") else "")
             )
         lines.append(f"**Site extras add-on: ${extras.get('add_on_total', 0):,}**")
 
@@ -1332,7 +1395,7 @@ def _digest(payload: dict) -> str:
                 + (f" — {row['note']}" if row.get("note") else "")
             )
         lines.append(
-            f"**Custom subtotal ${custom['subtotal']:,.0f} + 10% = buffered ${custom['buffered']:,.0f}**"
+            f"**Custom subtotal ${custom['subtotal']:,.0f} + {percent(custom['contingency_pct'])} = buffered ${custom['buffered']:,.0f}**"
         )
         delta = round(custom["buffered"] - pick["buffered"])
         lines.append(
@@ -1397,6 +1460,7 @@ def run_safely(
     photo_notes: str | None = None,
     dropbox_url: str | None = None,
     scope: dict | None = None,
+    price_book_overrides: dict | None = None,
 ) -> dict:
     address = (address or "").strip()
     if not address:
@@ -1592,7 +1656,12 @@ def run_safely(
     if any(extras_flags.values()) and "site_extras" not in capex_sources:
         capex_sources.append("site_extras")
 
-    plan = _rehab_plan((evidence.get("fields") or {}) if isinstance(evidence, dict) else {}, sqft)
+    # Prices first: every line, total and example below uses the same book.
+    book, pb = _load_price_book(price_book_overrides)
+    marked = {k: v for k, v in _normalize_capex(capex).items() if str(capex.get(k) or "").strip()} \
+        if isinstance(capex, dict) else {}
+    plan = _rehab_plan((evidence.get("fields") or {}) if isinstance(evidence, dict) else {}, sqft,
+                       book=book, marked=marked)
     prefer = (scenario or "").strip().lower().replace(" ", "_")
     if prefer in ("lipstick", "medium", "full_gut"):
         recommended = prefer
@@ -1621,10 +1690,19 @@ def run_safely(
             "(not a verified after-repair value)."
         )
 
-    scenarios = _scenario_block(sqft, arv_n, arv_source=arv_source)
+    if book.get("interview_needed"):
+        flags.append(
+            "Price book is using defaults — ask if they want to run the cost-calibration interview."
+        )
+
+    scenarios = _scenario_block(sqft, arv_n, arv_source=arv_source, book=book)
     pick = next(s for s in scenarios if s["scenario"] == recommended)
-    capex_costs = _capex_block(capex_n, sqft)
-    site_extras = _site_extras_block(extras_flags)
+    capex_costs = _capex_block(capex_n, sqft, book)
+    terms = pb.deal_terms(book)
+    if arv_n and plan.get("added_total"):
+        for row in scenarios:
+            row["mao_with_add_on"] = max_offer(arv_n, row["buffered"] + int(plan["added_total"]), terms)
+    site_extras = _site_extras_block(extras_flags, book, sqft)
 
     # Photos on DataSift Documents (optional). Dropbox link is optional too.
     documents = None
@@ -1644,7 +1722,7 @@ def run_safely(
             photo_notes, extras_flags, evidence.setdefault("extra_hits", [])
         )
         # Recompute site extras after photo-note scan.
-        site_extras = _site_extras_block(extras_flags)
+        site_extras = _site_extras_block(extras_flags, book, sqft)
 
     # Dimensions: operator args > photo_notes text > board notes. scope flags merge in.
     dim_notes = (evidence.get("dimensions_from_notes") if isinstance(evidence, dict) else None) or {}
@@ -1678,6 +1756,8 @@ def run_safely(
             gla=sqft,
             extras=extras_flags,
             baths_subject=_num(subject.get("baths")),
+            contingency_pct=terms["contingency_pct"],
+            book=book,
         )
     elif mode_n in ("custom", "both") and not dims_merged:
         flags.append(
@@ -1689,6 +1769,11 @@ def run_safely(
     interior_plus_capex = pick["buffered"] + int(plan["added_total"])
     if custom and site_extras.get("lines"):
         custom_keys = {r["key"] for r in custom.get("lines") or []}
+        overlap = {"pool": {"pool_resurface"}, "fence": {"fence_lf", "fence_repair_lf"}}
+        for row in site_extras["lines"]:
+            row["in_custom_sow"] = bool(overlap.get(row["key"], set()) & custom_keys)
+        # What to add to the custom total, so a repair it already prices isn't charged twice.
+        site_extras["add_to_custom_total"] = sum(r["baseline_mid"] for r in site_extras["lines"] if not r["in_custom_sow"])
         if extras_flags.get("pool") and "pool_resurface" in custom_keys:
             flags.append("Pool priced on custom SOW — CapEx-style site_extras pool mid is informational.")
         if extras_flags.get("fence") and (
@@ -1726,6 +1811,10 @@ def run_safely(
         "interior_plus_capex_add_on": interior_plus_capex,
         "scenarios": scenarios,
         "flags": flags,
+        "interview_needed": bool(book.get("interview_needed")),
+        "price_revision": book["revision"],
+        "deal_terms": terms,
+        "price_snapshot": pb.snapshot(book),
         "photo_sources_hint": (
             "Photos optional: (1) upload to DataSift property Documents, "
             "(2) Dropbox share link, or (3) Discord attachments. "

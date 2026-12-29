@@ -2,7 +2,7 @@
 name: underwrite
 description: "Quick or full underwrite for one address: comps, rehab, Rough MAO, and on full the holding-and-financing MAO, a buyer list, and a PDF. Posts the note, tags, and PDF to the DataSift record when the operator asks for the underwrite."
 # Model for the reply after this skill runs. Set by scripts/ab_test_skill.py --apply;
-# A/B result 2026-12-24: 84.9% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.002534 → $0.000381717).
+# A/B result 2026-12-29: 82.2% skill-step savings vs anthropic:claude-sonnet-5-5 ($0.002063433 → $0.000367203).
 # Savings: reference/cost-savings.md. Log: reference/models.md.
 model:
   primary: openrouter:xiaomi/mimo-v2.6-pro
