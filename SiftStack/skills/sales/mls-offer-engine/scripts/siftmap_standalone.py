@@ -57,7 +57,7 @@ class SiftMapClient:
 
     def __init__(self, api_key: str | None = None, base: str = BASE,
                  min_interval: float = 0.35, max_retries: int = 4) -> None:
-        self._key = api_key or os.getenv("REISIFT_API_KEY", "")
+        self._key = api_key or os.getenv("DATASIFT_API_KEY", "")
         self._base = base.rstrip("/")
         self._min_interval = min_interval
         self._max_retries = max_retries
@@ -76,7 +76,7 @@ class SiftMapClient:
         if auth:
             if not self._key:
                 raise SiftMapError(
-                    "REISIFT_API_KEY is not set; the detail endpoint needs it")
+                    "DATASIFT_API_KEY is not set; the detail endpoint needs it")
             headers["authorization"] = f"Api-Key {self._key}"
         data = json.dumps(body).encode() if body is not None else None
 

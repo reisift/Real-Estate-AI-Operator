@@ -779,9 +779,9 @@ def write_plan(plan: dict, out_dir: Path | str = OUT_DIR) -> tuple[Path, Path]:
 def open_api_key() -> str:
     """The Open API key from the environment or the repo's .env. Nothing else is ever used."""
     import datasift_api_upload as up
-    key = (up.env().get("REISIFT_API_KEY") or "").strip()
+    key = (up.env().get("DATASIFT_API_KEY") or "").strip()
     if not key:
-        raise FeederAuthError("REISIFT_API_KEY is not set (run from the repo root)")
+        raise FeederAuthError("DATASIFT_API_KEY is not set (run from the repo root)")
     return key
 
 

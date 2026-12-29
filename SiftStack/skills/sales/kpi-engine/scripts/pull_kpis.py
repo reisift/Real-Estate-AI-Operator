@@ -10,8 +10,8 @@ openpyxl); optional Slack digest with --slack <webhook-url>.
 YOUR KEY (never expires):
   An account admin creates the Open API key in DataSift (developers.datasift.ai
   explains it). Give it to the script one of two ways:
-    set REISIFT_API_KEY=<your key>          (environment variable), or
-    a .env file with REISIFT_API_KEY=<your key> in the folder you run from,
+    set DATASIFT_API_KEY=<your key>          (environment variable), or
+    a .env file with DATASIFT_API_KEY=<your key> in the folder you run from,
     or next to this script.
   It is sent as the header "Authorization: Api-Key <key>".
 
@@ -106,19 +106,19 @@ def load_benchmarks() -> dict:
 
 # ---- the key and the requests ----
 def api_key() -> str:
-    key = os.environ.get("REISIFT_API_KEY", "").strip()
+    key = os.environ.get("DATASIFT_API_KEY", "").strip()
     if not key:
         for f in (Path.cwd() / ".env", HERE / ".env"):
             if not f.is_file():
                 continue
             for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
                 k, _, v = line.partition("=")
-                if k.strip() == "REISIFT_API_KEY" and v.strip():
+                if k.strip() == "DATASIFT_API_KEY" and v.strip():
                     key = v.strip().strip('"').strip("'")
             if key:
                 break
     if not key:
-        sys.exit("No API key. Set REISIFT_API_KEY to your DataSift Open API key "
+        sys.exit("No API key. Set DATASIFT_API_KEY to your DataSift Open API key "
                  "(see the top of this script).")
     return key
 
@@ -143,7 +143,7 @@ def get(key: str, path: str, params: dict | None = None, tries: int = 6):
         except urllib.error.HTTPError as e:
             body = (e.read() or b"").decode("utf-8", "replace")[:300]
             if e.code == 401:
-                sys.exit("The API key was refused (HTTP 401). Check REISIFT_API_KEY: it must be your "
+                sys.exit("The API key was refused (HTTP 401). Check DATASIFT_API_KEY: it must be your "
                          "DataSift Open API key.")
             if e.code == 429 and attempt < tries - 1:
                 m = re.search(r"available in (\d+)", body, re.I)

@@ -24,11 +24,17 @@ import re
 import time
 from contextlib import suppress
 
-import discord
+from . import packages
 
-from . import bus, config, discord_audio, inbox, rooms, scope, state, supervisor, voice
-from .channels import Room, named_members, room_for, team_members
+packages.prepare_discord()  # before discord.py: text chat must load even when a voice file can't
 
+import discord  # noqa: E402
+
+from . import bus, config, inbox, rooms, scope, state, supervisor, voice  # noqa: E402
+from .channels import Room, named_members, room_for, team_members  # noqa: E402
+
+# Voice is an optional add-on (requirements-voice.txt). VOICE_OFF says why it can't run here.
+discord_audio, VOICE_OFF = packages.voice()
 log = logging.getLogger(__name__)
 _NOT_A_TURN = {"mm-hmm", "mm hmm", "mhm", "mm", "uh", "um", "uh-huh", "uh huh", "ah", "hmm"}
 _OTHER_ASSISTANT = re.compile(r"^(?:(?:ok(?:ay)?|hey|hi|uh|um)[,\s]+)*(?:google|siri|alexa)\b", re.I)
@@ -317,6 +323,8 @@ def _intake(agent, message):
 
 
 def _voice_help(agent: str) -> str:
+    if VOICE_OFF:
+        return "Voice isn't available where I'm running. Text still works here. Setup: guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md"
     if not voice.voice_ready(agent):
         return "Voice needs an ElevenLabs key and voice ID. Text still works here."
     name = agent.title()
@@ -373,7 +381,7 @@ class AgentBot(discord.Client):
     async def enter_voice(self, message: discord.Message) -> None:
         """Only a human's explicit invitation opens a session. Moves start fresh."""
         channel = getattr(getattr(message.author, "voice", None), "channel", None)
-        if channel is None or not voice.voice_ready(self.agent_name):
+        if VOICE_OFF or channel is None or not voice.voice_ready(self.agent_name):
             await message.channel.send(_voice_help(self.agent_name))
             return
         origin = str(message.channel.id)
@@ -546,6 +554,8 @@ def _guard_opus() -> None:
 
                 packet.decrypted_data = conn.dave_session.decrypt(user_id, davey.MediaType.audio, data)
             except Exception as exc:
+                if hasattr(self.sink, "undecrypted"):
+                    self.sink.undecrypted += 1
                 if not getattr(_decode, "_dave_logged", False):
                     _decode._dave_logged = True  # type: ignore[attr-defined]
                     print(f"[discord] voice dave decrypt failed: {type(exc).__name__}: {exc}", flush=True)
@@ -565,13 +575,25 @@ def _guard_opus() -> None:
     PacketDecoder._decode_packet = _decode  # type: ignore[method-assign]
 
 
+def _prepare_voice() -> None:
+    """Patch the voice libraries, or leave voice off and say why. Never stops text chat."""
+    global VOICE_OFF
+    if not VOICE_OFF:
+        try:
+            _wire_dave()
+            _guard_opus()
+        except Exception as exc:  # noqa: BLE001 - a changed voice library must not take text down
+            VOICE_OFF = f"the voice setup failed ({type(exc).__name__})"
+    if VOICE_OFF:
+        print(f"[discord] voice is off: {VOICE_OFF}. Text chat works. Check: python scripts/verify_setup.py", flush=True)
+
+
 def run() -> None:
     import logging
 
     logging.basicConfig(level=logging.WARNING)
     logging.getLogger("discord.voice_state").setLevel(logging.INFO)
-    _wire_dave()
-    _guard_opus()
+    _prepare_voice()
     asyncio.run(_run())
 
 

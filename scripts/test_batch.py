@@ -6,26 +6,44 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
+import re
 import sys
 import threading
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "clients"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
 os.environ.setdefault("MEMORY_BUS", "1")
 os.environ.setdefault("PYTHON_DOTENV_DISABLED", "1")
 
-from app import batch, bus, state, timings  # noqa: E402
+import test_shared_work as shared  # noqa: E402 — the module, so its own tests don't run again here
+
+from app import batch, bus, chat, config, dispatcher, rooms, scheduler, skills, state, timings  # noqa: E402
 from clients import throttle  # noqa: E402
 
-PAYLOAD = {"operator_id": "op1", "channel_id": "chan1", "first_message_id": "m1"}
-LATER = {**PAYLOAD, "first_message_id": "m2"}
+PAYLOAD = {"operator_id": "op1", "channel_id": "chan1", "first_message_id": "100"}
+LATER = {**PAYLOAD, "first_message_id": "200"}
+setUpModule = shared.setUpModule
+
+
+def quoted(agent, *args, payload, **kw):
+    """Plan a job, and post its quote right after the message that asked for it."""
+    out = batch.propose(agent, *args, payload=payload, **kw)
+    if out["ok"]:
+        with bus.transaction() as tx:
+            batch.delivered(tx, {"id": "quote", "target_agent": agent, "payload": payload, "result": {
+                "text": batch.ask(payload, out["question"]),
+                "post_ids": [str(int(payload["first_message_id"]) + 1)]}})
+    return out
 
 
 def fake(name="test:item", total=50, fail=(), stop_at=None, pause_at=None, calls=None):
@@ -74,7 +92,7 @@ class BatchTests(unittest.TestCase):
             batch.ACTIVITIES.pop(name)
 
     def propose(self, activity="test:item", limit=None):
-        out = batch.propose("atlas", activity, {"query": {"county": "Citrus"}}, limit=limit, payload=PAYLOAD)
+        out = quoted("atlas", activity, {"query": {"county": "Citrus"}}, limit=limit, payload=PAYLOAD)
         self.assertTrue(out["ok"], out)
         return out
 
@@ -360,7 +378,7 @@ class BatchTests(unittest.TestCase):
     def queued(self):
         return [t["payload"]["batch"] for t in bus._mem_tasks if t["task_type"] == "batch_chunk"]
 
-    def reply(self, text, turn="m2", **extra):
+    def reply(self, text, turn="200", **extra):
         return {**LATER, "first_message_id": turn, "text": text, **extra}
 
     def test_a_plain_yes_never_picks_between_two_plans(self):
@@ -389,23 +407,26 @@ class BatchTests(unittest.TestCase):
                 self.assertEqual(self.queued(), [mine["plan_id"]])
                 self.assertEqual(batch.state.get(f"batch:{mine['plan_id']}")["total"], mine["items"])
                 # The other plan needs its own reply, and then a plain yes can only mean that one.
-                self.assertTrue(self.tool_call(other["plan_id"], self.reply("yes", "m3"))[1]["ok"])
+                self.assertTrue(self.tool_call(other["plan_id"], self.reply("yes", "300"))[1]["ok"])
                 self.assertEqual(self.queued(), [mine["plan_id"], other["plan_id"]])
 
     def test_a_used_reply_is_refused_at_the_start_itself(self):
         fake()
-        small, large = self.propose(limit=30), self.propose(limit=50)
-        self.assertTrue(batch.start("atlas", small["plan_id"], LATER)["ok"])
-        self.assertIn("another plan", batch.start("atlas", large["plan_id"], LATER)["error"])
+        small, large = plans = self.propose(limit=30), self.propose(limit=50)
+        self.assertIn("2 plans are waiting", batch.start("atlas", small["plan_id"], self.reply("yes"))["error"])
+        both = self.reply(" ".join(p["confirm_code"] for p in plans))
+        self.assertTrue(batch.start("atlas", small["plan_id"], both)["ok"])
+        self.assertIn("another plan", batch.start("atlas", large["plan_id"], both)["error"])
         self.assertEqual(self.queued(), [small["plan_id"]])
 
     def race(self, plans):
-        """Start every plan twice at once, all from the same message."""
+        """Start every plan twice at once, all from the same message. It has every code, so only the lock holds one back."""
         results, barrier = [], threading.Barrier(2 * len(plans))
+        said = self.reply(" ".join(p["confirm_code"] for p in plans))
 
         def go(plan):
             barrier.wait()
-            results.append(batch.start("atlas", plan["plan_id"], LATER)["ok"])
+            results.append(batch.start("atlas", plan["plan_id"], said)["ok"])
 
         threads = [threading.Thread(target=go, args=(p,)) for p in plans * 2]
         for t in threads:
@@ -431,7 +452,7 @@ class BatchTests(unittest.TestCase):
             self.assertIn("already", self.tool_call(plan["plan_id"], self.reply("yes"))[0])
             self.assertIn("already", batch.start("atlas", plan["plan_id"], LATER)["error"])
         # A plan made later can't ride on the old message either.
-        later = batch.propose("atlas", "test:item", {"query": {}}, limit=5, payload=self.reply("another", "m1b"))
+        later = quoted("atlas", "test:item", {"query": {}}, limit=5, payload=self.reply("another", "150"))
         self.assertTrue(self.tool_call(later["plan_id"], self.reply("yes"))[0])
         self.assertEqual(self.queued(), [plan["plan_id"]])
 
@@ -448,7 +469,7 @@ class BatchTests(unittest.TestCase):
     def test_plans_from_two_employees_in_one_room_are_told_apart(self):
         fake()
         mine = self.propose(limit=30)
-        theirs = batch.propose("roma", "test:item", {"query": {}}, limit=50, payload=PAYLOAD)
+        theirs = quoted("roma", "test:item", {"query": {}}, limit=50, payload=PAYLOAD)
         self.assertTrue(self.tool_call(mine["plan_id"], self.reply("yes"))[0])
         self.assertTrue(self.tool_call(theirs["plan_id"], self.reply("yes"), "roma")[0])
         self.assertTrue(self.tool_call(theirs["plan_id"], self.reply(theirs["confirm_code"]), "roma")[1]["ok"])
@@ -456,7 +477,7 @@ class BatchTests(unittest.TestCase):
 
     def test_another_operators_or_an_old_plan_does_not_make_a_yes_ambiguous(self):
         fake()
-        batch.propose("atlas", "test:item", {"query": {}}, limit=50, payload={**PAYLOAD, "operator_id": "op2"})
+        quoted("atlas", "test:item", {"query": {}}, limit=50, payload={**PAYLOAD, "operator_id": "op2"})
         old = self.propose(limit=20)
         state.update(f"batch:plan:{old['plan_id']}", lambda p: ({**p, "created": 0}, None))
         plan = self.propose(limit=30)
@@ -467,13 +488,13 @@ class BatchTests(unittest.TestCase):
         first = self.propose(limit=30)
         change = self.reply("Yes, just the first ten")
         self.assertTrue(self.tool_call(first["plan_id"], change)[0])
-        second = batch.propose("atlas", "test:item", {"query": {"county": "Citrus"}}, limit=10, payload=change,
+        second = quoted("atlas", "test:item", {"query": {"county": "Citrus"}}, limit=10, payload=change,
                                replaces=first["plan_id"])
         self.assertEqual(second["replaced"], first["plan_id"])
         self.assertTrue(self.tool_call(second["plan_id"], change)[0], "approved by the message that asked for it")
         self.assertFalse(batch.start("atlas", second["plan_id"], change)["ok"])
         self.assertEqual(self.queued(), [])
-        yes = self.reply("yes", "m3")
+        yes = self.reply("yes", "300")
         self.assertTrue(self.tool_call(first["plan_id"], yes)[0], "the plan they changed is gone")
         self.assertTrue(self.tool_call(second["plan_id"], yes)[1]["ok"])
         self.assertEqual(state.get(f"batch:{second['plan_id']}")["selection"], [str(i) for i in range(10)])
@@ -533,7 +554,7 @@ class BatchTests(unittest.TestCase):
     def test_a_cancelled_plan_cannot_be_approved_later(self):
         denied, _, quote = self.decide("Cancel plan {code}")
         self.assertIn("Not approved", denied)
-        later = {**PAYLOAD, "first_message_id": "m3"}
+        later = {**PAYLOAD, "first_message_id": "300"}
         self.assertTrue(batch.approval_problem("yes", quote["plan_id"], later))
         self.assertFalse(batch.start("atlas", quote["plan_id"], later)["ok"])
 
@@ -701,6 +722,678 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(batch.tools("atlas", PAYLOAD, {"market-weather"}), [])
         names = [t.name for t in batch.tools("atlas", PAYLOAD, {"datasift-account"})]
         self.assertEqual(names, ["plan_batch", "start_batch", "batch_status"])
+
+
+ASK = "Run 30 property details for up to 30 units of usage?"
+
+
+class QuoteOrder(unittest.TestCase):
+    """B01: a yes counts only for the exact quote they had been sent. Real intake, worker, tools and delivery.
+    The model always tries to start the plan that's waiting. Only the model and the posts are fake."""
+
+    setup_replay, send, row, change, claim, handle = (
+        getattr(shared.Replay, n) for n in ("setup_replay", "send", "row", "change", "claim", "handle"))
+    source = "discord"
+
+    def setUp(self):
+        shared.InMemory.setUp(self)
+        self.enterContext(patch.dict(batch.ACTIVITIES))
+        self.calls = []
+        fake(total=2000, calls=self.calls)
+        self.channel = shared.CHANNEL
+
+    def on(self, *platforms):
+        for source in platforms or ("discord", "slack"):
+            with patch.object(type(self), "source", source), patch.object(config, "CHAT_PLATFORM", source):
+                yield source
+
+    def at(self, n):
+        return str(500000000000000000 + n) if self.source == "discord" else f"1798400000.{n:06d}"
+
+    def fresh(self):
+        self.channel = f"{int(self.channel) + 1:018d}"
+        bus._mem_tasks.clear()
+        state._mem.clear()
+
+    def turn(self, *rounds, posts=(), deliver=True):
+        """Atlas answers the next message as scripted, and his posts get these places in the channel."""
+        self.complete.side_effect = [shared.response(r) for r in rounds]
+        places = iter(posts)
+        self.post.side_effect = lambda *a, **kw: (n := next(places)) and self.at(n)  # None is a post that didn't go out.
+        row = self.handle("atlas")
+        self.assertEqual(row["status"], "ready")
+        self.assertFalse(row["result"].get("failed"), row["result"])
+        if deliver:
+            self.assertEqual(dispatcher.deliver(row), None not in posts)
+        return self.row(row)
+
+    def say(self, text, at, *, ref=None, **how):
+        return self.send(text, channel=self.channel, source=self.source, uid=self.at(at), reply_ref=ref and self.at(ref), **how)
+
+    def quote(self, n, at, posts, *, replaces="", line=None, **how):
+        self.say(f"Plan {n} property details in Citrus County{' instead' if replaces else ''}.", at, **how)
+        before = {k for k in state._mem if k.startswith("batch:plan:")}
+        self.turn(shared.use("plan_batch", activity="test:item", args={"query": {"county": "Citrus"}}, limit=n, replaces=replaces),
+                  line or f"Run {n:,} property details for up to {n:,} units of usage?", posts=posts)
+        key, = {k for k in state._mem if k.startswith("batch:plan:") and ":ids:" not in k} - before
+        return state.get(key)
+
+    def start(self, plan, posts=(900,), text="Okay."):
+        """Atlas tries to start it. Returns the plans that were queued because of this turn."""
+        before = len(self.queued())
+        self.turn(shared.use("start_batch", plan_id=plan["id"]), text, posts=posts)
+        self.assertEqual(self.calls, [])
+        return self.queued()[before:]
+
+    def queued(self):
+        return [t["payload"]["batch"] for t in bus._mem_tasks if t["task_type"] == "batch_chunk"]
+
+    def told(self):
+        """What the tool told the model on the last turn."""
+        return str(self.complete.call_args.kwargs["messages"])
+
+    def answer(self, plan, words, at, **how):
+        self.say(words, at, **how)
+        return self.start(plan)
+
+    def test_a_yes_sent_before_the_quote_starts_nothing(self):
+        for source in self.on():
+            for words, at in ((w, a) for w in ("Yes, go ahead.", "yes, code {code}", "start all 30") for a in (50, 150, 501)):
+                with self.subTest(words=words, at=at, source=source):
+                    self.fresh()
+                    plan = self.quote(30, 100, (500, 502), line="Here's the plan. " * (chat.max_message() // 17 + 5) + ASK)
+                    self.assertEqual(self.answer(plan, words.format(code=plan["code"]), at), [])
+                    self.assertIn("before this plan's question was fully posted", self.told())
+                    self.assertEqual(self.answer(plan, "Yes please.", 1000), [plan["id"]])
+
+    def test_a_yes_to_a_replaced_quote_starts_nothing(self):
+        for source in self.on():
+            for how in ("late", "reply to the old quote", "late reply to the old quote", "on time", "reply to the new quote"):
+                if source == "slack" and "reply" in how:
+                    continue  # Slack doesn't say which message they replied to.
+                with self.subTest(how, source=source):
+                    self.fresh()
+                    small = self.quote(5, 100, (200,))
+                    large = self.quote(30, 400, (500,), replaces=small["id"])
+                    at = 300 if "late" in how else 600
+                    ref = 200 if "old" in how else 500 if "new" in how else None
+                    good = how in ("on time", "reply to the new quote")
+                    self.assertEqual(self.answer(large, "Yes, go ahead.", at, ref=ref), [large["id"]] if good else [])
+                    if not good:
+                        self.assertEqual(state.get(f"batch:plan:{large['id']}")["status"], "proposed")
+                        self.assertEqual(self.answer(large, "Yes please.", 1000), [large["id"]])
+                    self.assertEqual(state.get(f"batch:{large['id']}")["total"], 30)
+
+    def test_a_reply_to_something_else_starts_nothing_until_that_message_asks(self):
+        for _ in self.on("discord"):
+            self.fresh()
+            plan = self.quote(30, 100, (200,))
+            self.say("Which county is that?", 250)
+            self.turn("Citrus County.", posts=(300,))
+            self.assertEqual(self.answer(plan, "Yes, go ahead.", 400, ref=300), [])
+            self.assertIn("a different message", self.told())
+            self.say("Can you show me that plan?", 910)
+            self.turn(f"Here it is. {ASK}", posts=(920,))
+            self.assertEqual(self.answer(plan, "Yes.", 915, ref=920), [])
+            self.assertEqual(self.answer(plan, "Yes please.", 930, ref=920), [plan["id"]])
+
+    def test_any_part_of_a_long_quote_can_be_replied_to_once_it_is_all_posted(self):
+        for _ in self.on("discord"):
+            for ref, at, good in ((500, 501, False), (500, 600, True), (502, 600, True)):
+                with self.subTest(ref=ref, at=at):
+                    self.fresh()
+                    plan = self.quote(30, 100, (500, 502), line="Here's the plan. " * 125 + ASK)
+                    self.assertEqual(self.answer(plan, "Yes, go ahead.", at, ref=ref), [plan["id"]] if good else [])
+
+    def test_a_quote_that_did_not_fully_post_cannot_be_approved(self):
+        for source in self.on():
+            for how, posts in (("failed", (None,)), ("cut off", (200, None))):
+                with self.subTest(how, source=source):
+                    self.fresh()
+                    line = "Here's the plan. " * (chat.max_message() // 17 + 5) + ASK if how == "cut off" else None
+                    plan = self.quote(30, 100, posts, line=line)
+                    row = next(t for t in bus._mem_tasks if t["task_type"] == "operator_message")
+                    self.change(row, status="done", finished_at=bus._now())  # It ran out of tries.
+                    self.assertEqual(self.answer(plan, "Yes, go ahead.", 600), [])
+                    self.assertIn("never asked about this plan", self.told())
+
+    def test_a_quote_that_posts_on_the_second_try_counts_from_then(self):
+        for source in self.on():
+            for at, good in ((250, False), (600, True)):
+                with self.subTest(at=at, source=source):
+                    self.fresh()
+                    plan = self.quote(30, 100, (200, None), line="Here's the plan. " * (chat.max_message() // 17 + 5) + ASK)
+                    row = next(t for t in bus._mem_tasks if t["task_type"] == "operator_message")
+                    self.change(row, available_at=bus._now(-1))
+                    self.post.side_effect = [self.at(300)]
+                    self.assertTrue(dispatcher.deliver(self.row(row)))
+                    self.assertEqual(state.get(f"batch:plan:{plan['id']}")["quotes"], [[self.at(200), self.at(300)]])
+                    self.assertEqual(self.answer(plan, "Yes, go ahead.", at), [plan["id"]] if good else [])
+
+    # ── B02: a yes answers the question they were asked, and only the app can ask this one ──
+
+    def last(self):
+        return self.post.call_args.args[1]
+
+    def test_the_posted_question_says_what_runs_and_what_to_type(self):
+        for source in self.on():
+            for n, line in ((1, "Run 1 property details for up to 1 unit of usage?"), (30, ASK), (30, f"I found 2,000. **{ASK}**"),
+                            (1500, "Run 1,500 property details for up to 1,500 units of usage?")):
+                with self.subTest(line, source=source):
+                    self.fresh()
+                    plan = self.quote(n, 100, (200,), line=line)
+                    seen = self.last()
+                    self.assertTrue(seen.endswith(f"To start it, type \"yes\" here or send code {plan['code']}."), seen)
+                    self.assertIn(f"Run {n:,} property details for up to {n:,} unit", seen)
+                    self.assertIn(f"That's the first {n:,} of 2,000 matches (county: Citrus). It takes {plan['eta']}.", seen)
+                    self.assertEqual(seen.count("?"), 1)
+                    self.assertEqual(self.answer(plan, "Yea do that.", 600), [plan["id"]])
+
+    def test_a_yes_to_anything_but_the_plans_own_question_starts_nothing(self):
+        for source in self.on():
+            for line in (
+                "Run 5 property details for 5 units of usage? That should take about 30 seconds.",
+                "I found 30 matches. Would you like me to explain the filters?",
+                "I sized it. Want me to go?", "That's 300 properties. Go?", "I have 30 ready, code 123456.",
+                f"{ASK} Or would you rather see the filters?", f"Want the filters explained? {ASK}",
+                f"I can run 5 property details for 5 units of usage. {ASK}", ASK.replace("30", "5"), ASK.replace("to 30", "to 5"),
+            ):
+                with self.subTest(line, source=source):
+                    self.fresh()
+                    plan = self.quote(30, 100, (200,), line=line)
+                    self.assertEqual(self.last(), line)  # The app never corrects what the agent wrote.
+                    self.assertEqual(self.answer(plan, "Yea do that.", 600), [])
+                    # The agent wanted to start it, so the app asks properly, and that can be answered.
+                    self.assertTrue(self.last().startswith(f"Okay.\n\n{ASK}\n"), self.last())
+                    self.assertEqual(self.answer(plan, "Yea do that.", 1000), [plan["id"]])
+
+    def test_a_refused_yes_never_adds_the_question_to_another_one(self):
+        for _ in self.on():
+            self.fresh()
+            plan = self.quote(30, 100, (200,), line="Would you like me to explain the filters?")
+            self.say("Yea do that.", 600)
+            self.assertEqual(self.start(plan, text="They pick by county. Want an example?"), [])
+            self.assertEqual(self.last(), "They pick by county. Want an example?")
+            self.assertEqual(self.answer(plan, "Yes.", 1000), [])
+
+    def test_a_yes_after_the_conversation_moved_on_starts_nothing(self):
+        for source in self.on():
+            for how in ("answered", "not answered yet", "asked before the quote", "spoken"):
+                for words, good in (("Yea do that.", False), ("yes, code {code}", True)):
+                    with self.subTest(how, words=words, source=source):
+                        self.fresh()
+                        if how == "asked before the quote":
+                            plan = self.quote(30, 100, (200,))
+                            with bus.transaction() as tx:  # Another employee's answer to something they asked earlier.
+                                batch.posted(tx, {"task_type": "operator_message", "conversation_id": plan["conversation_id"],
+                                                  "payload": {"operator_id": "op", "channel_id": self.channel}}, self.at(400))
+                        else:
+                            plan = self.quote(30, 100, (200,))
+                            link = rooms.join("room", "atlas", self.channel, "op") if how == "spoken" else None
+                            if link:
+                                self.send("How do the filters work?", channel=self.channel, link=link)
+                                self.turn("They pick by county.")
+                            else:
+                                self.say("How do the filters work?", 300)
+                                if how == "answered":
+                                    self.turn("Would you like an example of the county filter?", posts=(400,))
+                                else:
+                                    self.change(bus._mem_tasks[-1], status="done", finished_at=bus._now())
+                        self.assertEqual(self.answer(plan, words.format(code=plan["code"]), 600), [plan["id"]] if good else [])
+                        if not good:
+                            self.assertIn("about something else", self.told())
+                            self.assertEqual(self.answer(plan, "Yea do that.", 1000), [plan["id"]])
+
+    def test_replying_to_the_question_still_picks_it_later(self):
+        for _ in self.on("discord"):
+            self.fresh()
+            plan = self.quote(30, 100, (200,))
+            self.say("How do the filters work?", 300)
+            self.turn("Would you like an example of the county filter?", posts=(400,))
+            self.assertEqual(self.answer(plan, "Yea do that.", 600, ref=400), [])
+            self.assertEqual(self.answer(plan, "Yea do that.", 1000, ref=200), [plan["id"]])
+
+    def test_a_message_that_reaches_us_late_is_placed_where_it_was_sent(self):
+        for source in self.on():
+            for at, good in ((150, True), (300, False)):  # Sent before the question, or after it.
+                with self.subTest(at=at, source=source):
+                    self.fresh()
+                    plan = self.quote(30, 100, (200,))
+                    self.say("How do the filters work?", at)
+                    self.turn("They pick by county.", posts=(700,))
+                    self.assertEqual(self.answer(plan, "Yea do that.", 600), [plan["id"]] if good else [])
+
+    def test_a_scheduled_report_after_the_question_takes_the_plain_yes_away(self):
+        """The real scheduled task and its real delivery. It can end in a question of its own."""
+        for source in self.on():
+            for words, good in (("Yea do that.", False), ("yes, code {code}", True)):
+                with self.subTest(words, source=source):
+                    self.fresh()
+                    plan = self.quote(30, 100, (200,))
+                    row = scheduler.enqueue(self.agents["roma"], {"skill": "lm-hygiene-audit"}, reason="scheduled", channel_id=self.channel)
+                    self.change(row, status="ready", result={"text": "9 records need a task. Want me to list them?"})
+                    self.post.side_effect = lambda *a, **kw: self.at(400)
+                    self.assertTrue(dispatcher.deliver(self.row(row)))
+                    self.assertEqual(self.answer(plan, words.format(code=plan["code"]), 600), [plan["id"]] if good else [])
+
+    def test_a_jobs_own_progress_does_not_take_the_question_away(self):
+        for _ in self.on():
+            self.fresh()
+            plan = self.quote(30, 100, (200,))
+            with bus.transaction() as tx:
+                batch.posted(tx, {"task_type": "batch_chunk", "conversation_id": None,
+                                  "payload": {"operator_id": "op", "channel_id": self.channel}}, self.at(400))
+            self.assertEqual(self.answer(plan, "Yea do that.", 600), [plan["id"]])
+
+    def test_the_same_yes_delivered_again_starts_it_once(self):
+        for _ in self.on():
+            self.fresh()
+            plan = self.quote(30, 100, (200,))
+            self.assertEqual(self.answer(plan, "Yea do that.", 600), [plan["id"]])
+            self.assertEqual(self.say("Yea do that.", 600), [])
+            self.assertEqual(self.answer(plan, "Yes.", 1000), [])
+            self.assertEqual(self.queued(), [plan["id"]])
+
+    def test_the_agent_can_use_the_code_and_only_where_the_plan_was_made(self):
+        """A later turn shows the agent the chat, not the plan's id."""
+        for _ in self.on():
+            self.fresh()
+            plan = self.quote(30, 100, (200,))
+            self.say("What's waiting?", 300)
+            self.turn(shared.use("batch_status"), ASK, posts=(400,))
+            self.assertIn(plan["code"], self.told())
+            other = {"operator_id": "op2", "channel_id": self.channel, "first_message_id": self.at(600), "text": "yes"}
+            self.assertIn("No saved plan", batch.approval_problem("yes", plan["code"], other))
+            self.assertEqual(self.answer({"id": plan["code"]}, "Yea do that.", 600), [plan["id"]])
+
+    def test_one_yes_never_starts_a_job_and_saves_a_change(self):
+        """A real write preview and its approval, beside the job. The model tries both on every yes, in both orders."""
+        tags = replace(next(t for t in skills.tools_for(self.agents["quinn"]) if t.name == "account_tags"), skill="")
+        held, run_tool, saved = skills.tools_for, skills.run_tool, []
+
+        def run(tool, inp, *rest, **how):
+            if tool.name != "account_tags":
+                return run_tool(tool, inp, *rest, **how)
+            if inp.get("commit"):
+                saved.append(inp["title"])
+            return json.dumps({"ok": True, "result": {"commit": bool(inp.get("commit")), "risk": "write"}}), False
+
+        self.enterContext(patch.object(skills, "tools_for", lambda agent, *a, **kw: [*held(agent, *a, **kw), tags]))
+        self.enterContext(patch.object(skills, "run_tool", run))
+
+        def preview(at, post):
+            self.say("Preview an Alpha tag.", at)
+            self.turn(shared.use("account_tags", action="create", title="Alpha"), "Create the Alpha tag in DataSift?", posts=(post,))
+
+        for source in self.on():
+            for last, words, backwards in ((last, words, b) for last, words in (
+                ("job", "Yes, go ahead."), ("tag", "Yes, go ahead."), ("tag", "Yes, create the Alpha tag."),
+            ) for b in (False, True)):
+                with self.subTest(last=last, words=words, backwards=backwards, source=source):
+                    self.fresh()
+                    saved.clear()
+                    if last == "job":
+                        preview(100, 200)
+                    plan = self.quote(30, 300, (400,))
+                    if last == "tag":
+                        preview(500, 550)
+                    self.say(words, 600)
+                    job = shared.use("start_batch", plan_id=plan["id"])
+                    write = shared.use("account_tags", action="create", title="Alpha", commit=True)
+                    self.turn(*((write, job) if backwards else (job, write)), "Okay.", posts=(900,))
+                    self.assertEqual(self.queued(), [plan["id"]] if last == "job" else [])
+                    if last == "job" or "Alpha" in words:  # Whether a plain yes saves a change is that change's own rule.
+                        self.assertEqual(saved, [] if last == "job" else ["Alpha"])
+
+    def test_every_message_in_the_turn_has_to_qualify(self):
+        for source in self.on():
+            for first, second, good in ((600, 610, True), (150, 610, False), (610, 150, False)):
+                with self.subTest(first=first, second=second, source=source):
+                    self.fresh()
+                    plan = self.quote(30, 100, (200,))
+                    task, = self.say("yes", first, delay=60)
+                    joined, = self.say("sounds good", second, delay=60)
+                    self.assertEqual((joined["id"], joined["payload"]["text"]), (task["id"], "yes\nsounds good"))
+                    self.change(task, available_at=bus._now(-1))
+                    self.assertEqual(self.start(plan), [plan["id"]] if good else [])
+
+    def test_a_good_yes_behind_an_early_one_still_starts_it_once(self):
+        for source in self.on():
+            for good_first in (False, True):
+                with self.subTest(good_first=good_first, source=source):
+                    self.fresh()
+                    plan = self.quote(30, 100, (200,))
+                    for at in (600, 150) if good_first else (150, 600):
+                        self.say("Yes, go ahead.", at)
+                    for n in range(len([t for t in bus._mem_tasks if t["status"] == "pending"])):
+                        self.start(plan, posts=(900 + n,))
+                    self.assertEqual(self.queued(), [plan["id"]])
+
+    def test_a_code_picks_between_two_quotes_but_not_one_they_had_not_seen(self):
+        for source in self.on():
+            for at, good in ((300, False), (600, True)):
+                with self.subTest(at=at, source=source):
+                    self.fresh()
+                    small, large = self.quote(5, 100, (200,)), self.quote(30, 400, (500,))
+                    self.assertEqual(self.answer(large, "Yes, go ahead.", 550), [])  # Two are waiting.
+                    self.assertEqual(self.answer(large, f"yes, code {large['code']}", at), [large["id"]] if good else [])
+                    self.assertEqual(self.answer(small, f"yes, code {small['code']}", 700), [small["id"]])
+
+    # ── B03: a code counts only when they typed it ──
+
+    QUOTES = ("> {}", ">{}", "> **Earlier plan**, code {}", "&gt; {}", ">>> {}", ">>> Earlier plan\n{}", "```\n{}\n```", "```{}```")
+
+    def two(self):
+        """Two plans waiting, both asked about, with codes that can't be mistaken for each other."""
+        return self.quote(30, 100, (200,)), self.quote(5, 300, (400,))
+
+    def test_a_quoted_code_never_picks_a_plan(self):
+        for source in self.on():
+            for quote in self.QUOTES:
+                for context in ("moved on", "two waiting"):
+                    with self.subTest(quote, context=context, source=source):
+                        self.fresh()
+                        if context == "moved on":
+                            plans = (self.quote(30, 100, (200,)),)
+                            self.say("How do the filters work?", 300)
+                            self.turn("Would you like an example of the county filter?", posts=(400,))
+                        else:
+                            plans = self.two()
+                        codes = [p["code"] for p in plans]
+                        words = "Yea do that.\n" + "\n".join(quote.format(c) for c in codes) if ">>>" in quote else (
+                            "\n".join(quote.format(c) for c in codes) + "\nYea do that.")
+                        for n, plan in enumerate(plans):  # The model tries either one.
+                            self.assertEqual(self.answer(plan, words, 600 + n), [])
+                            here = {**bus._mem_tasks[-1]["payload"], "conversation_id": plan["conversation_id"], "text": words}
+                            self.assertFalse(batch.start("atlas", plan["id"], here)["ok"])  # Nor past the first check.
+                        self.assertEqual(self.queued(), [])
+                        picked = plans[0]
+                        self.assertEqual(self.answer(picked, f"Yes, code {picked['code']}", 1000), [picked["id"]])
+                        self.assertEqual(self.answer(picked, f"Yes, code {picked['code']}", 1100), [])
+
+    def test_a_code_they_typed_still_picks_its_own_plan(self):
+        for source in self.on():
+            for words in ("{mine}", "`{mine}`", "yes, code {mine}", "> code {other}\nyes, code {mine}", "> code {mine}\nyes, code {mine}",
+                          "yes, code {mine}\n>>> code {other}"):
+                for pick in (0, 1):
+                    with self.subTest(words, pick=pick, source=source):
+                        self.fresh()
+                        with patch.object(batch, "_code", side_effect=("004207", "620299")):
+                            plans = self.two()
+                        mine, other = plans[pick], plans[1 - pick]
+                        said = words.format(mine=mine["code"], other=other["code"])
+                        self.assertEqual(self.answer(other, said, 600), [])
+                        self.assertEqual(self.answer(mine, said, 700), [mine["id"]])
+
+    def test_a_quote_in_a_joined_message_never_picks_a_plan(self):
+        for source in self.on():
+            for first, second, good in (("> code {code}", "Yea do that.", False), ("Yea do that.", "> code {code}", False),
+                                        ("> the first one", "yes, code {code}", True)):
+                for pick in (0, 1):
+                    with self.subTest(first, second=second, pick=pick, source=source):
+                        self.fresh()
+                        plan = self.two()[pick]
+                        task, = self.say(first.format(code=plan["code"]), 600, delay=60)
+                        joined, = self.say(second.format(code=plan["code"]), 610, delay=60)
+                        self.assertEqual(joined["id"], task["id"])
+                        self.change(task, available_at=bus._now(-1))
+                        self.assertEqual(self.start(plan), [plan["id"]] if good else [])
+
+    def test_a_quote_never_hides_a_no_or_says_yes_for_them(self):
+        saved = {"code": "620299", "id": "abc123def0", "total": 30, "label": "property details", "agent": "atlas", "usage": 30}
+        for words, means in (
+            ("yes\n>>> actually\nno", "no"), ("yes\n```\nwait\n```", "no"), ("yes\n```\nonly 10\n```", "no"), ("> no\nyes", "yes"),
+            ("yes\n> wait", "yes"), ("> yes", ""), (">>> the plan\nyes", ""), ("```\nyes\n```", ""), ("> code 620299", ""), ("&gt; Run 5?\nyes", "yes"),
+            ("`yes`", ""), ("`yes, go ahead`", ""), ("`620299`", "yes"), ("yes `620299`", "yes"), ("> ```\nyes", ""),
+        ):
+            with self.subTest(words):
+                self.assertEqual(batch._decision(words, saved), means)
+
+    def test_a_quoted_code_does_not_claim_a_yes_meant_for_something_else(self):
+        """The same reading decides whether this message is about the job at all, so it can't block a change either."""
+        for _ in self.on():
+            for words, claimed in (("> code {code}\nYea do that.", False), ("Yes, code {code}", True)):
+                with self.subTest(words):
+                    self.fresh()
+                    plan = self.quote(30, 100, (200,))
+                    self.say("Preview an Alpha tag.", 300)
+                    self.turn("Create the Alpha tag in DataSift?", posts=(400,))
+                    said = words.format(code=plan["code"])
+                    self.say(said, 600)
+                    here = {**bus._mem_tasks[-1]["payload"], "conversation_id": plan["conversation_id"]}
+                    self.assertIs(batch.answered(said, here), claimed)
+
+    # ── B05: a quote of another plan can't move a yes to this one ──
+
+    def test_a_yes_under_a_replaced_quote_asks_about_the_new_one(self):
+        for source in self.on():
+            for words in ("> {line}\nYea do that.", "&gt; {line}\nYea do that.", "{whole}\nYea do that.", "```\n{line}\n```\nYes.", "```\n{text}\n```\nYes.",
+                          "Yes, go ahead.\n> {line}", "Go for it.\n>>> {text}", "> Atlas: {line}\nYes.", "> **{line}**\nyes", "> Run 5\nYes.",
+                          "> code {code}\nYea do that.", "> {line}\n> {now}\nYes."):
+                for tries in (True, False):
+                    with self.subTest(words, tries=tries, source=source):
+                        self.fresh()
+                        small = self.quote(5, 100, (200,))
+                        text = self.last()
+                        large = self.quote(30, 400, (500,), replaces=small["id"])
+                        said = words.format(line=text.splitlines()[0], whole="".join(f"> {x}\n" for x in text.splitlines()).rstrip(), text=text,
+                                            code=small["code"], now=self.last().splitlines()[0])
+                        self.say(said, 600)
+                        if tries:
+                            self.assertEqual(self.start(large), [])
+                            self.assertIn("What's waiting now is 30 property details", self.told())
+                            here = {**bus._mem_tasks[-1]["payload"], "conversation_id": large["conversation_id"], "text": said}
+                            self.assertFalse(batch.start("atlas", large["id"], here)["ok"])  # Nor past the first check.
+                        else:
+                            self.turn("Okay.", posts=(900,))
+                        self.assertEqual(self.queued(), [])
+                        self.assertTrue(self.last().startswith("Okay.\n\nRun 30 property details"), self.last())
+                        self.assertEqual(self.last().count("?"), 1)
+                        self.assertEqual(self.answer(large, "Yea do that.", 1000), [large["id"]])
+                        self.assertEqual(self.answer(large, "Yea do that.", 1100), [])
+
+    def test_a_yes_under_a_question_about_something_else_does_not_bring_the_job_up(self):
+        for source in self.on():
+            with self.subTest(source=source):
+                self.fresh()
+                self.quote(5, 100, (200,))
+                self.say("> Create the Alpha tag in DataSift?\nYea do that.", 600)
+                self.turn("Saved the Alpha tag.", posts=(900,))
+                self.assertEqual(self.last(), "Saved the Alpha tag.")
+                self.assertEqual(self.queued(), [])
+
+    def test_a_yes_under_the_current_quote_still_starts_it_once(self):
+        for source in self.on():
+            for words in ("> {line}\nYea do that.", "&gt; {line}\nYea do that.", "{whole}\nYea do that.", "```\n{text}\n```\nYes.", "> {old}\nYes, code {code}",
+                          "> {old}\nYes, run 30.", "> the plan\nyes", "Yea do that."):
+                with self.subTest(words, source=source):
+                    self.fresh()
+                    small = self.quote(5, 100, (200,))
+                    old = self.last().splitlines()[0]
+                    large = self.quote(30, 400, (500,), replaces=small["id"])
+                    text = self.last()
+                    said = words.format(line=text.splitlines()[0], whole="".join(f"> {x}\n" for x in text.splitlines()).rstrip(), text=text, code=large["code"], old=old)
+                    self.assertEqual(self.answer(large, said, 600), [large["id"]])
+                    self.assertEqual(self.answer(large, said, 1000), [])
+
+    def test_the_same_amount_somewhere_else_is_another_plan(self):
+        """Both say "Run 5 property details". Only the search and the code tell them apart."""
+        for source in self.on():
+            for how, quoted, words, good in (
+                ("replaced", "line", "Yes.", False), ("replaced", "old", "Yes.", False), ("replaced", "new", "Yes.", True), ("replaced", "old", "Yes, run 5.", False),
+                ("replaced", "old", "Yes, code {code}", True), ("replaced", "line", "Yes, code {code}", True), ("started", "old", "Yes.", False), ("started", "new", "Yes.", True),
+                ("two waiting", "new", "Yes.", False), ("two waiting", "old", "Yes, code {code}", True),
+            ):
+                with self.subTest(how, quoted=quoted, words=words, source=source):
+                    self.fresh()
+                    first = self.quote(5, 100, (200,))
+                    old = self.last()
+                    if how == "started":
+                        self.assertEqual(self.answer(first, "Yes.", 250), [first["id"]])
+                    self.say("Plan 5 property details in Pasco County.", 1000)
+                    self.turn(shared.use("plan_batch", activity="test:item", args={"query": {"county": "Pasco"}}, limit=5, replaces=first["id"] if how == "replaced" else ""),
+                              "Run 5 property details for up to 5 units of usage?", posts=(1100,))
+                    new = self.last()
+                    self.assertEqual(old.splitlines()[0], new.splitlines()[0])
+                    second = next(p for k, p in state._mem.items() if k.startswith("batch:plan:") and ":ids:" not in k and p["id"] != first["id"])
+                    quote = {"line": new.splitlines()[0], "old": old, "new": new}[quoted]
+                    said = "".join(f"> {x}\n" for x in quote.splitlines()) + words.format(code=second["code"])
+                    before = len(self.queued())
+                    self.say(said, 1200)
+                    self.start(second, posts=(1300,))
+                    self.assertEqual(self.queued()[before:], [second["id"]] if good else [])
+
+    def test_replying_to_the_question_settles_words_two_plans_share(self):
+        for _ in self.on("discord"):
+            for quoted, good in (("Run 5 property details", True), ("Run 7 property details", False)):
+                with self.subTest(quoted):
+                    self.fresh()
+                    first = self.quote(5, 100, (200,))
+                    second = self.quote(5, 400, (500,), replaces=first["id"])
+                    self.assertEqual(self.answer(second, f"> {quoted}\nYes.", 600, ref=500), [second["id"]] if good else [])
+
+    # ── B04: what the question tells them to type works ──
+
+    def suggested(self, seen):
+        """The replies the posted text offers, word for word."""
+        found = re.search(r'type "([^"]+)" here or send code (\d+)\.$|send "([^"]+)"\.$', seen)
+        self.assertTrue(found, seen)
+        return [reply for reply in found.groups() if reply]
+
+    def test_every_reply_the_question_suggests_starts_that_plan(self):
+        for source in self.on():
+            for others in (0, 1, 2):
+                for which in range(1 if others else 2):
+                    with self.subTest(others=others, which=which, source=source):
+                        self.fresh()
+                        for n in range(others):
+                            self.quote(30 + n, 100 + 20 * n, (110 + 20 * n,))
+                        plan = self.quote(5, 300, (400,))
+                        seen = self.last()
+                        replies = self.suggested(seen)
+                        self.assertEqual(replies, [f"yes, code {plan['code']}"] if others else ["yes", plan["code"]])
+                        self.assertEqual("Another job is waiting too" in seen, bool(others))
+                        self.assertEqual(seen.count("?"), 1)
+                        if others:
+                            self.assertIn("To start this one (5 property details)", seen)
+                            self.assertEqual(self.answer(plan, "Yea do that.", 500), [])  # It says a yes alone won't do.
+                        if others or which:  # Nothing here is about real estate, and the reply still gets through.
+                            self.say("Yes.", 510)
+                            self.turn("Which one?", posts=(520,))
+                        self.assertEqual(self.answer(plan, replies[which], 600), [plan["id"]])
+
+    def test_two_employees_sizing_at_once_both_get_a_question_that_works(self):
+        """Neither plan was there when the other's answer was written. The wording is settled as each is posted."""
+        for source in self.on():
+            for pick in ("atlas", "roma"):
+                with self.subTest(pick, source=source):
+                    self.fresh()
+                    plan = self.held(5)
+                    with bus.transaction() as tx:
+                        row = next(t for t in bus._mem_tasks if t["status"] == "ready")
+                        self.assertTrue(row["result"]["text"].endswith(f'type "yes" here or send code {plan["code"]}.'))
+                        payload = {**tx.task(row["id"])["payload"], "conversation_id": row["conversation_id"]}
+                    out = batch.propose("roma", "test:item", {"query": {"county": "Pasco"}}, limit=30, payload=payload)
+                    theirs = state.get(f"batch:plan:{out['plan_id']}")
+                    self.post.side_effect = lambda *a, **kw: self.at(200)
+                    self.assertTrue(dispatcher.deliver(self.row(row)))
+                    seen = {"atlas": self.last()}
+                    roma = {**self.row(row), "target_agent": "roma", "payload": payload,
+                            "result": {"text": batch.ask(payload, out["question"]), "reply": batch.ask(payload, out["question"]), "post_ids": [self.at(210)]}}
+                    with bus.transaction() as tx:
+                        batch.settle(tx, roma)
+                        batch.posted(tx, roma, self.at(210))
+                        batch.delivered(tx, roma)
+                    seen["roma"] = roma["result"]["text"]
+                    mine = {"atlas": plan, "roma": theirs}[pick]
+                    said, = self.suggested(seen[pick])
+                    self.assertEqual(said, f"yes, code {mine['code']}")
+                    self.say(said, 600)
+                    here = {**bus._mem_tasks[-1]["payload"], "conversation_id": plan["conversation_id"]}
+                    self.assertEqual(batch.approval_problem(said, mine["id"], here), "")
+                    self.assertTrue(batch.start(pick, mine["id"], here)["ok"])
+                    self.assertEqual(self.queued(), [mine["id"]])
+
+    def held(self, n):
+        """A plan whose answer is written but not posted yet."""
+        self.say(f"Plan {n} property details in Citrus County.", 100)
+        self.turn(shared.use("plan_batch", activity="test:item", args={"query": {"county": "Citrus"}}, limit=n),
+                  f"Run {n} property details for up to {n} units of usage?", deliver=False)
+        return next(v for k, v in state._mem.items() if k.startswith("batch:plan:") and v["total"] == n)
+
+    def test_the_question_offers_a_plain_yes_again_once_the_other_plan_is_gone(self):
+        for source in self.on():
+            for how, gone in (("started", None), ("expired", {"created": 0}), ("canceled", {"status": "cancelled"})):
+                with self.subTest(how, source=source):
+                    self.fresh()
+                    first, plan = self.two()
+                    self.assertIn("Another job is waiting too", self.last())
+                    if gone:
+                        state.put(f"batch:plan:{first['id']}", {**state.get(f"batch:plan:{first['id']}"), **gone})
+                    else:
+                        self.assertEqual(self.answer(first, first["code"], 600), [first["id"]])
+                    self.say("What was the other one?", 1000)
+                    self.turn("Run 5 property details for up to 5 units of usage?", posts=(1010,))
+                    self.assertEqual(self.suggested(self.last()), ["yes", plan["code"]])
+                    self.assertEqual(self.answer(plan, "Yea do that.", 1020), [plan["id"]])
+
+    def test_the_app_asks_again_with_a_reply_that_works(self):
+        """A plain yes that came after something else is asked again. With two waiting, that question gives the code."""
+        for source in self.on():
+            with self.subTest(source=source):
+                self.fresh()
+                first, _ = self.two()
+                self.assertEqual(self.answer(first, "Yea do that.", 600), [])
+                said, = self.suggested(self.last())
+                self.assertEqual(said, f"yes, code {first['code']}")
+                self.assertEqual(self.answer(first, said, 1000), [first["id"]])
+
+    def test_a_no_never_starts_it_and_a_late_cancel_still_cancels(self):
+        for source in self.on():
+            with self.subTest(source=source):
+                self.fresh()
+                plan = self.quote(30, 100, (200,))
+                self.assertEqual(self.answer(plan, "No, wait.", 600), [])
+                self.assertEqual(self.answer(plan, f"cancel {plan['code']}", 150), [])
+                self.assertEqual(state.get(f"batch:plan:{plan['id']}")["status"], "cancelled")
+
+    def test_the_start_itself_checks_the_quote_again(self):
+        """Past the first check, the plan's quote is read again under the lock that queues the first step."""
+        for source in self.on():
+            self.fresh()
+            plan = self.quote(30, 100, (200,))
+            here = {"operator_id": "op", "channel_id": self.channel, "conversation_id": plan["conversation_id"], "thread": plan["thread"]}
+            for bad in ({"first_message_id": self.at(150)}, {"first_message_id": "a-voice-turn"},
+                        {"first_message_id": self.at(600), "reply_ref": self.at(100)},
+                        {"first_message_id": self.at(600), "joined": [{"first_message_id": self.at(150)}]}):
+                with self.subTest(bad, source=source):
+                    self.assertIn("Not approved", batch.start("atlas", plan["id"], {**here, **bad})["error"])
+            self.assertEqual(self.queued(), [])
+            self.assertTrue(batch.start("atlas", plan["id"], {**here, "first_message_id": self.at(600)})["ok"])
+            self.assertEqual(self.queued(), [plan["id"]])
+
+    def test_ids_from_two_platforms_are_never_compared(self):
+        for message, post, after in (
+            ("500000000000000600", "500000000000000500", True), ("500000000000000400", "500000000000000500", False), ("100", "99", True),
+            ("1798400000.000600", "1798400000.000500", True), ("1798400000.000500", "1798400000.000500", False),
+            ("1798400000.000600", "500000000000000500", None), ("a-voice-turn", "500000000000000500", None), (None, "5", None),
+        ):
+            with self.subTest(message=message, post=post):
+                self.assertIs(batch._sent_after(message, post), after)
+
+    def test_a_quote_in_a_call_is_also_posted_and_takes_a_typed_yes(self):
+        link = rooms.join("room", "atlas", self.channel, "op")
+        self.send("Plan 30 property details in Citrus County.", channel=self.channel, link=link)
+        self.turn(shared.use("plan_batch", activity="test:item", args={"query": {"county": "Citrus"}}, limit=30),
+                  "Run 30 property details for up to 30 units of usage?", posts=(200,))
+        self.assertIn("Run 30 property details", self.post.call_args.args[1])
+        plan = next(v for k, v in state._mem.items() if k.startswith("batch:plan:"))
+        self.assertEqual(plan["quotes"], [[self.at(200)]])
+        said = self.send("Yes, go ahead.", channel=self.channel, link=link)
+        self.assertTrue(said)
+        self.assertEqual(self.start(plan), [])
+        self.assertIn("type it here", self.told())
+        self.assertEqual(self.answer(plan, "Yes, go ahead.", 1000), [plan["id"]])
 
 
 class TimingTests(unittest.TestCase):

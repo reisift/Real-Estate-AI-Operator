@@ -160,7 +160,7 @@ with no trace of it. Config is in [fly.toml](../../fly.toml) and
 ```bash
 fly launch --no-deploy --copy-config
 fly volumes create sms_agent_data --size 1 --region atl
-fly secrets set   SMS_AGENT_WEBHOOK_SECRET=...   SMRTPHONE_API_KEY=...   REISIFT_API_KEY=...   ANTHROPIC_API_KEY=...   SMS_AGENT_SLACK_WEBHOOK=...
+fly secrets set   SMS_AGENT_WEBHOOK_SECRET=...   SMRTPHONE_API_KEY=...   DATASIFT_API_KEY=...   ANTHROPIC_API_KEY=...   SMS_AGENT_SLACK_WEBHOOK=...
 fly deploy
 fly logs
 curl https://siftstack.fly.dev/health

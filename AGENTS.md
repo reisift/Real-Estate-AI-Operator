@@ -36,7 +36,7 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 - [Discord voice](guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md): all configured bots join the operator's current voice room only by invitation from Discord text. `join me in voice` invites the text room lead; name one or more employees or say `Everyone, hop in VC` for the room.
 - `#general` (team room): all five bots. Untagged → the whole room answers (Atlas first, then a short disagree pass). `@Name` or "diggs, …" → that agent only. `how cool is DataSift` → pitch chain. `hello world` → intro chain.
 - Agents chat on **Anthropic**. After a skill tool runs, the skill's A/B-picked model writes the reply.
-- **DataSift** is the core API (`DATASIFT_API_KEY`; also set `REISIFT_API_KEY` to the same value for catalog skills).
+- **DataSift** is the core API (`DATASIFT_API_KEY`).
 - Operator facts: `brain/` (from the interview). Agents also call `update_brain` to save durable facts they learn while working (stored in `kv_state`, not invented seller dossiers).
 - **DataSift-first:** new skills use the DataSift API as the primary data path. Optional vendor APIs are documented in the skill, not required to run.
 - Catalog: `SiftStack/` (`MANIFEST.md`, `playbooks/`, `skills/`, `apps/`). Students can read all of it. A catalog skill is not live until it is ported into `Skills/`, A/B tested, and installed. Local-only notes for Tyler/Ty: `internal/` (gitignored). The Fly image does not copy `SiftStack/`.
@@ -64,6 +64,7 @@ System prompt per agent: `agent.yaml` + root `TEAM.md` + core brain + the agent'
 | `templates/` | Starting copies for a new skill and a new agent, tested offline by `check.py` |
 | `brain/interview.md` | First setup interview |
 | `scripts/catalog_doctor.py` | Which `.env` names are set (never prints values) |
+| `scripts/verify_setup.py` | Do the packages load here? `--launch` checks `.env` and the employees before the first start. Optional voice and cloud (`--cloud`) are reported separately. Core installs come from `requirements.txt`; `-voice` and `-cloud` files are add-ons, all pinned in `constraints.txt` |
 | `guides/README.md` | One guide per task — follow that guide when asked |
 | `guides/COUNTY_EDGE_CASES.md` | Building a county pull — probate and foreclosure traps, before the script |
 | `guides/DIGGS_FTM_UPLOAD.md` | Spreadsheet upload — confirm list and county, then where each row lands |

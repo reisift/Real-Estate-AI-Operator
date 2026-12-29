@@ -16,7 +16,7 @@ You're setting up five AI employees — **Atlas, Diggs, Reed, Roma, Quinn** — 
 
 Also install **before** you start (bring these to an in-person session too):
 
-1. **Python 3.12+** — [python.org/downloads](https://www.python.org/downloads/). On Windows, tick **Add python.exe to PATH**.
+1. **Python 3.12 to 3.15** — [python.org/downloads](https://www.python.org/downloads/). On Windows, tick **Add python.exe to PATH**.
 2. **Git** — [git-scm.com](https://git-scm.com/) / [downloads](https://git-scm.com/downloads). Defaults are fine. Clone and push through your IDE. You do **not** need the GitHub CLI (`gh`).
 3. **Fly CLI** — when you deploy: [fly.io/docs/hands-on/install-flyctl](https://fly.io/docs/hands-on/install-flyctl/).
 
@@ -26,9 +26,9 @@ Close and reopen the terminal after installing. Bring a laptop.
 
 ## 2. Get the project
 
-Repo: [`reisift/Real-Estate-AI-Operator`](https://github.com/reisift/Real-Estate-AI-Operator) (private — ask for an invite).
+Repo: [`reisift/Real-Estate-AI-Operator`](https://github.com/reisift/Real-Estate-AI-Operator).
 
-In **VS Code or Cursor**: Command Palette → **Git: Clone** → paste `https://github.com/reisift/Real-Estate-AI-Operator.git` → pick a folder → **Open**. Sign in to GitHub when asked.
+In **VS Code or Cursor**: Command Palette → **Git: Clone** → paste `https://github.com/reisift/Real-Estate-AI-Operator.git` → pick a folder → **Open**.
 
 That folder should contain `START_HERE.md`, `AGENTS.md`, and `STARTER_PROMPT.md`.
 

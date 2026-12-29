@@ -32,6 +32,7 @@ class GatewayTests(unittest.TestCase):
         self.platform.return_value.ready.return_value = None
         self.dispatch = self.enterContext(patch.object(gateway, "_start_inprocess_dispatcher"))
         self.supervise = self.enterContext(patch.object(supervisor, "run"))
+        self.enterContext(patch.object(gateway.bus, "wait_until_ready"))  # test_setup.py covers it
         self.arm = self.enterContext(patch.object(supervisor, "arm_watchdog"))
 
     def test_only_configured_bots_and_no_parent_gateway_or_worker(self):

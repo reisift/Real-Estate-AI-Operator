@@ -3,14 +3,26 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-try:
-    from dotenv import load_dotenv
-
-    load_dotenv()
-except Exception:
-    pass
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _read_env(root: Path) -> str:
+    """Load .env. Returns what went wrong, because without it every key just looks missing."""
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv()
+    except ImportError:
+        if (root / ".env").is_file():
+            return ".env was not read: python-dotenv doesn't load. Run: python scripts/verify_setup.py"
+    except Exception as exc:  # noqa: BLE001 - never print the file's contents
+        return f".env was not read ({type(exc).__name__}). Save it as plain UTF-8 text and start again."
+    return ""
+
+
+ENV_PROBLEM = _read_env(REPO_ROOT)
+if ENV_PROBLEM:
+    print(f"[setup] {ENV_PROBLEM}", flush=True)
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 # Skill-level models (reference/models.md). Anthropic stays the default and fallback.
@@ -20,7 +32,14 @@ OPENROUTER_REASONING_TOKENS = max(0, int(os.environ.get("OPENROUTER_REASONING_TO
 # Tool results carry owner names, addresses and call notes. An old secret must not opt out.
 OPENROUTER_DATA_COLLECTION = "deny"
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
-MEMORY_BUS = os.environ.get("MEMORY_BUS", "0").lower() in ("1", "true", "yes")
+_memory_bus = os.environ.get("MEMORY_BUS", "").strip().lower()
+MEMORY_BUS = _memory_bus in ("1", "true", "yes")
+# In the cloud, web, worker and chat are separate processes, so a list in memory would be a private
+# one in each. MEMORY_BUS=0 says a database is required (the Dockerfile sets it, whoever hosts the
+# image), and so does running on a Fly machine. app/bus.py then refuses to fall back to memory.
+DATABASE_REQUIRED = _memory_bus in ("0", "false", "no") or bool(
+    os.environ.get("FLY_MACHINE_ID") or os.environ.get("FLY_PROCESS_GROUP")
+)
 
 # Where the team talks: "discord" or "slack". Rooms for both: channels.yaml.
 CHAT_PLATFORM = os.environ.get("CHAT_PLATFORM", "discord").strip().lower() or "discord"

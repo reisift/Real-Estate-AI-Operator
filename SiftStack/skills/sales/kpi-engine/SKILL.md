@@ -12,7 +12,7 @@ Why the activity log: DataSift's dashboard widgets are not exposed to scripts an
 ## Quick start
 
 1. Get your DataSift Open API key. An account admin creates it in DataSift (developers.datasift.ai explains it). It never expires.
-2. Give it to the script: set the environment variable `REISIFT_API_KEY`, or put the line `REISIFT_API_KEY=<your key>` in a `.env` file in the folder you run from (or next to the script).
+2. Give it to the script: set the environment variable `DATASIFT_API_KEY`, or put the line `DATASIFT_API_KEY=<your key>` in a `.env` file in the folder you run from (or next to the script).
 3. Run:
 
 ```bash

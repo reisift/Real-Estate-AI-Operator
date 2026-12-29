@@ -24,7 +24,7 @@ Finds the lists that turn into deals in your county right now, pulls the best ow
 
 | What | Used for | Cost |
 | --- | --- | --- |
-| Your DataSift Open API key, as `REISIFT_API_KEY` in `.env` | every step | included with DataSift; Market Finder, Doors per Deal and the SiftMap searches spend nothing |
+| Your DataSift Open API key, as `DATASIFT_API_KEY` in `.env` | every step | included with DataSift; Market Finder, Doors per Deal and the SiftMap searches spend nothing |
 | Record allowance | step 5, new records only | set by your plan; DataSift's own quote shows the count and what is left before anything is pulled |
 | DataSift skip trace | step 6 | on DataSift's unlimited plan, new records are traced on their own; on a metered plan, step 6's trace phase refuses because its estimate carries a cost |
 | The county's off-market AI add-on (optional) | step 4, ranking by AI score | a per-county purchase in DataSift |
@@ -55,7 +55,7 @@ cd SiftStack
 pip install -r requirements.txt
 ```
 
-Put the line `REISIFT_API_KEY=<your key>` (and any vendor keys you use) in a `.env` file in that folder and run every command from there. Keys go in the file, never into the chat.
+Put the line `DATASIFT_API_KEY=<your key>` (and any vendor keys you use) in a `.env` file in that folder and run every command from there. Keys go in the file, never into the chat.
 
 ## Parameters
 

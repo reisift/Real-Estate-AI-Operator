@@ -70,9 +70,9 @@ class _BudgetedMap:
 
     def __init__(self):
         from siftmap_standalone import SiftMapClient  # noqa: PLC0415
-        key = (os.environ.get("REISIFT_API_KEY") or "").strip()
+        key = (os.environ.get("DATASIFT_API_KEY") or "").strip()
         if not key:
-            raise RuntimeError("REISIFT_API_KEY is not set: SiftMap needs the account's Open API key")
+            raise RuntimeError("DATASIFT_API_KEY is not set: SiftMap needs the account's Open API key")
         self.client = SiftMapClient(key, min_interval=0.5)
 
     def _request(self, path, method="POST", body=None):

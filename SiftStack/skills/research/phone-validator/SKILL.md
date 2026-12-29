@@ -14,7 +14,7 @@ CSVs with phone tags for prioritized dialing.
 Before starting, detect the execution environment for the DataSift upload step:
 
 **Check 1:** Does `scripts/upload_phone_tags.py` exist in this skill's directory?
-**Check 2:** Is `REISIFT_API_KEY` set in the environment or in a `.env` file? It is your DataSift Open API key. An account admin creates it in DataSift (developers.datasift.ai explains it), and it never expires.
+**Check 2:** Is `DATASIFT_API_KEY` set in the environment or in a `.env` file? It is your DataSift Open API key. An account admin creates it in DataSift (developers.datasift.ai explains it), and it never expires.
 
 ### Automated Upload Mode (both checks pass)
 

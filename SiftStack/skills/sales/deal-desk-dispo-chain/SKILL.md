@@ -37,7 +37,7 @@ blast, the address, the photos and any lockbox code stay with a person.
 
 | Key or account | Used for | Cost |
 | --- | --- | --- |
-| `REISIFT_API_KEY`, your DataSift Open API key (an account admin creates it; it never expires) | the lead, SiftMap search and deeds, the listing screen, the buyer search | free to read; adding shortlisted listings uses record allowance, quoted first |
+| `DATASIFT_API_KEY`, your DataSift Open API key (an account admin creates it; it never expires) | the lead, SiftMap search and deeds, the listing screen, the buyer search | free to read; adding shortlisted listings uses record allowance, quoted first |
 | `OPENWEBNINJA_API_KEY` (optional) | Zillow comps (comp-package, `post_walkthrough.py`), the "still for sale" check on listings | 100 free lookups a month, then metered; one ZIP's sold pull is about 50 to 80 calls |
 | `OPENROUTER_API_KEY` (optional) | the walkthrough video's narration | about $0.002 an audio minute |
 | `OPENROUTER_API_KEY` with `SERPER_API_KEY` or `SERPAPI_KEY` (optional) | the buyer research engine (or do that research yourself in Claude Code, step 7) | about $0.08 a buyer: searches about $0.06, the model about $0.02 |
@@ -71,7 +71,7 @@ missing one costs.
 
 The commands run from your SiftStack folder (the starter folder or a clone of
 github.com/DataSift-Ty-Personal/SiftStack) after `pip install -r requirements.txt`, with
-`REISIFT_API_KEY` in that folder's `.env`. A component skill's own script is written as
+`DATASIFT_API_KEY` in that folder's `.env`. A component skill's own script is written as
 `<skill>/scripts/<file>`: it sits in that skill's installed folder, or under `skills/` in a clone.
 You also need `ffmpeg` (video frames) and `curl` (the listing screen's public mortgage data) on the
 PATH.

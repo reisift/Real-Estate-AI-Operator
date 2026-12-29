@@ -3,7 +3,7 @@
 dream100_dp reaches for the Deal Room `_api/clients` CRMClient and dossier helpers, which live on
 a Windows desktop. The agents box on Fly has neither, and customer installs never will, so this
 is the stand-in: the same method names and return shapes, built on `crm_standalone`, one
-environment variable (REISIFT_API_KEY), no password and no JWT.
+environment variable (DATASIFT_API_KEY), no password and no JWT.
 
 Verified 2026-11-03: the key reaches every `/api/internal/` read and write the pipeline uses.
 """
@@ -39,7 +39,7 @@ class KeyCRM(StandaloneCRM):
 
 
 def from_env() -> KeyCRM:
-    return KeyCRM((os.environ.get("REISIFT_API_KEY") or "").strip())
+    return KeyCRM((os.environ.get("DATASIFT_API_KEY") or "").strip())
 
 
 def resolve_actor(event: dict) -> str:

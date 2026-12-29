@@ -13,7 +13,7 @@ browser upload wizard, which needs a DataSift login. This is the bridge on the k
     python skills/market-analysis/first-to-market-chain/scripts/import_to_upload.py readback --street "123 Example St" --zip 37920
 
 `convert` writes nothing to DataSift. `readback` only reads, on the Open API key in .env
-(REISIFT_API_KEY): the owner, lists, tags and filled custom fields of the record at that street, so
+(DATASIFT_API_KEY): the owner, lists, tags and filled custom fields of the record at that street, so
 the first uploaded record can be compared with the row that was sent before the rest go.
 """
 from __future__ import annotations

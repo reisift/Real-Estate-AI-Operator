@@ -30,7 +30,7 @@ is the contact.
 - `curl` on the PATH. The mortgage model downloads the public HMDA files with
   it, because that host refuses Python's own HTTP client. Windows 10 and newer,
   macOS and Linux ship it.
-- `REISIFT_API_KEY`: your DataSift Open API key. Required. An account admin
+- `DATASIFT_API_KEY`: your DataSift Open API key. Required. An account admin
   creates it in DataSift (developers.datasift.ai explains it). It never
   expires.
 - `OPENWEBNINJA_API_KEY`: optional. Turns on the Zillow check (still for sale,
@@ -225,7 +225,7 @@ spreadsheet.
 
 - **Zero listings.** Check the market spelling, then run `--phase screen`
   alone. The county search wants the county name, not "County of".
-- **401 on every call.** `REISIFT_API_KEY` is wrong or not exported into this
+- **401 on every call.** `DATASIFT_API_KEY` is wrong or not exported into this
   shell.
 - **The quote shows a shortfall.** The add needs more allowance than the
   account has left. Lower `--shortlist`, or skip step 3 and work the listings

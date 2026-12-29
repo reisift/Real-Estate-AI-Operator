@@ -15,7 +15,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from . import bus, chat, config, conversation, jobs, llm, objectives, rooms, scheduler, timings, work
+from . import batch, bus, chat, config, conversation, jobs, llm, objectives, rooms, scheduler, timings, work
 from .registry import Agent, load_agents
 from .runner import run_agent
 
@@ -183,7 +183,7 @@ def _voice_only(tx, row):
     reply = result.get("reply") or result["text"]
     if (data.get("resume") or result.get("files") or result.get("posts") or result.get("failed")
             or result.get("text_only") or result.get("question") or jobs.previewed(tx, row) or reply.strip() != result["text"].strip() or result.get("sent")
-            or row["attempts"]):
+            or row["attempts"] or batch.quoting(tx, row)):
         return False
     return rooms.enqueue(tx, row, reply, only_if_unmirrored=True)
 
@@ -213,6 +213,7 @@ def deliver(task):
             # Queue, transfer and history commit together, even with competing workers.
             _finish_delivery(tx, row)
             return True
+        batch.settle(tx, row)
         row.update(status="sending", claimed_by=str(uuid.uuid4()), claimed_at=bus._now(), attempts=row["attempts"] + 1)
         tx.save(row)
         jobs.close_question(tx, row)
@@ -251,6 +252,7 @@ def deliver(task):
                 current["result"].update(sent=index + 1, last_post=last)
                 if index < len(pieces):  # Someone can reply to any part of a long answer.
                     current["result"].setdefault("post_ids", []).append(str(last))
+                    batch.posted(tx, current, last)
                     jobs.posted(tx, current, last)
                 current["claimed_at"] = bus._now()
                 tx.save(current)
@@ -271,6 +273,7 @@ def deliver(task):
             return False
         spoken = work.SPOKEN_FAILURE if result.get("text_only") else result.get("reply") or result["text"]
         rooms.enqueue(tx, current, spoken)
+        batch.delivered(tx, current)
         _finish_delivery(tx, current)
     return True
 
@@ -369,4 +372,5 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    bus.wait_until_ready("worker")
     asyncio.run(main())

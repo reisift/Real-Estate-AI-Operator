@@ -15,7 +15,7 @@ from pathlib import Path
 from . import config
 
 SETTINGS = ("AGENTS_MLS_ADD_MAX", "AGENTS_MLS_ZILLOW_MAX", "AGENTS_MLS_SHORTLIST", "AGENTS_MLS_RUN_CAP_USD",
-            "AGENTS_ZILLOW_CALL_USD", "OPENWEBNINJA_API_KEY", "REISIFT_API_KEY", "AGENTS_MLS_MONTHS",
+            "AGENTS_ZILLOW_CALL_USD", "OPENWEBNINJA_API_KEY", "DATASIFT_API_KEY", "AGENTS_MLS_MONTHS",
             "MLS_OFFERS_SENDER")
 
 
@@ -279,11 +279,11 @@ def _client(check, wf) -> None:
     import siftmap_standalone
     from .autopilot import budget
     wf.ENGINE, wf.CLIENT = FakeEngine(), None
-    os.environ.pop("REISIFT_API_KEY", None)
+    os.environ.pop("DATASIFT_API_KEY", None)
     res = wf.run(_task(420, market="Knox, TN"))
-    check(not res["ok"] and res["problem"] == "REISIFT_API_KEY is not set on this box, so SiftMap cannot be read",
+    check(not res["ok"] and res["problem"] == "DATASIFT_API_KEY is not set on this box, so SiftMap cannot be read",
           "with no Open API key the run stops before any read and says why")
-    os.environ["REISIFT_API_KEY"] = "test-key-not-real"
+    os.environ["DATASIFT_API_KEY"] = "test-key-not-real"
     order = []
     real_request, real_acquire = siftmap_standalone.SiftMapClient._request, budget.acquire
     siftmap_standalone.SiftMapClient._request = lambda self, path, method="GET", body=None, auth=True, timeout=40.0: (

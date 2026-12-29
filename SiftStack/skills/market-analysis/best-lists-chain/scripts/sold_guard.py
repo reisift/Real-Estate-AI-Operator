@@ -682,7 +682,7 @@ class Crm:
         import datasift_api_upload as up
         # The Open API key is the published way in. Api() alone logs in with a password whenever
         # the box carries one, so a workstation run used a login token while the box used the key.
-        key = str(up.env().get("REISIFT_API_KEY") or "").strip()
+        key = str(up.env().get("DATASIFT_API_KEY") or "").strip()
         self.up, self.api, self.gap = up, up.Api(api_key=key), gap
 
     def call(self, path, method="GET", body=None, headers=None):
@@ -760,7 +760,7 @@ def gone(exc) -> bool:
 def _siftmap():
     import datasift_api_upload as up
     from siftmap_standalone import SiftMapClient
-    return SiftMapClient(api_key=up.env().get("REISIFT_API_KEY"), min_interval=SIFTMAP_GAP_S)
+    return SiftMapClient(api_key=up.env().get("DATASIFT_API_KEY"), min_interval=SIFTMAP_GAP_S)
 
 
 def _age_days(day, today: date) -> int:
@@ -1775,7 +1775,7 @@ def presets(args) -> int:
     """The nightly SiftMap presets that hand out the sold tag. Off means auto-add off, nothing deleted."""
     import datasift_api_upload as up
     from siftmap_standalone import SiftMapClient
-    sm = SiftMapClient(api_key=up.env().get("REISIFT_API_KEY"))
+    sm = SiftMapClient(api_key=up.env().get("DATASIFT_API_KEY"))
     rows, path = [], "/filters/"
     while path:
         r = sm._request(path)

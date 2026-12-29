@@ -1,0 +1,5 @@
+# The team in the cloud: everything in requirements.txt plus the shared PostgreSQL task list.
+# The Dockerfile installs this on Fly. You don't install it on your computer.
+-r requirements.txt
+
+psycopg[binary,pool]>=3.3.10

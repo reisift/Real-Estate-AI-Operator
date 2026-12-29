@@ -44,7 +44,15 @@ ELEVENLABS_VOICE_ID_QUINN=
 
 `ELEVENLABS_VOICE_ID` is the default voice for every employee. Leave a per-agent line empty unless that employee should sound different. That line is another premade, or one you trained in the ElevenLabs voice lab. The API key cannot train a voice. It can only use a voice that already exists.
 
-8. Check names only: `python scripts/catalog_doctor.py`. It must not print the values. An empty per-agent line shows as `default`.
+8. Install the voice add-on on your computer, in the same `.venv` as the team, then restart the team. Fly installs it for you.
+
+   ```text
+   pip install -r requirements-voice.txt
+   python scripts/verify_setup.py --voice
+   ```
+
+   You want `Voice (optional): ready`. If it isn't, text chat keeps working; see [Troubleshooting](TROUBLESHOOTING.md#installing). On Windows computers with an ARM chip, the add-on has no ready-made files yet, so use voice from Fly.
+9. Check names only: `python scripts/catalog_doctor.py`. It must not print the values. An empty per-agent line shows as `default`.
 
 On Fly, the gateway is already the app's `chat` machine. It connects to Discord as soon as the bot tokens are set. Voice stays quiet until `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` are in the Fly secrets. Same names as `.env`. No second app.
 
@@ -74,6 +82,8 @@ Typed questions still get written answers. Reports, files and completed backgrou
 
 ### During the conversation
 
+- If a bot joins and stays silent, check the mic summary after it leaves. A loudest level below the threshold means the listener never started. The default minimum is 275, adjustable with `VOICE_RMS_THRESHOLD` before starting the gateway. Higher values reject more background sound and can miss quiet voices.
+- If your speakers feed the reply back into your microphone, try headphones. Bots in one gateway compare incoming audio with up to 0.8 seconds of recent output in the same room. The comparison is in memory only. It can miss distorted echoes or sound coming from another device.
 - One bot listens for the room, tracking each human separately. One speaks at a time. A breath doesn't trigger a filler response. The listener waits about 1.15 seconds of quiet to finalize speech; an unfinished phrase can carry into the next turn.
 - Speak to interrupt. “Wait, which dates?” gets the answer first. If you repeat “How far back are you looking?” before the answer, it stays one question. A slow answer can get a brief acknowledgment. “Say that again” repeats an answer without a new lookup. “Run it again” requests another run; charges and writes aren't replayed automatically.
 - “Atlas, stop talking” silences Atlas. “Everyone stop” quiets the room. **Stopping speech doesn't cancel work.** Someone else speaking doesn't inherit your private text thread.

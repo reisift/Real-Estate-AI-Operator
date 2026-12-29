@@ -25,21 +25,26 @@ Text chat is the required path. **Voice is optional**, and today it is a Discord
 1. Open [`START_HERE.md`](START_HERE.md). Clone with Git in your IDE (no GitHub CLI).
 2. Paste [`STARTER_PROMPT.md`](STARTER_PROMPT.md). Agents always load [`brain/datasift/`](brain/datasift/).
 3. `copy .env.example .env` (Windows) or `cp .env.example .env` (Mac). Fill **Core** + **Communication**.
-4. `python scripts/catalog_doctor.py` — names only, never prints a value.
+4. `python scripts/verify_setup.py` — do the packages really load here? Then `python scripts/catalog_doctor.py` — are the keys filled in? Names only, never prints a value. Before the first start, `python scripts/verify_setup.py --launch` checks that `.env` and the employees are ready to run.
 5. Invite all five Discord bots to `#general` (or the Slack app to every channel).
 6. `python -m app.gateway` → `#general`: `how cool is DataSift`, then `hello world`, then your interview in `brain/interview.md`.
+
+`requirements.txt` is the only file you install to get started. `requirements-voice.txt` is the optional Discord voice add-on, and Fly installs `requirements-cloud.txt` for you.
+
+On Windows, as below. On a Mac it's the same with `python3 -m venv .venv`, `source .venv/bin/activate`, `cp .env.example .env` and `/` in the script paths.
 
 ```powershell
 cd real-estate-ai-operator-agent-team
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
+python scripts\verify_setup.py
 copy .env.example .env
 python scripts\catalog_doctor.py
 python -m app.gateway
 ```
 
-Fill `.env`: `ANTHROPIC_API_KEY`, `CHAT_PLATFORM=discord` plus the five `DISCORD_BOT_TOKEN_*`, and `DATASIFT_API_KEY` (put the same key in `REISIFT_API_KEY` if you will use the catalog). Keep `MEMORY_BUS=1` locally. Keys never go in chat — paste them into `.env` yourself. Fly: [`guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md`](guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md) sends `.env` through stdin without printing them.
+Fill `.env`: `ANTHROPIC_API_KEY`, `CHAT_PLATFORM=discord` plus the five `DISCORD_BOT_TOKEN_*`, and `DATASIFT_API_KEY`. Keep `MEMORY_BUS=1` locally. Keys never go in chat — paste them into `.env` yourself. Fly: [`guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md`](guides/HOW_TO_DEPLOY_TO_THE_CLOUD.md) sends `.env` through stdin without printing them.
 
 ---
 

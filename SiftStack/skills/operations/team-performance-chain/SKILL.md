@@ -33,7 +33,7 @@ to the owner first, never straight to a caller.
 
 | Key or account | Used for | Cost |
 | --- | --- | --- |
-| `REISIFT_API_KEY`, your DataSift Open API key (an account admin creates it; it never expires) | KPIs and the scoreboard | free; reads only. DataSift allows 120 requests a minute per account, shared by every tool on the key, and the puller paces at about 80 |
+| `DATASIFT_API_KEY`, your DataSift Open API key (an account admin creates it; it never expires) | KPIs and the scoreboard | free; reads only. DataSift allows 120 requests a minute per account, shared by every tool on the key, and the puller paces at about 80 |
 | A dialer connected to DataSift that writes calls into the activity log (Kixie, smrtPhone, smrtDialer and Aircall do) | dials and conversations in the KPIs | your dialer's plan |
 | SmrtPhone, with call recording on | the coach skills | your SmrtPhone plan, and a one-time sign-in in the browser window the script opens |
 | `OPENROUTER_API_KEY` | transcribing calls and screen recordings | about $0.002 an audio minute; a week of coaching for 3 callers (about 60 calls of 2 minutes) is about $0.25 |
@@ -59,7 +59,7 @@ Then ask for the SiftStack doctor (from `siftstack-core`): it says which keys ar
 missing one costs.
 
 Run everything from your SiftStack folder (the starter folder or a clone of
-github.com/DataSift-Ty-Personal/SiftStack), with `REISIFT_API_KEY` and `OPENROUTER_API_KEY` in its
+github.com/DataSift-Ty-Personal/SiftStack), with `DATASIFT_API_KEY` and `OPENROUTER_API_KEY` in its
 `.env`. A component skill's own script is written as `<skill>/scripts/<file>`: it sits in that
 skill's installed folder, or under `skills/` in a clone. The KPI puller writes its reports beside its
 own script and the coach scripts write under the folder you run them from, and a plugin update
@@ -99,7 +99,7 @@ python output/team-performance-chain/kpi/pull_kpis.py --from <YYYY-MM-DD> --to <
 python output/team-performance-chain/kpi/pull_kpis.py --show-benchmarks
 ```
 
-- The script reads `REISIFT_API_KEY` from the environment or a `.env` in the folder you run from, and
+- The script reads `DATASIFT_API_KEY` from the environment or a `.env` in the folder you run from, and
   sends only GET requests: it never changes the account. `--selftest` checks the counting rules with
   no network.
 - Targets live in a `benchmarks.json` beside the copy: your admin users under `excluded_callers`,

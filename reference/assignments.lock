@@ -3,446 +3,446 @@
   "parts": {
    "adapter": "0f5de75270bc70de",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:market_packet": "9600b66294cc32fb",
    "client:owner_current": "eb69b58c96a868bb",
    "client:skill_gate": "83e6792677f8a86b",
    "client:tag_classifier": "3c6f7cacc0f7965e",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "133138fef32ff81f",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "24f22a72e491ded3"
+  "revision": "3c5a923ed081f283"
  },
  "atlas/closed-deal-overlay": {
   "parts": {
    "adapter": "4fb019942e0e81cb",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:market_packet": "9600b66294cc32fb",
    "client:owner_current": "eb69b58c96a868bb",
    "client:skill_gate": "83e6792677f8a86b",
    "client:tag_classifier": "3c6f7cacc0f7965e",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "0cc6e52556ff906c",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "1e81799b22e2fa4a"
+  "revision": "bdc909958c173a43"
  },
  "atlas/datasift-account": {
   "parts": {
    "adapter": "7ee403ddb5a9e054",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "b9135da43ea631dd",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "59fcbf6eed45a9e0"
+  "revision": "5e3bbddc2a86f659"
  },
  "atlas/demand-score": {
   "parts": {
    "adapter": "f5808df84e9d98e9",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:market_packet": "9600b66294cc32fb",
    "client:owner_current": "eb69b58c96a868bb",
    "client:skill_gate": "83e6792677f8a86b",
    "client:tag_classifier": "3c6f7cacc0f7965e",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "ec4962ce06e7ade6",
    "settings": "e8bed0180a90c688",
    "shares:unique-buyers": "7a48bc4df21b7029"
   },
-  "revision": "dbc6933af7130ad1"
+  "revision": "830f82090409d4ad"
  },
  "atlas/doors-to-deal": {
   "parts": {
    "adapter": "7305d64352465c51",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "1156d7b91d6a62c1",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "fef19aca2e93b187"
+  "revision": "f87993a888d1b82f"
  },
  "atlas/farm-rank": {
   "parts": {
    "adapter": "7f016001013ee49a",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:market_packet": "9600b66294cc32fb",
    "client:owner_current": "eb69b58c96a868bb",
    "client:skill_gate": "83e6792677f8a86b",
    "client:tag_classifier": "3c6f7cacc0f7965e",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "a3889ed77a1ae6d3",
    "settings": "e8bed0180a90c688",
    "shares:unique-buyers": "7a48bc4df21b7029"
   },
-  "revision": "9b951953b755e82e"
+  "revision": "a493fd8f9b948d54"
  },
  "atlas/leads-overlay": {
   "parts": {
    "adapter": "bbffe77bbf34738a",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:market_packet": "9600b66294cc32fb",
    "client:owner_current": "eb69b58c96a868bb",
    "client:skill_gate": "83e6792677f8a86b",
    "client:tag_classifier": "3c6f7cacc0f7965e",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "2f4f45037ed13a6a",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "aae4369903778e33"
+  "revision": "f26b713911e0241f"
  },
  "atlas/market-analysis": {
   "parts": {
    "adapter": "e3aabfe6aafe82b9",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:market_packet": "9600b66294cc32fb",
    "client:owner_current": "eb69b58c96a868bb",
    "client:skill_gate": "83e6792677f8a86b",
    "client:tag_classifier": "3c6f7cacc0f7965e",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "f7ccfd743dd44936",
    "settings": "e8bed0180a90c688",
-   "step:buy-box": "70e4695835f35dff",
-   "step:closed-deal-overlay": "3e38b8d461539849",
-   "step:demand-score": "1d187aefc6b4375f",
-   "step:farm-rank": "87f2b3a2169b8a38",
-   "step:leads-overlay": "09215a477433654f",
-   "step:market-weather": "29c16c45b78ca255",
-   "step:property-counts": "9f9a5f5f70d98e9c",
-   "step:unique-buyers": "10029221ac16fbb4",
-   "step:value-band": "28fdee13b1566c99"
+   "step:buy-box": "e343f6ed63b17ff6",
+   "step:closed-deal-overlay": "9e667351f7c6397e",
+   "step:demand-score": "234f285659a6cd04",
+   "step:farm-rank": "e6bfd1eddd96f8c1",
+   "step:leads-overlay": "26ada41443096ac4",
+   "step:market-weather": "64bf31201040ab50",
+   "step:property-counts": "58b3bac520520d34",
+   "step:unique-buyers": "f66ec99ad6edd7eb",
+   "step:value-band": "66dea077716321eb"
   },
-  "revision": "7ef3adada5f73475"
+  "revision": "5c9b7f7f840da4fe"
  },
  "atlas/market-weather": {
   "parts": {
    "adapter": "80e273e822e327b1",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:market_packet": "9600b66294cc32fb",
    "client:owner_current": "eb69b58c96a868bb",
    "client:skill_gate": "83e6792677f8a86b",
    "client:tag_classifier": "3c6f7cacc0f7965e",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "6597daa7cc0854df",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "3d44f08e05a7e965"
+  "revision": "cfea5e74c148c044"
  },
  "atlas/property-counts": {
   "parts": {
    "adapter": "f65b6b9935a4a0fc",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:market_packet": "9600b66294cc32fb",
    "client:owner_current": "eb69b58c96a868bb",
    "client:skill_gate": "83e6792677f8a86b",
    "client:tag_classifier": "3c6f7cacc0f7965e",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "c228cf086b45b256",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "fc12e9a426d6e8a2"
+  "revision": "0eb46cc4612850b3"
  },
  "atlas/unique-buyers": {
   "parts": {
    "adapter": "5b6acededdc66be6",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:market_packet": "9600b66294cc32fb",
    "client:owner_current": "eb69b58c96a868bb",
    "client:skill_gate": "83e6792677f8a86b",
    "client:tag_classifier": "3c6f7cacc0f7965e",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "b7867d7154e679cb",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "39268e3e560e833b"
+  "revision": "0ba03534b08cad34"
  },
  "atlas/value-band": {
   "parts": {
    "adapter": "cf4962c201a772d5",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:market_packet": "9600b66294cc32fb",
    "client:owner_current": "eb69b58c96a868bb",
    "client:skill_gate": "83e6792677f8a86b",
    "client:tag_classifier": "3c6f7cacc0f7965e",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "70f626083c6066e0",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "0009492ec70ca063"
+  "revision": "d923a75c5454fab7"
  },
  "diggs/datasift-account": {
   "parts": {
    "adapter": "7ee403ddb5a9e054",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "b9135da43ea631dd",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "59fcbf6eed45a9e0"
+  "revision": "5e3bbddc2a86f659"
  },
  "diggs/datasift-record-lookup": {
   "parts": {
    "adapter": "9d67868747a7e263",
    "client:address_match": "f2a0cb968756f64a",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "fdb6ae30c61d4e0e",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "3178c68393599d90"
+  "revision": "0b954c91542d94a9"
  },
  "quinn/account-lists": {
   "parts": {
    "adapter": "fec3321cd8caccd3",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "2657144bc6d1e95a",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "a558e9acc85dd538"
+  "revision": "0584177c5d1cf79f"
  },
  "quinn/account-statuses": {
   "parts": {
    "adapter": "d155af88cf61ffe7",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "dc1157b684719a83",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "538e3bc2d9afde9e"
+  "revision": "12ea7ac41ad955f5"
  },
  "quinn/account-tags": {
   "parts": {
    "adapter": "7b24a9c725c50ab2",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "6a19614aa807b0ca",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "e4aa5b0796bd3723"
+  "revision": "38e8e775caaee276"
  },
  "quinn/custom-fields": {
   "parts": {
    "adapter": "e7f546add6b166c3",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "7e7c5fb8ba928c86",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "046aa5c6af3e8504"
+  "revision": "53ac9f92532d8dd7"
  },
  "quinn/datasift-account": {
   "parts": {
    "adapter": "7ee403ddb5a9e054",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "b9135da43ea631dd",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "59fcbf6eed45a9e0"
+  "revision": "5e3bbddc2a86f659"
  },
  "quinn/kpi-engine": {
   "parts": {
    "adapter": "ebfc8181fb8c9ac1",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "ce1db2fdeb716d6e",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "5a380dd31d9dd6ae"
+  "revision": "d7926d43f432530a"
  },
  "quinn/records-filter-presets": {
   "parts": {
    "adapter": "025c7a8d37b15036",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "a7f52a9ba00f69cd",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "39ab4924dd0dbbc2"
+  "revision": "0a35c60cbf2213f1"
  },
  "quinn/sequences": {
   "parts": {
    "adapter": "4ee5d4c3f70c74df",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "bbdb65445d3a296b",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "2da6b3446c26cd36"
+  "revision": "f706f7d2b77df74b"
  },
  "quinn/siftline": {
   "parts": {
    "adapter": "a57757c81e9801ad",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "6f1a9d08e3c52fd5",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "0ef1cfea4bb83099"
+  "revision": "8e1cad82f0d4ff11"
  },
  "quinn/siftmap-filter-presets": {
   "parts": {
    "adapter": "4bd979aa250ab561",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "4f7032eb84e086e0",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "d93895c9016d17a9"
+  "revision": "2f66df1d969c417b"
  },
  "quinn/task-presets": {
   "parts": {
    "adapter": "cf01a33446803692",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "2bafbc44483aa8e3",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "4c44e55662c98ec0"
+  "revision": "c6226ac684a6c4a9"
  },
  "reed/datasift-account": {
   "parts": {
    "adapter": "7ee403ddb5a9e054",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "b9135da43ea631dd",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "59fcbf6eed45a9e0"
+  "revision": "5e3bbddc2a86f659"
  },
  "roma/acq-hygiene-audit": {
   "parts": {
    "adapter": "e6a6209de8f6babe",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "f3d99cc0102482f0",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "e5eaef166d3d0885"
+  "revision": "098240b3b890ea05"
  },
  "roma/datasift-account": {
   "parts": {
    "adapter": "7ee403ddb5a9e054",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "b9135da43ea631dd",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "59fcbf6eed45a9e0"
+  "revision": "5e3bbddc2a86f659"
  },
  "roma/lead-management-kpi-qa": {
   "parts": {
    "adapter": "30e1f7849e740721",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "85a9925b1dee8a91",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "ba122ce06de94398"
+  "revision": "5acb455b4aff2996"
  },
  "roma/lm-hygiene-audit": {
   "parts": {
    "adapter": "a693a6b0472ecc57",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "8fdbb895e2c31daa",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "86134d5471fffb19"
+  "revision": "3545657064aac7e9"
  },
  "roma/real-estate-comping": {
   "parts": {
    "adapter": "a46a00afaa308668",
    "client:address_match": "f2a0cb968756f64a",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
    "client:tag_classifier": "3c6f7cacc0f7965e",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "9b3e1bcb693d7955",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "35550b1c417694e6"
+  "revision": "3ee20ce0ff79d951"
  },
  "roma/rehab-estimator": {
   "parts": {
    "adapter": "de2a4873c8cc0c53",
    "client:address_match": "f2a0cb968756f64a",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:owner_current": "eb69b58c96a868bb",
-   "client:throttle": "c45b56cd24c6b2ad",
-   "installed": "32b086d16adb8475",
+   "client:throttle": "9dc1fc44eb1a0c9c",
+   "installed": "8ce979cbd032d6af",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "6fb41aeb7f6ef716"
+  "revision": "c027080fc4729147"
  },
  "roma/siftmap-buyer-finder": {
   "parts": {
    "adapter": "1de1778fb6c7ea0f",
    "client:buyer_list": "4c3a1c8dadc37835",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:market_packet": "9600b66294cc32fb",
    "client:owner_current": "eb69b58c96a868bb",
    "client:skill_gate": "83e6792677f8a86b",
    "client:tag_classifier": "3c6f7cacc0f7965e",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "867298a39e46364d",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "e975190ca4a7caca"
+  "revision": "a70bdf4ea9bd24d8"
  },
  "roma/underwrite": {
   "parts": {
@@ -450,19 +450,19 @@
    "client:address_match": "f2a0cb968756f64a",
    "client:buyer_list": "4c3a1c8dadc37835",
    "client:datasift_account": "f67ad1a8a389280f",
-   "client:datasift_auth": "97edc7422fce3ed1",
+   "client:datasift_auth": "90e99f019b4169e9",
    "client:deal_packet": "ddd7248183b4d959",
    "client:market_packet": "9600b66294cc32fb",
    "client:owner_current": "eb69b58c96a868bb",
    "client:skill_gate": "83e6792677f8a86b",
    "client:tag_classifier": "3c6f7cacc0f7965e",
-   "client:throttle": "c45b56cd24c6b2ad",
+   "client:throttle": "9dc1fc44eb1a0c9c",
    "installed": "2cda05ec011b8b44",
    "settings": "e8bed0180a90c688",
    "shares:siftmap-buyer-finder": "7a48bc4df21b7029",
-   "step:real-estate-comping": "0e0f7f3bf09ea9e0",
-   "step:rehab-estimator": "9e44ece6a7c39ddc"
+   "step:real-estate-comping": "cbc8409e7d40f68a",
+   "step:rehab-estimator": "649d5f37b6ec022b"
   },
-  "revision": "9a402aa786f712a7"
+  "revision": "29cdd548ee81f786"
  }
 }

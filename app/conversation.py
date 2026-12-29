@@ -401,6 +401,7 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
     with bus.transaction(scope) as tx:
         if tx.received(source_id):
             return None
+        batch.heard(tx, payload)
         voice = payload.get("voice")
         if voice:
             if not rooms.valid(tx, voice, operator, channel):
@@ -512,6 +513,8 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                     continue  # The same words, but this time they answer a question we've posted.
                 if (assignment and (row["payload"].get("assignment_ref") or add or needs_result)
                         and str(row["thread_id"]) != str(assignment["thread_id"])):
+                    continue
+                if batch.newly_answers(tx, payload, row["payload"]):
                     continue
                 if row["status"] in bus.OPEN and bool(voice) != bool(row["payload"].get("voice")):
                     _link_replies(row["payload"], payload)

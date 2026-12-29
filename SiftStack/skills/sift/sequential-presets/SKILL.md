@@ -12,7 +12,7 @@ This skill makes you a world-class preset consultant AND implementor. You guide 
 Before starting, detect the execution environment:
 
 **Check 1:** Does `scripts/manage_presets.py` exist in this skill's directory?
-**Check 2:** Is `REISIFT_API_KEY` set in the environment or in a `.env` file? It is your DataSift Open API key. An account admin creates it in DataSift (developers.datasift.ai explains it), and it never expires.
+**Check 2:** Is `DATASIFT_API_KEY` set in the environment or in a `.env` file? It is your DataSift Open API key. An account admin creates it in DataSift (developers.datasift.ai explains it), and it never expires.
 
 ### Automated Mode (both checks pass)
 

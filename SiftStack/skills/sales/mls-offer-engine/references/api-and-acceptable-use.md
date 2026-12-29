@@ -24,7 +24,7 @@ preliminary cash number only (the More listings sheet).
 
 ## Authentication and limits
 
-- Header `authorization: Api-Key <REISIFT_API_KEY>`. The key does not expire
+- Header `authorization: Api-Key <DATASIFT_API_KEY>`. The key does not expire
   and carries the permissions of the user who made it.
 - About 120 requests a minute and 5,000 an hour per account, shared by every
   tool on the account, with a separate SiftMap counter of the same size. A 429

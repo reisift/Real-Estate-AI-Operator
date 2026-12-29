@@ -6,12 +6,15 @@ import csv
 import io
 import json
 import os
+import re
+import socket
 import sys
 import threading
 import time
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout, suppress
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -1014,6 +1017,65 @@ class Replay:
         self.assertEqual([c.args[1] for c in self.post.call_args_list][-1], "ARV $315,000; no matching CRM row.")
         self.assertNotIn("Private report", self.post.call_args.args[1])
 
+    def test_a_waiting_job_starts_once_and_only_from_what_they_typed(self):
+        """From intake to the queue, so it also runs on the live app's own tables. Only the model and posts are fake."""
+        import re
+
+        import test_batch
+        from app import batch
+
+        self.enterContext(patch.dict(batch.ACTIVITIES))
+        test_batch.fake(total=2000)
+
+        def at(n):
+            return str(500000000000000000 + n)
+
+        def turn(text, n, *rounds):
+            self.send(text, uid=at(n))
+            self.complete.side_effect = [response(r) for r in rounds]
+            row = self.handle("atlas")
+            self.post.return_value = at(n + 50)
+            self.assertTrue(dispatcher.deliver(row))
+            return self.post.call_args.args[1]
+
+        def quote(count, n):
+            seen = turn(f"Plan {count} property details in Citrus County.", n,
+                        use("plan_batch", activity="test:item", args={"query": {"county": "Citrus"}}, limit=count),
+                        f"Run {count} property details for up to {count} units of usage?")
+            return seen, re.search(r"code (\d+)", seen)[1]
+
+        def queued():
+            with bus.transaction() as tx:
+                rows = tx.conn.execute("select payload from tasks where task_type='batch_chunk'").fetchall() if tx.conn else [
+                    t for t in tx.rows() if t["task_type"] == "batch_chunk"]
+            return len(rows)
+
+        (first, one), (second, two) = quote(30, 100), quote(5, 200)
+        self.assertTrue(first.endswith(f'To start it, type "yes" here or send code {one}.'), first)
+        self.assertTrue(second.endswith(f'To start this one (5 property details), send "yes, code {two}".'), second)
+        for n, (text, plan) in enumerate((text, plan) for text in ("Yea do that.", f"> code {one}\n> code {two}\nYea do that.") for plan in (one, two)):
+            turn(text, 300 + 100 * n, use("start_batch", plan_id=plan), "Which one?")
+            self.assertEqual(queued(), 0)
+        turn(f"yes, code {two}", 700, use("start_batch", plan_id=two), "Started.")
+        self.assertEqual(queued(), 1)
+        self.assertFalse(self.send(f"yes, code {two}", uid=at(700)))  # Delivered twice.
+
+        # Two workers have the same reply at once.
+        said, = self.send(f"yes, code {one}", uid=at(800))
+        payload = {**said["payload"], "conversation_id": said["conversation_id"]}
+        ready, results = threading.Barrier(2), []
+
+        def go():
+            ready.wait()
+            results.append(batch.start("atlas", one, payload)["ok"])
+
+        workers = [threading.Thread(target=go) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        self.assertEqual((sorted(results), queued()), ([False, True], 2))
+
     def test_dependent_question_reuses_finished_pull_before_delivery(self):
         task, = self.send("Pull Wake County sold properties.", uid="request")
         tool = skills.Tool("datasift_account", "datasift-account", {"name": "datasift_account"},
@@ -1482,6 +1544,329 @@ class Postgres(Replay, unittest.TestCase):
         self.assertFalse(self.send("Check Wake County.", uid="before-upgrade"))
         self.assertEqual(str(self.claim()["id"]), str(pending["id"]))
         self.assertIsNone(bus.claim("atlas", "another-worker"))
+
+    def cloud(self, **settings):
+        """Act like a cloud machine, optionally with other connection options."""
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+        fields = conninfo_to_dict(config.DATABASE_URL)
+        extra = settings.pop("options", "")
+        dsn = make_conninfo(**{**fields, **settings, "options": f"{fields['options']} {extra}".strip()})
+        return patch.multiple(config, DATABASE_REQUIRED=True, DATABASE_URL=dsn)
+
+    def health(self):
+        with patch.object(bus, "_status", (0.0, "")):
+            began = time.monotonic()
+            reply = main.health()
+            self.assertLess(time.monotonic() - began, 5)  # what Fly allows
+        why = json.loads(reply.body)["storage_problem"] if hasattr(reply, "body") else reply["storage_problem"]
+        return getattr(reply, "status_code", 200), why
+
+    def test_start_check_names_what_changed_and_recovers(self):
+        renamed = {"tasks": "available_at", "events": "detail", "kv_state": "value"}
+        with self.cloud():
+            self.assertEqual(self.health(), (200, None))
+            for table, column in renamed.items():
+                with self.subTest(table=table):
+                    self.conn.execute(f"alter table {table} rename column {column} to old_name")
+                    status, why = self.health()
+                    self.assertEqual(status, 503)
+                    self.assertIn(f"{table}.{column}", why)
+                    self.conn.execute(f"alter table {table} rename column old_name to {column}")
+                    self.assertEqual(self.health(), (200, None))
+            self.conn.execute("alter table kv_state rename to kv_old")
+            self.assertEqual(self.health()[0], 503)
+            self.conn.execute("alter table kv_old rename to kv_state")
+            self.assertEqual(self.health(), (200, None))
+            self.assertTrue(self.send("Check Wake County."))
+
+    def test_start_check_refuses_a_read_only_database(self):
+        with self.cloud(options="-cdefault_transaction_read_only=on"):
+            status, why = self.health()
+            self.assertEqual(status, 503)
+            self.assertIn("read-only", why)
+        with self.cloud():
+            self.assertEqual(self.health(), (200, None))
+            self.assertTrue(self.send("Check Wake County."))
+
+    def worker_role(self):
+        role = "replay_role_" + uuid.uuid4().hex
+        self.conn.execute(f"create role {role}")
+        self.addCleanup(self.conn.execute, f"drop role {role}")
+        self.addCleanup(self.conn.execute, f"drop owned by {role}")
+        return role, self.conn.execute("select current_schema()").fetchone()[0]
+
+    def counts(self):
+        rows = [self.conn.execute(f"select count(*) from {table}").fetchone()[0] for table in ("tasks", "events", "kv_state")]
+        return rows, self.conn.execute("select last_value, is_called from events_id_seq").fetchone()
+
+    def guide_sql(self, role, schema):
+        """The SQL we tell people to run, by its first words, for this test's user and schema."""
+        guide = (ROOT / "guides" / "HOW_TO_DEPLOY_TO_THE_CLOUD.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"```sql\n(.*?)```", guide, re.S)
+        self.assertEqual(len(blocks), 4)
+        return {next(k for k in ("begin", "select is_identity", "grant usage on sequence", "select rolsuper") if b.startswith(k)):
+                b.replace("team_worker", role).replace("on schema public", f"on schema {schema}") for b in blocks}
+
+    def access(self, role):
+        """Everything that decides what this user can do here."""
+        return (self.conn.execute("select * from pg_policies where schemaname = current_schema() order by tablename, policyname").fetchall(),
+                self.conn.execute("select relname, relacl::text, relrowsecurity from pg_class where relnamespace = current_schema()::regnamespace "
+                                  "order by relname").fetchall(),
+                self.conn.execute("select has_schema_privilege(%s, current_schema(), 'USAGE')", (role,)).fetchone())
+
+    def works(self):
+        """A task saved and claimed as the configured user."""
+        self.assertTrue(self.send("Check Wake County."))
+        self.assertIsNotNone(self.claim())
+
+    def test_the_guides_new_user_can_work_with_only_what_it_needs(self):
+        role, schema = self.worker_role()
+        sql = self.guide_sql(role, schema)
+        with self.cloud(options=f"-crole={role}"), patch.multiple(bus, _pool=None, _pool_url=""):
+            self.addCleanup(lambda: bus._pool and bus._pool.close())
+            self.assertEqual(self.health()[0], 503)
+            self.conn.execute(sql["begin"])  # nothing granted beforehand
+            self.assertEqual(self.health(), (200, None))
+            self.works()
+            allowed = {t: "".join(verb[0] for verb in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE") if self.conn.execute(
+                "select has_table_privilege(%s, %s, %s)", (role, t, verb)).fetchone()[0]) for t in ("tasks", "events", "kv_state", "agents")}
+            self.assertEqual(allowed, {"tasks": "SIU", "events": "SI", "kv_state": "SIU", "agents": ""})
+            # An older events table numbers its rows from a separate sequence.
+            self.assertEqual(self.conn.execute(sql["select is_identity"]).fetchone(), ("YES",))
+            self.conn.execute("alter table events alter id drop identity; create sequence events_id_seq start 1000 owned by events.id; "
+                              "alter table events alter id set default nextval('events_id_seq')")
+            self.assertEqual(self.conn.execute(sql["select is_identity"]).fetchone(), ("NO",))
+            self.assertEqual(self.health()[0], 503)
+            self.conn.execute(sql["grant usage on sequence"])
+            self.assertEqual(self.health(), (200, None))
+            self.assertTrue(self.send("Check Durham County."))
+            bus._pool.close()
+
+    def test_the_guide_never_widens_a_user_that_already_has_access(self):
+        from psycopg.errors import RaiseException
+
+        grants = "grant select, insert, update on tasks, events, kv_state to {role}"
+        cases = {  # what someone set up before, and what the health check says about it
+            "conditional": ([grants, "create policy mine on tasks to {role} using (target_agent = 'roma') with check (target_agent = 'roma')"], 503),
+            "same name": ([grants, "create policy {role} on tasks to {role} using (target_agent = 'roma')"], 503),
+            "through a group": ([grants, "create policy mine on tasks to {group} using (target_agent = 'roma')"], 503),
+            "restrictive for everyone": (["create policy keep on tasks as restrictive for insert to public with check (false)"], 503),
+            "permission only": (["grant select (id) on tasks to {role}"], 503),
+            "plain, no permission": (["create policy mine on {table} to {role} using (true) with check (true)"], 503),
+        }
+        for name, (setup, status) in cases.items():
+            with self.subTest(name=name):
+                role, schema = self.worker_role()
+                group, _ = self.worker_role()
+                self.conn.execute(f"grant {group} to {role}")
+                self.conn.execute(f"grant usage on schema {schema} to {role}")
+                for statement in setup:
+                    for table in ("tasks", "events", "kv_state") if "{table}" in statement else ("",):
+                        self.conn.execute(statement.format(role=role, group=group, table=table))
+                sql, before, counted = self.guide_sql(role, schema), self.access(role), self.counts()
+                with self.assertRaisesRegex(RaiseException, "Nothing was changed"):
+                    self.conn.execute(sql["begin"])
+                self.conn.execute("rollback")
+                review = [self.conn.execute(q).fetchall() for q in sql["select rolsuper"].split(";") if q.strip()]
+                self.assertEqual(review[0], [(False,)])
+                self.assertEqual(len(review[1]), 3)
+                self.assertEqual(bool(review[4]), name != "permission only")
+                self.assertEqual((self.access(role), self.counts()), (before, counted))
+                with self.cloud(options=f"-crole={role}"):
+                    self.assertEqual(self.health()[0], status)
+                    if name == "plain, no permission":  # the one case the guide completes: add just what's missing
+                        self.conn.execute(f"grant select, insert, update on tasks, kv_state to {role}")
+                        self.conn.execute(f"grant select, insert on events to {role}")
+                        self.assertEqual(self.health(), (200, None))
+                self.conn.execute(f"drop owned by {role}, {group}")
+                self.conn.execute("drop policy if exists keep on tasks")
+
+    def test_the_guide_refuses_a_user_with_any_other_permission(self):
+        """Its policies would turn a leftover right, such as DELETE, into every row."""
+        from psycopg.errors import RaiseException
+
+        owner, = self.conn.execute("select current_user").fetchone()
+        self.addCleanup(self.conn.execute, f"alter table tasks owner to {owner}")
+        cases = {
+            "delete": "grant delete on tasks to {role}",
+            "delete through a group": "grant delete on tasks to {group}; grant {group} to {role}",
+            "delete through a group's group": "grant delete on kv_state to {outer}; grant {outer} to {group}; grant {group} to {role}",
+            "delete through a group it has to switch to": "alter role {role} noinherit; grant delete on events to {group}; grant {group} to {role}",
+            "delete for everyone": "grant delete on tasks to public",
+            "truncate": "grant truncate on kv_state to {role}",
+            "trigger": "grant trigger on events to {role}",
+            "references": "grant references on tasks to {role}",
+            "references on one column": "grant references (id) on events to {role}",
+            "one column through a group": "grant references (key) on kv_state to {group}; grant {group} to {role}",
+            "the owner's group": "alter table tasks owner to {group}; grant {group} to {role}",
+        }
+        if self.conn.info.server_version >= 170000:
+            cases["maintain"] = "grant maintain on tasks to {role}"
+            cases["maintain through the built-in group"] = "grant pg_maintain to {role}"
+        self.assertTrue(self.send("Check Wake County."))
+        for name, setup in cases.items():
+            with self.subTest(name=name):
+                outer, group, (role, schema) = self.worker_role()[0], self.worker_role()[0], self.worker_role()
+                self.conn.execute(setup.format(role=role, group=group, outer=outer))
+                sql, before, counted = self.guide_sql(role, schema), self.access(role), self.counts()
+                try:
+                    with self.assertRaisesRegex(RaiseException, "Nothing was changed"):
+                        self.conn.execute(sql["begin"])
+                    self.conn.execute("rollback")
+                    self.assertEqual((self.access(role), self.counts()), (before, counted))
+                    review = [self.conn.execute(q).fetchall() for q in sql["select rolsuper"].split(";") if q.strip()]
+                    built_in = "built-in" in name  # shown as a group it belongs to, not as a right on the table
+                    self.assertTrue(("pg_maintain",) in review[3] if built_in else review[2], "the read-only review doesn't show it")
+                finally:
+                    self.conn.execute(f"alter table tasks owner to {owner}; revoke all on tasks, events, kv_state from public")
+
+    def test_the_guides_policies_cover_only_what_the_team_does(self):
+        role, schema = self.worker_role()
+        self.conn.execute(self.guide_sql(role, schema)["begin"])
+        policies = self.conn.execute("select tablename, array_agg(cmd order by cmd) from pg_policies where schemaname = current_schema() "
+                                     "group by tablename").fetchall()
+        self.assertEqual(dict(policies), {"tasks": ["INSERT", "SELECT", "UPDATE"], "events": ["INSERT", "SELECT"],
+                                          "kv_state": ["INSERT", "SELECT", "UPDATE"]})
+        self.assertTrue(self.send("Check Wake County."))
+        self.conn.execute(f"grant delete on tasks to {role}")  # someone adds it later: still no rows
+        with self.conn.transaction():
+            self.conn.execute(f"set local role {role}")
+            self.assertEqual(self.conn.execute("delete from tasks").rowcount, 0)
+
+    def test_start_check_refuses_row_policies_that_would_reject_the_work(self):
+        from psycopg.errors import InsufficientPrivilege
+
+        role, schema = self.worker_role()
+        self.conn.execute(self.guide_sql(role, schema)["begin"])
+        blocked, unsure = "stop this user", "can't test"
+        cases = (  # policy change, the undo, what the check says, whether a save is really refused
+            (f"alter policy {role}_add on tasks with check (false)", f"alter policy {role}_add on tasks with check (true)", blocked, True),
+            (f"create policy extra on tasks as restrictive to {role} using (true) with check (false)", "drop policy extra on tasks", blocked, True),
+            ("create policy extra on tasks as restrictive for insert to public with check (false)", "drop policy extra on tasks", blocked, True),
+            (f"alter policy {role}_add on tasks with check (hop < 0)", f"alter policy {role}_add on tasks with check (true)", unsure, True),
+            (f"alter policy {role}_add on tasks with check (hop >= 0)", f"alter policy {role}_add on tasks with check (true)", unsure, False),
+            (f"alter policy {role}_change on tasks with check (false)", f"alter policy {role}_change on tasks with check (true)", blocked, None),
+            (f"alter policy {role}_read on tasks using (false)", f"alter policy {role}_read on tasks using (true)", blocked, None),
+            ("create policy extra on kv_state as restrictive for update to public using (false)", "drop policy extra on kv_state", blocked, None),
+            ("create policy extra on events as restrictive for insert to public with check (kind <> 'x')", "drop policy extra on events", unsure, None),
+        )
+        with self.cloud(options=f"-crole={role}"), patch.multiple(bus, _pool=None, _pool_url=""):
+            try:
+                self.assertEqual(self.health(), (200, None))
+                self.assertTrue(bus.enqueue("atlas", "demo", {}, "chat"))
+                for change, undo, says, refused in cases:
+                    with self.subTest(change=change.replace(role, "worker")):
+                        self.conn.execute(change)
+                        before = self.counts()
+                        status, why = self.health()
+                        self.assertEqual(status, 503)
+                        self.assertIn(says, why)
+                        self.assertNotIn(role, why)
+                        for process in ("worker", "chat"):
+                            with (patch.object(bus.time, "sleep", side_effect=InterruptedError), redirect_stdout(io.StringIO()) as log,
+                                  self.assertRaises(InterruptedError)):
+                                bus.wait_until_ready(process)
+                            self.assertIn(why, log.getvalue())
+                        self.assertEqual(self.counts(), before)  # the check wrote nothing
+                        if refused:
+                            with self.assertRaises(InsufficientPrivilege):
+                                bus.enqueue("atlas", "demo", {}, "chat")
+                        elif refused is False:
+                            self.assertTrue(bus.enqueue("atlas", "demo", {}, "chat"))
+                        self.conn.execute(undo)
+                        self.assertEqual(self.health(), (200, None))
+                        self.assertTrue(bus.enqueue("atlas", "demo", {}, "chat"))
+                # Separate unconditional policies add up, and an extra condition can't take away what one allows.
+                for verb in ("read", "add", "change"):
+                    self.conn.execute(f"drop policy {role}_{verb} on tasks")
+                for number, rule in enumerate(("for select to {} using (true)", "for insert to {} with check (true)", "for update to {} using (true)",
+                                               "for select to {} using (hop < 0)")):
+                    self.assertEqual(self.health()[0], 503 if number < 3 else 200)
+                    self.conn.execute(f"create policy team{number} on tasks " + rule.format(role))
+                self.assertEqual(self.health(), (200, None))
+                self.assertTrue(bus.enqueue("atlas", "demo", {}, "chat"))
+                # A role that skips row security needs no policy at all.
+                for verb in ("read", "add", "change"):
+                    self.conn.execute(f"drop policy {role}_{verb} on kv_state")
+                self.assertEqual(self.health()[0], 503)
+                self.conn.execute(f"alter role {role} bypassrls")
+                self.assertEqual(self.health(), (200, None))
+            finally:
+                if bus._pool:
+                    bus._pool.close()
+
+    def test_start_check_uses_the_running_roles_own_permissions(self):
+        role, schema = self.worker_role()
+        with self.cloud(options=f"-crole={role}"):
+            self.assertEqual(self.health()[0], 503)  # nothing granted
+            self.conn.execute(f"grant usage on schema {schema} to {role}")
+            self.conn.execute(f"grant select on all tables in schema {schema} to {role}")
+            self.assertEqual(self.health()[0], 503)  # can read, can't write
+            self.conn.execute(f"grant insert, update, delete on all tables in schema {schema} to {role}")
+            status, why = self.health()  # row security is on, and no policy lets this role in
+            self.assertEqual(status, 503)
+            self.assertNotIn(role, why)
+            for table in ("agents", "tasks", "events", "kv_state"):
+                self.conn.execute(f"create policy replay on {table} to {role} using (true) with check (true)")
+            self.assertEqual(self.health(), (200, None))
+            with patch.multiple(bus, _pool=None, _pool_url=""):  # the same role can really do the work
+                try:
+                    self.assertTrue(self.send("Check Wake County."))
+                    self.assertIsNotNone(self.claim())
+                finally:
+                    if bus._pool:
+                        bus._pool.close()
+
+    def test_start_check_changes_nothing(self):
+        self.send("Check Wake County.")
+        before = self.counts()
+        with self.cloud():
+            for _ in range(3):
+                self.assertEqual(self.health(), (200, None))
+        self.assertEqual(self.counts(), before)
+
+    def test_start_check_answers_in_time_when_a_table_is_locked(self):
+        for table in ("tasks", "events", "kv_state"):
+            with self.subTest(table=table), self.cloud():
+                with self.conn.transaction():
+                    self.conn.execute(f"lock table {table} in access exclusive mode")
+                    self.assertEqual(self.health()[0], 503)
+                self.assertEqual(self.health(), (200, None))
+
+    def test_start_check_gives_up_on_a_frozen_connection_and_recovers(self):
+        from psycopg.conninfo import conninfo_to_dict
+
+        port = int(conninfo_to_dict(config.DATABASE_URL).get("port", 5432))
+        frozen, sockets = threading.Event(), []
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(lambda: [s.close() for s in (server, *sockets)])
+
+        def pump(source, target, answers):
+            with suppress(OSError):
+                while data := source.recv(65536):
+                    if answers and frozen.is_set() and data[:1] not in (b"R", b"N"):
+                        return  # signed in, then silence
+                    target.sendall(data)
+
+        def serve():
+            with suppress(OSError):
+                while True:
+                    near, far = server.accept()[0], socket.create_connection(("127.0.0.1", port))
+                    sockets.extend((near, far))
+                    for args in ((near, far, False), (far, near, True)):
+                        threading.Thread(target=pump, args=args, daemon=True).start()
+
+        threading.Thread(target=serve, daemon=True).start()
+        with self.cloud(port=server.getsockname()[1]):
+            self.assertEqual(self.health(), (200, None))
+            frozen.set()
+            for _ in range(2):
+                self.assertEqual(self.health()[0], 503)
+            bus._check.join(5)
+            self.assertFalse(bus._check.is_alive())
+            frozen.clear()
+            self.assertEqual(self.health(), (200, None))
 
     def test_private_queue_claim_respects_available_at(self):
         pending, = self.send("Check Wake County.", delay=60)

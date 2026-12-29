@@ -31,7 +31,7 @@ def load_env() -> None:
 
 
 def _key() -> str:
-    key = (os.environ.get("DATASIFT_API_KEY") or os.environ.get("REISIFT_API_KEY") or "").strip()
+    key = (os.environ.get("DATASIFT_API_KEY") or "").strip()
     if not key:
         raise RuntimeError("DATASIFT_API_KEY is not set.")
     return key
