@@ -82,12 +82,24 @@ class Quotes(unittest.TestCase):
 
     def test_a_request_in_quotation_marks_is_an_example(self):
         run = re.compile(r"\bunderwrit\w*")
+
+        def name(before, inside, after):
+            return not run.search(inside.casefold()) or run.fullmatch(inside) is not None
+
         for text, asks in (
             ('He wrote "Underwrite 12 Oak St"', False), ("It says “underwrite 12 Oak St”", False), ("Try `underwrite 12 Oak St`", False),
             ('Underwrite "12 Oak St"', True), ('Run "underwrite" on 12 Oak St', True), ("Underwrite 12 Oak St", True),
+            ("He wrote 'Underwrite 12 Oak St'", False), ("It says ‘underwrite 12 Oak St’", False), ("It says 'don't underwrite 12 Oak St'", False),
+            ("It says «underwrite 12 Oak St»", False), ('It says “underwrite 12 Oak St', False), ('It says "Quick note.\nUnderwrite 12 Oak St"', False),
+            ("It's the sellers' house, underwrite 12 O'Brien St. That's all", True), ('Lot is 12" off. Underwrite 12 Oak St, 6" pipe', True),
+            ("A '90s house. Underwrite 12 Oak St", True), ("Underwrite '12 Oak St'", True),
         ):
             with self.subTest(text):
-                self.assertEqual(bool(run.search(quotes.without_examples(text, run).casefold())), asks)
+                self.assertEqual(bool(run.search(quotes.without_examples(text, name).casefold())), asks)
+
+    def test_what_is_in_quotation_marks(self):
+        self.assertEqual(quotes.marked("""Say "yes", 'don't post' or ‘Bob’s’ and `x`. The sellers' dog isn't here"""), ["yes", "don't post", "Bob’s", "x"])
+        self.assertEqual(quotes.without_examples("Run it. Notes say 'post it'."), "Run it. Notes say  .")
 
 
 if __name__ == "__main__":
