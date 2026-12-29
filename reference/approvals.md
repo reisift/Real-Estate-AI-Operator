@@ -4,15 +4,44 @@ Every write and every paid pull needs the operator's yes. This page says what co
 
 | Action | What counts as approval | Checked in |
 |---|---|---|
-| Change a tag, list, preset, board, field, status or sequence | A yes on a later message, after the preview. The change sent has to be the one previewed | `app/jobs.py` `check_write_approval`, `clients/datasift_account.py` `_write` |
-| Delete, or anything that can't be undone | The confirm code from its own preview, on a later message | `Account.run` |
+| Change a tag, list, preset, board, field, status or sequence | A yes to the exact question we posted (below), or a yes that names the previewed change. Anything else in the message ("but make it $150,000") saves nothing and needs a new preview and a new yes. The change sent has to be the one previewed | `app/jobs.py` `ask_approval`, `check_write_approval`, `clients/datasift_account.py` `_write` |
+| Delete, or anything that can't be undone | The confirm code from its own preview, on a later message. A code approves its own change and nothing else, and one in a pasted quote doesn't count | `app/jobs.py` `_whole_yes`, `Account.run` |
 | Paid property detail over the employee's limit | The confirm code, or the operator approving usage | `Account.detail_budget`, `Account.run` |
-| A batch | A later message that is nothing but a yes to the whole plan, or its code. Anything else in it ("just the first ten", "run it by the team") starts nothing. One message starts one plan; with two waiting, only a code picks one. A different amount is a new plan and a new yes | `app/batch.py` `_consents`, `approval_problem`, `start` |
+| A batch | A later message that is nothing but a yes to the whole plan, or its code. Anything else in it ("just the first ten", "run it by the team") starts nothing. One message starts one plan; with two waiting, only a code picks one, and the question says so. A code in a pasted quote doesn't count. A yes under a quote of a different amount or plan starts nothing, and the app asks about the current one. A different amount is a new plan and a new yes. The app writes the question from the saved plan (what, where, how many, the usage, the time and the code), and only that question counts, once all of it is posted. A plain yes has to be typed as the next thing said after it, by Discord or Slack's own order. After anything else is said there, it takes the code, a Discord reply to the question, or asking again. A yes that starts a job never also saves an account change | `app/batch.py` `ask`, `_consents`, `_quote_problem`, `approval_problem`, `start`, and `app/runner.py` `_permission` |
 | Turn a sequence on | Its own preview and yes. A new one is always saved off | `clients/datasift_account.py` |
 | Comps or rehab note on a record | The operator asking for that post, for that address, in the same message | `app/jobs.py` `approvals` |
 | **Underwrite, buyer list, market analysis** | **The request itself** (below) | `app/jobs.py` `direct_grants` |
 | Anything on a schedule | Nothing does. Scheduled runs can't write or spend | `app/runner.py` |
 | A teammate's request or handoff | Nothing does. It carries no permission | `app/jobs.py` `scoped_args`, `direct_grants` |
+
+## A yes to an account change
+
+**The question decides what a yes means.** After a preview, the agent calls `ask_approval` with the changes to ask about. The app writes the question from those exact changes and puts it last in the message: "Create the Alpha tag in DataSift?" Then "yes", "yea do that" or "go for it" approves those changes and no others. A question the agent types itself isn't an approval question, so a yes to it saves nothing. Neither does a tool call, a handoff or an agent saying "they approved it".
+
+**It counts only once it's posted.** The question opens when the whole message has gone out. A post that's waiting, failed or cut off opens nothing, and a preview that never arrived has to be previewed again.
+
+**It gets one answer, from the person who was asked.** Their next message closes it, whatever it says. So does another answer posted after it, a newer preview, or a cancel. After a scheduled report in the same room or thread, a plain yes is taken as being about the report. The app asks again, and a Discord reply to the question or a yes that names the change still works. In a call the question is also posted in text, and the yes has to be typed.
+
+**It can't reach a change they weren't talking about.** This covers a plain yes, a name and a code.
+
+- **Late:** Discord and Slack number messages in order. A reply numbered before the preview or question approves nothing, even if it reaches us later. A long message counts from its last part, even when they reply to the first.
+- **Replying to a message:** the reply is about the changes in that message. If one it asked about was replaced or canceled, nothing is saved, and the app asks about what's waiting now. "Yes, create the tag" on an old Alpha preview never creates the newer Delta tag. If the change is still waiting, the old question still works.
+- **The newer question stays open.** An old reply doesn't use it up, and a good reply that's already in the queue still counts.
+
+**A choice isn't a yes/no question.** "Do you mean the Alpha tag, the Alpha list, or both?" needs a full yes with a name, like "Yes, save the Alpha tag." A plain "yes" saves nothing. "The tag" saves nothing either: the agent asks "Create just the Alpha tag in DataSift?", and a plain yes answers that. "Yes, save both." works when those two are all that's waiting.
+
+**They can also name it.** "Yes, create the Alpha tag." approves that one with no question open, once its preview was posted. What they say has to match the preview:
+
+- **Type:** "the tag Bravo" saves nothing when Bravo is a list, and one mismatch holds the whole reply.
+- **Action and direction:** with a rename from Warm Leads to Hot Leads waiting, "create it" and "rename Hot Leads to Warm Leads" save nothing.
+- **Number:** "both" with three waiting saves nothing.
+- **Name:** with a tag Alpha and a list Alpha waiting, "save Alpha" saves nothing, not even other things named with it.
+
+**What they quote isn't what they say.** A line starting with `>`, everything after `>>>`, and a code block are someone repeating words. So is a yes that's all in single backticks. None of those can supply a yes, a name or a code. Their own words around the quote still count: "Yea do that." under a quoted question answers it, and goes to whoever asked. A quote can't move that yes to something else, though. Under a question that was replaced, one that fits an older change too, or only part of what we asked, nothing is saved and the app asks about what's waiting now. A "no" after `>>>` or in a code block still holds the save, because it may be theirs. The one place that reads this is `app/quotes.py`; new approval code should use it too.
+
+**A code belongs to one change.** With a delete and a new list waiting, "Yes, code 4f2a1c" deletes and doesn't create the list. "Yes, create the list, code 4f2a1c" saves nothing, because the code is for the other one. "Yes, save both" without the code also saves nothing, not even the list. "Yes, save both, code 4f2a1c" does both.
+
+The reply is read once, before the first write, and every write on that turn gets that answer. When a reply isn't clear, nothing is saved, the preview keeps waiting, and the app posts the question that's still open.
 
 ## The one that's different: underwrite
 

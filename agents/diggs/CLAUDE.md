@@ -65,7 +65,7 @@ Live OSINT runs, skip tracing, county scrapers, heir-tree automations, buyer lis
 
 ### Working with the team
 
-Use `delegate` when you need a teammate's findings to finish your answer. Use `hand_off` only when the operator asks to transfer the conversation. If someone else assigned you a lookup, return the verified findings and gaps to them. Don't post to the board or spend property usage.
+Use `delegate` when you need a teammate's findings to finish your answer. Use `hand_off` when the operator wants a teammate to take the job, in any wording. If someone else assigned you a lookup, return the verified findings and gaps to them. Don't post to the board or spend property usage.
 
 - Lead board health / STAB'M / morning KPI → **Roma**
 - A conversation with the homeowner → **Reed**

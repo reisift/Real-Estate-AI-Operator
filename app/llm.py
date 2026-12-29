@@ -42,15 +42,28 @@ CACHE_BREAK = "\n\n<!-- cache-break -->\n\n"
 _MAX_CACHE_BREAKS = 4
 
 
-def _system_blocks(system: str) -> str | list[dict]:
+def _system_blocks(system: str, breaks: int = _MAX_CACHE_BREAKS) -> str | list[dict]:
     parts = [part.strip() for part in (system or "").split(CACHE_BREAK)]
     parts = [part for part in parts if part]
     if not parts:
         return system
     blocks: list[dict] = [{"type": "text", "text": part} for part in parts]
-    for block in blocks[-_MAX_CACHE_BREAKS:]:
+    for block in blocks[-breaks:]:
         block["cache_control"] = {"type": "ephemeral"}
     return blocks
+
+
+def _cache_history(history: list[dict]) -> list[dict]:
+    """Mark the newest turn, so the next tool round reads everything before it at the cache price.
+    Without this, each round pays full price again for every result already in the conversation."""
+    if not history or history[-1]["role"] != "user":
+        return history
+    content = history[-1]["content"]
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else list(content)
+    if not blocks or blocks[-1].get("type") not in ("text", "tool_result") or blocks[-1].get("text") == "":
+        return history
+    blocks[-1] = {**blocks[-1], "cache_control": {"type": "ephemeral"}}
+    return [*history[:-1], {**history[-1], "content": blocks}]
 
 
 class LLMError(RuntimeError):
@@ -265,9 +278,13 @@ def _anthropic_body(model, system, messages, tools, tool_choice, max_tokens, *, 
         if message["role"] == "assistant" and isinstance(content, list):
             message = {**message, "content": [b for b in content if b.get("type") != "openrouter_reasoning"]}
         history.append(message)
+    # Only a turn that can call another tool has a next round to save on.
+    more = bool(tools) and (tool_choice or {}).get("type") != "none"
+    if more:
+        history = _cache_history(history)
     body: dict = {
         "model": model,
-        "system": _system_blocks(system),
+        "system": _system_blocks(system, _MAX_CACHE_BREAKS - more),
         "messages": history,
         # Thinking shares the output limit. Sonnet 5.5 rejects a separate budget_tokens.
         "max_tokens": min(128_000, max_tokens + (512 if voice else 4096)),

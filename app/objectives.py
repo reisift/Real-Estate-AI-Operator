@@ -47,6 +47,13 @@ _HELPER = re.compile(r"\b(?:(?<!i )(?<!we )have|ask|get|delegate to)\s+@?("
                      + "|".join(map(re.escape, config.DISCORD_AGENTS)) + r")\b", re.I)
 
 
+_ONE_ADDRESS = re.compile(
+    r"\b\d{1,6}[a-z]?\s+(?:(?!(?:the|from|on|in|of|my|our|your|and|to|by|that|with|for|cards?|leads?|zips?)\b)"
+    r"[\w'’.-]+\s+){1,4}?(?:st|street|rd|road|ave|avenue|dr|drive|ln|lane|ct|court|cir|circle|"
+    r"blvd|boulevard|way|pl|place|ter|terrace|trl|trail|pkwy|parkway|hwy|highway|loop|run|cv|cove|pt|point)\b", re.I,
+)
+
+
 def clear_request(text: str, teammate="") -> bool:
     """Only a positive request. A later aside ('and I'm curious …') doesn't undo it."""
     if held(text):
@@ -69,6 +76,12 @@ def clear_request(text: str, teammate="") -> bool:
     return not re.search(r"\b(?:thinking|curious|wondering|what do you think|tell me about)\b", prefix, re.I) or bool(
         re.search(r"\b(?:can you|please|i want you to|i need you to)\s*$", prefix, re.I)
     )
+
+
+def open_goal(text: str) -> dict:
+    """A teammate's handoff note is context. Its wording never becomes required reads or a set answer."""
+    return {"objective": text, "required_data": [], "operations": [], "status": "open",
+            "completion_criteria": "Resolve the request from verified findings. State any gaps."}
 
 
 def held(text):
@@ -109,8 +122,9 @@ def _geography(text):
 
 def contract(text: str, *, expected="", private=False) -> dict:
     """Start with the operator's words and high-confidence coverage constraints, not a script of API calls."""
-    goal = {"objective": text, "required_data": [], "operations": [], "status": "open",
-            "completion_criteria": expected or "Resolve the request from verified findings. State any gaps."}
+    goal = open_goal(text)
+    if expected:
+        goal["completion_criteria"] = expected
     words = f"{text} {expected}".casefold()
     if not private and not clear_request(text):
         return goal
@@ -119,8 +133,10 @@ def contract(text: str, *, expected="", private=False) -> dict:
         r"\b(?:records? page|filter(?:ing)? (?:the |my |our )?records|records filters?)\b",
         words,
     )
+    # "Audit 12 Main St, board and record" is about that property, not every card on the board.
+    one_record = _ONE_ADDRESS.search(text) and not re.search(r"\b(?:every|each|all|whole|entire|across)\b", words)
     board = ((re.search(r"\bboard\b", words) or every_phase) and "message board" not in words
-             and not records_filter
+             and not records_filter and not one_record
              and re.search(r"\b(?:address(?:es)?|cards?|properties|leads?|records?|zip codes?|entire|whole)\b", words)
              and (every_phase or re.search(r"\b(?:whole|entire|across|underneath)\b", words)
                   or not re.search(r"\b(?:column|phase|hot|cold|warm)\b", words)))
@@ -781,8 +797,12 @@ class Assignment:
         elif base and base["source"] == "board" and not calc.get("group_by"):
             count = calc.get("selected", len(rows))
             cards = base["coverage"]["fetched"]
-            text = (f"I checked {cards} cards across {base['scope']['phases']} phases of {base['scope']['board']}. "
-                    f"I found {count} matching unique properties.")
+            checked = f"I checked {cards} cards across {base['scope']['phases']} phases of {base['scope']['board']}."
+            if calc or self.goal.get("summary_only") or self.goal.get("include_rows"):
+                text = f"{checked} I found {count} matching unique properties."
+            elif self.goal.get("base") == "board" and f"{cards} cards" not in text:
+                # An audit or a judgement of the board keeps what the agent wrote. This is its coverage.
+                text = f"{text.rstrip()} {checked}"
             if metrics:
                 text += f" {metrics[0].upper()}{metrics[1:]}."
         elif calc:

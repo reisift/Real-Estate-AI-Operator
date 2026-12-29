@@ -371,6 +371,10 @@ class Access(unittest.TestCase):
             # Same turn cannot commit; unrelated reply or changed args cannot commit.
             self.assertTrue(jobs.check_write_approval(p1, "yes", "account_tags", {"action": "create", "title": "T1", "commit": True}))
             p2 = {"operator_id": "op", "conversation_id": "c1", "task_id": "t2", "text": "yes, create them"}
+            # A yes with no question behind it is not a yes to these.
+            for title, action in (("F1", "create-folder"), ("T1", "create")):
+                self.assertTrue(jobs.check_write_approval(p2, "yes, create them", "account_tags", {"action": action, "title": title, "commit": True}))
+            p2.update(task_id="t2b", answering=asked(p1))
             self.assertTrue(jobs.check_write_approval(p2, "what time is it", "account_tags", {"action": "create", "title": "T1", "commit": True}))
             self.assertTrue(jobs.check_write_approval(p2, "yes", "account_tags", {"action": "create", "title": "T2", "commit": True}))
             # Later turn affirmative approves both unchanged items, then consuming blocks reuse.
@@ -385,6 +389,15 @@ class Access(unittest.TestCase):
             self.assertEqual(jobs.reserve_write(p3, "account_tags", t1), {
                 "status": "done", "out": '{"ok":true}', "is_error": False,
                 "op": jobs.reserve_write(p3, "account_tags", t1)["op"]})
+
+
+def asked(payload):
+    """These tests record a preview with no turn behind it. This is the message that turn would have posted."""
+    from app import state
+    items = state.get(jobs._preview_scope(payload))
+    state.put(jobs._preview_scope(payload), [{**i, "shown": True} for i in items])
+    jobs.ask_approval(payload)
+    return {**jobs.question_for(payload), "agent": ""}
 
 
 class WriteApprovalGate(unittest.TestCase):
@@ -421,9 +434,10 @@ class WriteApprovalGate(unittest.TestCase):
             args = {"action": "create-folder", "title": title}
             out, _ = skills.run_tool(self.tags, args)
             jobs.record_preview(self._payload(turn, "preview"), "account_tags", args, out)
+        self.question = asked(self._payload(turn, "preview"))
 
     def commit(self, turn, heard, title):
-        payload = self._payload(turn, heard)
+        payload = {**self._payload(turn, heard), "answering": self.question}
         args = {"action": "create-folder", "title": title, "commit": True}
         denied = runner._permission(self.tags, dict(args), payload, heard, "")
         if denied:
@@ -713,11 +727,12 @@ class FrozenApproval(unittest.TestCase):
         out, is_error = skills.run_tool(tool, dict(args))
         self.assertFalse(is_error, out)
         jobs.record_preview(self.payload(turn, "preview"), tool.name, dict(args), out)
+        self.question = asked(self.payload(turn, "preview"))
         return json.loads(out)
 
     def commit(self, tool, turn, heard, **args):
         args = {**args, "commit": True}
-        payload = self.payload(turn, heard)
+        payload = {**self.payload(turn, heard), "answering": self.question}
         denied = runner._permission(tool, dict(args), payload, heard, "")
         if denied:
             return denied
@@ -743,8 +758,11 @@ class FrozenApproval(unittest.TestCase):
         self.assertIn("no longer matches", out)
         self.assertIn(TAG_B, out)  # the new preview is shown instead
         self.assertEqual(self.fake.writes, [])
-        # The old approval is gone; the operator approves the new preview on a later turn.
+        # The old approval is gone; the operator approves the new preview on a later turn, once we've asked about it.
         self.assertIsInstance(self.commit(self.tags, "t2", "yes", **self.RENAME), str)
+        self.assertIsInstance(self.commit(self.tags, "t2b", "yes, rename it", **self.RENAME), str)
+        self.question = asked(self.payload("t2", "yes"))
+        self.assertEqual(self.question["ops"], [json.loads(out)["approval_id"]])
         out, is_error = self.commit(self.tags, "t3", "yes, rename it", **self.RENAME)
         self.assertFalse(is_error, out)
         self.assertEqual(self.fake.writes, [("PATCH", f"/api/internal/tag/{TAG_B}/", {"title": "Hot Leads 2026"})])

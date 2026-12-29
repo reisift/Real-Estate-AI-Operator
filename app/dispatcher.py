@@ -15,7 +15,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from . import bus, chat, config, llm, rooms, scheduler, timings, work
+from . import batch, bus, chat, config, conversation, jobs, llm, objectives, rooms, scheduler, timings, work
 from .registry import Agent, load_agents
 from .runner import run_agent
 
@@ -96,7 +96,8 @@ def _post(agent: str, task: dict, text: str, reply_to: str | None, nonce: str) -
     msg_id = chat.post_message(channel, text, agent=agent, reply_to=reply_to, nonce=nonce)
     if msg_id:
         return msg_id
-    relay = (task.get("payload") or {}).get("handed_off_by")
+    data = task.get("payload") or {}
+    relay = data.get("handed_off_by") or data.get("guest_of")
     if relay and relay != agent:
         return chat.post_message(channel, f"**{agent.title()}:** {text}", agent=relay, reply_to=reply_to, nonce=nonce)
     return None
@@ -160,7 +161,9 @@ def _handoff(tx, row, nxt):
     data = dict(nxt.get("payload") or {})
     if nxt["task_type"] == "operator_message":
         data.update(delegated=True, assignment=True, operator_id=row["payload"].get("operator_id"),
-                    voice=rooms.transfer(tx, row, target), also_typed=row["payload"].get("also_typed", False))
+                    voice=rooms.transfer(tx, row, target), also_typed=row["payload"].get("also_typed", False),
+                    asked=conversation.operator_words(row["payload"]),
+                    objective=objectives.open_goal(data.get("text") or ""), carried=conversation.carry(tx, row))
     child = tx.insert(
         target, nxt["task_type"], data, f"agent:{row['target_agent']}",
         conversation_id=row.get("conversation_id"), thread_id=row["thread_id"],
@@ -179,8 +182,8 @@ def _voice_only(tx, row):
     # Never switch transport partway through a post or an uncertain retry.
     reply = result.get("reply") or result["text"]
     if (data.get("resume") or result.get("files") or result.get("posts") or result.get("failed")
-            or result.get("text_only") or reply.strip() != result["text"].strip() or result.get("sent")
-            or row["attempts"]):
+            or result.get("text_only") or result.get("question") or jobs.previewed(tx, row) or reply.strip() != result["text"].strip() or result.get("sent")
+            or row["attempts"] or batch.quoting(tx, row)):
         return False
     return rooms.enqueue(tx, row, reply, only_if_unmirrored=True)
 
@@ -189,6 +192,7 @@ def _finish_delivery(tx, row):
     result = row["result"]
     if result.get("handoff"):
         _handoff(tx, row, result["handoff"])
+    jobs.delivered(tx, row)
     elapsed = time.time() - (row["payload"].get("asked_at") or bus.timestamp(row["created_at"]))
     tx.event(row["id"], row["target_agent"], "delivered", {"seconds": elapsed})
     bus.finish(tx, row, result["text"] if result.get("failed") else "")
@@ -209,8 +213,10 @@ def deliver(task):
             # Queue, transfer and history commit together, even with competing workers.
             _finish_delivery(tx, row)
             return True
+        batch.settle(tx, row)
         row.update(status="sending", claimed_by=str(uuid.uuid4()), claimed_at=bus._now(), attempts=row["attempts"] + 1)
         tx.save(row)
+        jobs.close_question(tx, row)
     result = row["result"]
     last = result.get("last_post")
     try:
@@ -244,6 +250,10 @@ def deliver(task):
                 if not bus.owns(current, row, ("sending",)):
                     return False
                 current["result"].update(sent=index + 1, last_post=last)
+                if index < len(pieces):  # Someone can reply to any part of a long answer.
+                    current["result"].setdefault("post_ids", []).append(str(last))
+                    batch.posted(tx, current, last)
+                    jobs.posted(tx, current, last)
                 current["claimed_at"] = bus._now()
                 tx.save(current)
     except Exception as exc:
@@ -263,6 +273,7 @@ def deliver(task):
             return False
         spoken = work.SPOKEN_FAILURE if result.get("text_only") else result.get("reply") or result["text"]
         rooms.enqueue(tx, current, spoken)
+        batch.delivered(tx, current)
         _finish_delivery(tx, current)
     return True
 

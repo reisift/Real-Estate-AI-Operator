@@ -82,6 +82,8 @@ Typed questions still get written answers. Reports, files and completed backgrou
 
 ### During the conversation
 
+- If a bot joins and stays silent, check the mic summary after it leaves. A loudest level below the threshold means the listener never started. The default minimum is 275, adjustable with `VOICE_RMS_THRESHOLD` before starting the gateway. Higher values reject more background sound and can miss quiet voices.
+- If your speakers feed the reply back into your microphone, try headphones. Bots in one gateway compare incoming audio with up to 0.8 seconds of recent output in the same room. The comparison is in memory only. It can miss distorted echoes or sound coming from another device.
 - One bot listens for the room, tracking each human separately. One speaks at a time. A breath doesn't trigger a filler response. The listener waits about 1.15 seconds of quiet to finalize speech; an unfinished phrase can carry into the next turn.
 - Speak to interrupt. “Wait, which dates?” gets the answer first. If you repeat “How far back are you looking?” before the answer, it stays one question. A slow answer can get a brief acknowledgment. “Say that again” repeats an answer without a new lookup. “Run it again” requests another run; charges and writes aren't replayed automatically.
 - “Atlas, stop talking” silences Atlas. “Everyone stop” quiets the room. **Stopping speech doesn't cancel work.** Someone else speaking doesn't inherit your private text thread.
