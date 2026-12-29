@@ -928,6 +928,86 @@ class ApprovalQuestions(unittest.TestCase):
                 self.replaced(direct)
                 self.wrote(self.reply("> Create the Alpha tag in DataSift?\nYes, create the Alpha tag.", TAG, DELTA, uid=self.at(800)))
 
+    # ── H18: a quote of another question can't move a yes to this one ─────────
+    def test_a_yes_under_a_replaced_question_asks_about_the_new_one(self):
+        old = "Create the Alpha tag in DataSift?"
+        for source, direct in self.both_platforms():
+            for words in (
+                f"> {old}\nYea do that.", f"&gt; {old}\nYea do that.", f"```\n{old}\n```\nYes.", f"Go for it.\n> {old}", f"Yes.\n>>> {old}",
+                f"> Here's what I'd do.\n> {old}\nyup sounds good", f"> *{old}*\nYes, save it.", "> Alpha\nYes, save that one.",
+                f"> {old}\n> Create the Delta tag in DataSift?\nYes.", f"> Quinn: {old}\nYes, create the tag.", "> Create the Delta list in DataSift?\nYea do that.",
+                "> Here's what I'd do.\nYea do that.",  # Both messages said it.
+                "> Delete it?\nYes.",
+            ):
+                with self.subTest(words, source=source, direct=direct):
+                    self.replaced(direct)
+                    self.wrote(self.reply(words, DELTA, TAG, uid=self.at(800)))
+                    self.assertTrue(self.last().endswith("Create the Delta tag in DataSift?"), self.last())
+                    self.assertEqual([e["new"] for e in self.entries()], ["delta"])
+                    self.wrote(self.reply("Yea do that.", DELTA, TAG, uid=self.at(1000)), "Delta tag")
+                    self.wrote(self.reply("Yea do that.", DELTA, TAG, uid=self.at(1200)))
+
+    def test_a_yes_under_the_current_question_still_saves_once(self):
+        for source, direct in self.both_platforms():
+            for words in ("> Create the Delta tag in DataSift?\nYea do that.", "&gt; Create the Delta tag in DataSift?\nYes.", "```\nCreate the Delta tag in DataSift?\n```\nYes.",
+                          "> Here's what I'd do.\n> Create the Delta tag in DataSift?\nGo for it.", "> Create the Alpha tag in DataSift?\nYes, create the Delta tag.",
+                          "Yea do that.", "> Create it?\nYes."):
+                with self.subTest(words, source=source, direct=direct):
+                    self.replaced(direct)
+                    self.wrote(self.reply(words, DELTA, TAG, uid=self.at(800)), "Delta tag")
+                    self.wrote(self.reply(words, DELTA, TAG, uid=self.at(1000)))
+
+    def test_the_same_name_on_something_else_is_another_question(self):
+        """The name fits both, so only words that couldn't mean the quoted one pick the new one."""
+        gone, back = ("account_tags", {"action": "delete", "tag": "Old"}), ("account_lists", {"action": "create", "title": "Old"})
+        for source, direct in self.both_platforms():
+            for first, then, quoted, words, *expected in (
+                (TAG, LIST, "Create the Alpha tag in DataSift?", "Yea do that."), (TAG, LIST, "Create the Alpha tag in DataSift?", "Yes, create Alpha."),
+                (TAG, LIST, "Alpha", "Yes."), (TAG, LIST, "Create the Alpha tag in DataSift?", "Yes, create the Alpha list.", "Alpha list"),
+                (TAG, LIST, "Create the Alpha list in DataSift?", "Yes.", "Alpha list"),
+                (gone, back, "Delete the Old tag in DataSift?", "Yes."), (gone, back, "Delete the Old tag in DataSift?", "Yes, save Old."),
+            ):
+                with self.subTest(quoted, words=words, source=source, direct=direct):
+                    self.replaced(direct, first, then)
+                    self.wrote(self.reply(f"> {quoted}\n{words}", then, first, uid=self.at(800)), *expected)
+                    if not expected:
+                        self.assertIn(f"Create the {then[1]['title']} list in DataSift?", self.last())
+
+    def test_quoting_part_of_a_question_does_not_approve_the_rest(self):
+        for source, direct in self.both_platforms():
+            for words, *expected in (("> Create the Alpha tag\nYea do that.",), ("> the Bravo list in DataSift?\nYes, save them.",),
+                                     ("> Create the Alpha tag\nYes, save both.",), ("> Create the Alpha tag and the Bravo list in DataSift?\nYes.", "Alpha tag", "Bravo list"),
+                                     ("> Create the Alpha tag\nYes, create the Alpha tag.", "Alpha tag")):
+                with self.subTest(words, source=source, direct=direct):
+                    self.begin(direct)
+                    self.shown(TAG, BRAVO)
+                    text = self.last().rsplit("\n", 1)[-1]
+                    words = words.replace("Create the Alpha tag and the Bravo list in DataSift?", text)
+                    self.wrote(self.reply(words, TAG, BRAVO), *expected)
+
+    def test_asking_the_same_thing_again_is_the_same_question(self):
+        for source, direct in self.both_platforms():
+            with self.subTest(source=source, direct=direct):
+                self.replaced(direct, TAG, TAG)
+                self.wrote(self.reply("> Create the Alpha tag in DataSift?\nYea do that.", TAG, uid=self.at(800)), "Alpha tag")
+
+    def test_replying_to_the_question_settles_words_both_said(self):
+        for quote, *expected in (("Here's what I'd do.", "Delta tag"), ("Create the Alpha tag in DataSift?",)):
+            with self.subTest(quote):
+                self.replaced(True)
+                self.wrote(self.reply(f"> {quote}\nYea do that.", DELTA, TAG, uid=self.at(800), reply_ref=self.at(700)), *expected)
+
+    def test_the_right_question_is_asked_even_when_the_agent_tries_nothing(self):
+        for source, direct in self.both_platforms():
+            for words, asks in (("> Create the Alpha tag in DataSift?\nYea do that.", True), ("> Create the Alpha tag in DataSift?\nWhat's a tag for?", False),
+                                ("> Create the Alpha tag in DataSift?\nNo, hold off.", False)):
+                with self.subTest(words, source=source, direct=direct):
+                    self.replaced(direct)
+                    self.send(words, channel=self.channel, room=self.room, uid=self.at(800))
+                    self.quinn("Okay.")
+                    self.assertEqual(self.sent, [])
+                    self.assertEqual(self.last().endswith("Create the Delta tag in DataSift?"), asks, self.last())
+
     def test_what_counts_as_their_own_words(self):
         for text, own in (
             ("yes", "yes"), ("a\n> b\nc", "a\nc"), ("&gt; b\nc", "c"), (" > b\nc", "c"), ("a\n>>> b\nc", "a"), ("a ```b``` c", "a   c"),

@@ -595,17 +595,19 @@ def _described_items(parts: list[_Described], total: Any, placed: set[int]) -> t
     return set().union(*(part.items() for part in whole)), shared, plural
 
 
-def _whole_yes(heard: str, plan: list[dict], about: set[int] | None = None, *, choosing: bool = False) -> set[int] | _Unclear | _Unasked | None:
+def _whole_yes(heard: str, plan: list[dict], about: set[int] | None = None, *, choosing: bool = False,
+               posted: tuple | list = ()) -> set[int] | _Unclear | _Unasked | None:
     """Which items of this plan the reply approves, by position, when the entire reply is a yes to it. Else None,
     _Unclear when all that's missing is which of two items a name means, or _Unasked when it names nothing and
     no question says what it's about. None of those approve anything.
 
     `about` is what the question they're answering covers. "Yea do that" means exactly those items, and nothing
-    without one. `choosing` means the question was which of them, so only an answer that says which, or all, counts."""
+    without one. `choosing` means the question was which of them, so only an answer that says which, or all, counts.
+    `posted` is what we've asked them, so pasting one of those messages isn't a no or a question of their own."""
     def plain(said: str) -> str:
         return " ".join(said.replace("`", " ").replace("’", "'").casefold().split())
 
-    if _NOT_YES.search(batch._HARMLESS.sub(" ", plain(quotes.doubts(heard)))):
+    if _NOT_YES.search(batch._HARMLESS.sub(" ", plain(quotes.doubts(heard, posted)))):
         return None
     own = quotes.own_words(heard)
     text = plain(own)
@@ -1047,8 +1049,14 @@ def question_for(payload: dict) -> dict | None:
     if not payload.get("operator_id") or not isinstance(saved, dict):
         return None
     turn = _turn_id(payload)
-    question = (saved.get("drafts") or {}).get(turn) or ((saved.get("answers") or {}).get(turn) or {}).get("ask")
     items = state.get(_preview_scope(payload))
+    question = (saved.get("drafts") or {}).get(turn)
+    if not question:
+        answer, heard = (saved.get("answers") or {}).get(turn), str(payload.get("text") or "")
+        if not answer and payload.get("answering") and quotes.cited(heard) and isinstance(items, list):
+            answer = _answer(payload, heard, items)  # The agent tried nothing, and their yes still needs the right question.
+            answer = answer if answer.get("quoted") else None
+        question = (answer or {}).get("ask")
     plan = _shown_plan(items if isinstance(items, list) else [], str(payload.get("operator_id")))
     those = _positions(question, plan)
     if those is None or not any(_is_waiting(plan[n]) for n in those):
@@ -1139,7 +1147,7 @@ def delivered(tx, row: dict) -> None:
     if not question or not result.get("last_post") or _positions(question, plan) is None:
         return  # A newer preview replaced it while it was waiting to post.
     question = {**question, "agent": row["target_agent"], "operator_id": str(scope["operator_id"]),
-                "turn": str(row["id"]), "posts": posts, "shown": time.time()}
+                "said": str(result.get("text") or question["text"]), "turn": str(row["id"]), "posts": posts, "shown": time.time()}
     key = _question_scope(scope)
     saved = tx.get(key, lock=True)
     saved = dict(saved) if isinstance(saved, dict) else {}
@@ -1159,14 +1167,25 @@ def sent_before(message: Any, other: Any) -> bool:
     return bool(first) and len(first) == len(second) and first < second
 
 
+def _posted_texts(saved: Any) -> list[str]:
+    return [_said(q) for q in saved.get("posted") or []] if isinstance(saved, dict) else []
+
+
+def _said(question: dict) -> str:
+    """The whole message a question was in. One saved before we kept that has only the question."""
+    return f"{question.get('said') or ''}\n{question['text']}"
+
+
 def about_waiting(tx, payload: dict, text: str, question: dict | None) -> bool:
-    """A message with a quote in it is about a change that's waiting: they quoted the question, or their own words
+    """A message with a quote in it is about a change that's waiting: they quoted a question we asked, or their own words
     are a yes the way the write will read it. This only picks who answers. The write checks everything again."""
-    if question and quotes.repeats(text, question["text"]):
+    saved = tx.get(_question_scope(payload))
+    asked = saved.get("posted") or [] if isinstance(saved, dict) else []
+    if question and any(quotes.repeats(text, q["text"]) for q in (question, *asked)):
         return True
     items = tx.get(_preview_scope(payload))
     plan = _shown_plan(items if isinstance(items, list) else [], str(payload.get("operator_id") or ""))
-    return bool(plan) and _whole_yes(text, plan, _positions(question, plan)) is not None
+    return bool(plan) and _whole_yes(text, plan, _positions(question, plan), posted=_posted_texts(saved)) is not None
 
 
 def _had_seen(message: dict, posted: dict) -> bool:
@@ -1292,6 +1311,62 @@ def _answer(payload: dict, heard: str, items: list) -> dict:
     return state.update(_question_scope(payload), _once)
 
 
+def _change_key(item: dict | None, op: Any) -> tuple:
+    """The change itself, so previewing the same one again doesn't make it a different question."""
+    return (item["tool"], item.get("fp"), item.get("digest")) if item else ("", op, "")
+
+
+def _quoted_another(payload: dict, heard: str, question: dict | None, items: list, plan: list[dict], picked: set[int],
+                    saved: dict, *, replied: bool) -> bool:
+    """They quoted something that isn't the question this would answer, or is as much an earlier question. The whole
+    message it was in counts as the question. Replying to that message settles which of two the same words fit."""
+    if not quotes.cited(heard):
+        return False
+    by_op = {i.get("op"): i for i in items if isinstance(i, dict)}
+
+    def covers(asked: dict | None) -> set[tuple]:
+        return {_change_key(by_op.get(op), op) for op in (asked or {}).get("ops") or ()}
+
+    op_id = str(payload.get("operator_id") or "")
+    others = [] if replied else [_said(q) for q in saved.get("posted") or [] if q.get("operator_id") == op_id and covers(q) != covers(question)]
+
+    def generic(line: str) -> bool:  # "Create it?" names nothing and fits this, so it can't move a yes to something else.
+        line = line.rstrip("?!. ")
+        return isinstance(_whole_yes(line, plan), _Unasked) and _whole_yes(line, plan, picked) == picked
+
+    return quotes.mismatch(heard, _said(question) if question else "", others, generic)
+
+
+def _says_name(item: dict, text: str) -> bool:
+    def words(said: str) -> str:
+        return " ".join(re.findall(r"[^\W_]+", said.casefold()))
+
+    return any(f" {words(name)} " in f" {words(text)} " for name in (*_names(item), *(item.get("titles") or [])) if words(name))
+
+
+def _picked_themselves(heard: str, picked: set[int], plan: list[dict], items: list, op_id: str) -> bool:
+    """Their own words name these exact changes with no question to lean on, and wouldn't fit an older one they quoted."""
+    own, cited = quotes.own_words(heard), "\n".join(quotes.cited(heard))
+    if _whole_yes(own, plan) != picked:
+        return False
+    for n in picked:
+        code = str(plan[n].get("confirm_code") or "").strip().casefold()
+        if not _says_name(plan[n], own) and not (code and re.search(rf"(?<!\w){re.escape(code)}(?!\w)", own.casefold())):
+            return False
+    same = {_change_key(plan[n], plan[n]["op"]) for n in picked}
+    older = [i for i in items if isinstance(i, dict) and i.get("operator_id") == op_id and i.get("op") not in {plan[n]["op"] for n in picked}
+             and _change_key(i, i.get("op")) not in same and _says_name(i, cited)]
+    return not any(isinstance(_whole_yes(own, [i]), (set, _Unclear)) for i in older)
+
+
+def _quoted_part(heard: str, picked: set[int], plan: list[dict]) -> bool:
+    """The question covers several changes and they quoted only some of them, so a plain yes may not mean the rest."""
+    cited = "\n".join(quotes.cited(heard))
+    named = {n for n in picked if _says_name(plan[n], cited)}
+    kinds = {n for n in named if any(re.search(rf"\b{re.escape(noun)}", cited.casefold()) for noun in _nouns(plan[n]))}
+    return bool(named) and (kinds or named) != picked
+
+
 def _read_answer(payload: dict, heard: str, items: list, saved: dict, room: Any = None) -> dict:
     """{"ops": the exact changes approved}, or {"why": what to tell the agent, "ask": the question to post}."""
     plan = _shown_plan(items, str(payload.get("operator_id") or ""), _turn_id(payload))
@@ -1318,8 +1393,9 @@ def _read_answer(payload: dict, heard: str, items: list, saved: dict, room: Any 
         waiting = None
     reask = question if choosing else waiting if asked is None else None
     again = {k: reask[k] for k in ("kind", "ops", "text")} if reask else _question(asked or set(range(len(plan))), plan)
-    refused = _NOT_YES.search(batch._HARMLESS.sub(" ", " ".join(str(heard or "").replace("’", "'").casefold().split())))
-    picked = _whole_yes(heard, plan, asked, choosing=choosing) if plan else None
+    posted_texts = _posted_texts(saved)
+    refused = _NOT_YES.search(batch._HARMLESS.sub(" ", " ".join(quotes.doubts(heard, posted_texts).replace("’", "'").casefold().split())))
+    picked = _whole_yes(heard, plan, asked, choosing=choosing, posted=posted_texts) if plan else None
     if _replied_early(payload, saved):  # The changes can be older than the question, so their own dates can't tell.
         return hold("Nothing was written. They replied to that message before all of it was posted, so they hadn't read the question.",
                     None if refused else again)
@@ -1348,6 +1424,13 @@ def _read_answer(payload: dict, heard: str, items: list, saved: dict, room: Any 
                     "things than the preview changes, ask which they want. If they only named something, like \"the tag\", call "
                     "ask_approval with just that one. Either way, wait for a later message that only says yes to it.",
                     None if refused else again)
+    another = _quoted_another(payload, heard, question, items, plan, picked, saved, replied=about is not None)
+    if ((another or len(picked) > 1 and _quoted_part(heard, picked, plan))
+            and not _picked_themselves(heard, picked, plan, items, str(payload.get("operator_id") or ""))):
+        # A quote can show which question they mean. It can't move their yes to a different one.
+        return {**hold("Nothing was written. They agreed under a quote that isn't what's waiting for a yes now, or is only part of it. Tell "
+                       "them that in a few words, and say what is waiting. Don't apply their yes to anything else.",
+                       _question(picked, plan) if asked is None else again), "quoted": True}
     left = {n for n in picked if _status(plan[n]) == "previewed"}
     if any(not _had_seen(message, plan[n]) for message in _messages(payload) for n in left):
         return hold("Nothing was written. They hadn't been sent that preview when they wrote this.", _question(picked, plan))
