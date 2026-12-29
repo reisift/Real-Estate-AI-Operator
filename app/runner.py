@@ -582,6 +582,8 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
             return ("Underwrite runs only when the operator asks for it in their own words and names the address. "
                     "Ask them to confirm the address, or run comps or rehab alone.")
     if jobs.preview_write_tool(tool):
+        if (args.get("commit") or args.get("confirm")) and batch.answered(heard, payload):
+            return "That yes was for the long job, so nothing was saved. Ask about this change on its own."
         denied = jobs.check_write_approval(payload, heard, tool.name, args, managed=managed)
         if denied:
             return denied
@@ -763,7 +765,7 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
         models = skill_models or skills.skill_models(agent, current_skill)
 
     def result(text: str, **kw) -> RunResult:
-        text = privacy.mask_phones(text)
+        text = batch.ask(payload, privacy.mask_phones(text))
         full, files = _with_attachments(text, attachments if not children else [])
         return RunResult(
             text=full,

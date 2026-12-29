@@ -963,6 +963,65 @@ class Replay:
         self.assertEqual([c.args[1] for c in self.post.call_args_list][-1], "ARV $315,000; no matching CRM row.")
         self.assertNotIn("Private report", self.post.call_args.args[1])
 
+    def test_a_waiting_job_starts_once_and_only_from_what_they_typed(self):
+        """From intake to the queue, so it also runs on the live app's own tables. Only the model and posts are fake."""
+        import re
+
+        import test_batch
+        from app import batch
+
+        self.enterContext(patch.dict(batch.ACTIVITIES))
+        test_batch.fake(total=2000)
+
+        def at(n):
+            return str(500000000000000000 + n)
+
+        def turn(text, n, *rounds):
+            self.send(text, uid=at(n))
+            self.complete.side_effect = [response(r) for r in rounds]
+            row = self.handle("atlas")
+            self.post.return_value = at(n + 50)
+            self.assertTrue(dispatcher.deliver(row))
+            return self.post.call_args.args[1]
+
+        def quote(count, n):
+            seen = turn(f"Plan {count} property details in Citrus County.", n,
+                        use("plan_batch", activity="test:item", args={"query": {"county": "Citrus"}}, limit=count),
+                        f"Run {count} property details for up to {count} units of usage?")
+            return seen, re.search(r"code (\d+)", seen)[1]
+
+        def queued():
+            with bus.transaction() as tx:
+                rows = tx.conn.execute("select payload from tasks where task_type='batch_chunk'").fetchall() if tx.conn else [
+                    t for t in tx.rows() if t["task_type"] == "batch_chunk"]
+            return len(rows)
+
+        (first, one), (second, two) = quote(30, 100), quote(5, 200)
+        self.assertTrue(first.endswith(f'To start it, type "yes" here or send code {one}.'), first)
+        self.assertTrue(second.endswith(f'To start this one (5 property details), send "yes, code {two}".'), second)
+        for n, (text, plan) in enumerate((text, plan) for text in ("Yea do that.", f"> code {one}\n> code {two}\nYea do that.") for plan in (one, two)):
+            turn(text, 300 + 100 * n, use("start_batch", plan_id=plan), "Which one?")
+            self.assertEqual(queued(), 0)
+        turn(f"yes, code {two}", 700, use("start_batch", plan_id=two), "Started.")
+        self.assertEqual(queued(), 1)
+        self.assertFalse(self.send(f"yes, code {two}", uid=at(700)))  # Delivered twice.
+
+        # Two workers have the same reply at once.
+        said, = self.send(f"yes, code {one}", uid=at(800))
+        payload = {**said["payload"], "conversation_id": said["conversation_id"]}
+        ready, results = threading.Barrier(2), []
+
+        def go():
+            ready.wait()
+            results.append(batch.start("atlas", one, payload)["ok"])
+
+        workers = [threading.Thread(target=go) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        self.assertEqual((sorted(results), queued()), ([False, True], 2))
+
     def test_dependent_question_reuses_finished_pull_before_delivery(self):
         task, = self.send("Pull Wake County sold properties.", uid="request")
         tool = skills.Tool("datasift_account", "datasift-account", {"name": "datasift_account"},

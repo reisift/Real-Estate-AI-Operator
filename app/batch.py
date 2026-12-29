@@ -9,9 +9,10 @@ An Activity says how to count its items, list one slice of them, and do one item
 sizes each step from the shared timing ledger and the activity's rate capacity, so no step comes
 near the worker time limit and no model context ever holds the whole job.
 
-The approval covers the exact ids the plan listed, whatever its size. The whole message has to read
-as consent to the whole plan, and one message approves one plan. Each id is claimed before it runs,
-so a step that is replayed or delivered twice never does an item a second time.
+The app writes the question that asks for a yes, from the saved plan. Only that question, posted whole,
+can be answered. A plain yes has to be the next thing the operator says after it. The approval covers the
+exact ids the plan listed, whatever its size, and one message approves one plan. Each id is claimed before
+it runs, so a step that is replayed or delivered twice never does an item a second time.
 """
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import bus, state, timings
+from . import bus, quotes, state, timings
 
 # Each step aims to finish in this many seconds, far under the 15-minute worker limit.
 CHUNK_SECONDS = max(30, int(os.environ.get("BATCH_CHUNK_SECONDS", "240")))
@@ -56,6 +57,7 @@ INDEX = "batch:index"
 PLANS = "batch:plans"  # large plans still waiting for an answer, so their saved lists get cleaned up
 KEEP = 50
 CELL = 300
+SCOPE_CHARS = 300
 TOOL_NAMES = frozenset({"plan_batch", "start_batch", "batch_status"})
 
 # An approval is read as a list of parts, and every word of the message has to belong to one. Anything
@@ -281,21 +283,294 @@ def _place_key(payload: dict) -> str:
 
 
 def _place(old: Any) -> dict:
-    """The place's plans waiting for an answer, and which plan each message already started."""
+    """The place's plans waiting for an answer, which plan each message already started or has to be asked about
+    again, what was posted to ask about each plan, and the latest messages there as [id, whether that's only the latest one we knew of]."""
     old, now = old if isinstance(old, dict) else {}, time.time()
-    return {"plans": [p for p in old.get("plans") or [] if now - p[1] <= PLAN_TTL][-KEEP:],
-            "replies": {turn: r for turn, r in (old.get("replies") or {}).items() if now - r[1] <= 2 * PLAN_TTL}}
+    recent = {name: {turn: r for turn, r in (old.get(name) or {}).items() if now - r[1] <= 2 * PLAN_TTL}
+              for name in ("replies", "asks")}
+    return {"plans": [p for p in old.get("plans") or [] if now - p[1] <= PLAN_TTL][-KEEP:], **recent,
+            "said": [s for s in old.get("said") or [] if now - s["at"] <= 2 * PLAN_TTL][-KEEP:],
+            "seen": (old.get("seen") or [])[-KEEP:]}
 
 
-def _waiting(plan_id: str, payload: dict) -> list[dict]:
-    """Other plans this operator was shown here in an earlier message and hasn't answered."""
-    out = []
-    for other, _ in _place(state.get(_place_key(payload)))["plans"]:
-        saved = state.get(_plan_key(other)) if other != plan_id else None
-        if (isinstance(saved, dict) and saved["status"] == "proposed" and time.time() - saved["created"] <= PLAN_TTL
-                and saved["turn"] != _turn(payload) and not _origin_problem(saved, payload)):
-            out.append(saved)
-    return out
+def _room_key(channel: Any) -> str:
+    return f"batch:room:{channel}"
+
+
+def _here_now(payload: dict, read: Callable[[str], Any]) -> dict:
+    """The place, with what was posted to its whole room for nobody in particular, like a scheduled report."""
+    place, here = _place(read(_place_key(payload))), _origin(payload)
+    room = [] if here["thread"] else read(_room_key(here["channel"])) or []
+    return {**place, "seen": [*place["seen"], *([message, False] for message in room)]}
+
+
+def _open_plans(payload: dict, read: Callable[[str], Any]) -> list[dict]:
+    """Every plan this operator could still approve here."""
+    plans = [read(_plan_key(plan_id)) for plan_id, _ in _place(read(_place_key(payload)))["plans"]]
+    return [p for p in plans if isinstance(p, dict) and p["status"] == "proposed" and p.get("confirm")
+            and time.time() - p["created"] <= PLAN_TTL and not _origin_problem(p, payload)]
+
+
+def _find(plan_id: str, payload: dict) -> str:
+    """A plan's id, from its id or its code. On a later turn the code is the only one of the two in the chat."""
+    return next((p["id"] for p in _open_plans(payload, state.get) if p["code"] == str(plan_id)), str(plan_id))
+
+
+# ── the question ─────────────────────────────────────────────────────────────
+
+def _scope(args: dict) -> str:
+    """The search in plain words: "county: Citrus, absentee owner: yes"."""
+    query = args.get("query", args)
+    if isinstance(query, str):
+        with contextlib.suppress(ValueError):
+            query = json.loads(query)
+    parts = []
+    for name, value in flatten(query, "").items() if isinstance(query, dict) else [("search", query)]:
+        name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name.removeprefix("filters.")).replace(".", " ").replace("_", " ").lower()
+        if value not in (None, ""):
+            parts.append(f"{name}: {'yes' if value is True else 'no' if value is False else value}")
+    kept = parts[:]
+    while len(kept) > 1 and len(", ".join(kept)) > SCOPE_CHARS:
+        kept.pop()
+    return ", ".join(kept) + (f", and {len(parts) - len(kept)} more filters" if len(kept) < len(parts) else "")
+
+
+def _question(saved: dict) -> str:
+    """The one question a yes can answer. The agent ends its reply with it, word for word."""
+    usage = saved["usage"]
+    cost = f" for up to {usage:,} unit{'' if usage == 1 else 's'} of usage" if usage else ""
+    return f"Run {saved['total']:,} {saved['label']}{cost}?"
+
+
+def _confirmation(saved: dict, several: bool = False) -> str:
+    """The question as it's posted: what runs, where, how many, the usage, the time, and what to type.
+    With several plans waiting only a code picks one, so that's all it offers."""
+    total, found, where = saved["total"], saved["found"], _scope(saved["args"])
+    which = f"the first {total:,} of {found:,} matches" if total < found else f"all {total:,} matches" if total > 1 else "the only match"
+    how = (f"Another job is waiting too, so a yes alone won't pick one. To start this one ({total:,} {saved['label']}), "
+           f"send \"yes, code {saved['code']}\"." if several else f"To start it, type \"yes\" here or send code {saved['code']}.")
+    return f"{_question(saved)}\nThat's {which}{f' ({where})' if where else ''}. It takes {saved['eta']}. {how}"
+
+
+def _asks(text: str, saved: dict) -> str:
+    """The plan's confirmation this message ends with, whichever way it says to answer. Empty when it has none."""
+    return next((c for c in (saved["confirm"], _confirmation(saved), _confirmation(saved, True)) if text.rstrip().endswith(c)), "")
+
+
+def settle(tx, row: dict) -> None:
+    """Just before an answer is posted, make its confirmation say what will work now. Another plan can be made, started
+    or canceled while this one is being written."""
+    result, here = row.get("result") or {}, _here(row)
+    if result.get("sent") or not here.get("operator_id"):
+        return
+    plans = _open_plans(here, lambda key: _read(tx, key, lock=False))
+    for saved in plans:
+        def fix(text, saved=saved):
+            old = _asks(text or "", saved)
+            return text.rstrip().removesuffix(old) + _confirmation(saved, len(plans) > 1) if old else text
+
+        result.update({k: fix(result[k]) for k in ("text", "reply") if k in result})
+        if result.get("posts"):
+            result["posts"] = [[name, fix(text)] for name, text in result["posts"]]
+
+
+def _before(text: str, saved: dict, ending: str) -> str | None:
+    """What comes before this ending, when the message asks this and nothing else. None when it doesn't: another
+    question, or an offer of a different amount, makes a yes mean something else."""
+    text = text.rstrip()
+    if not text.endswith(ending):
+        return None
+    rest = text[:-len(ending)]
+    offered = re.findall(rf"(?<![\d.,])(\d[\d,]*) (?:{re.escape(saved['label'])}|units?)\b", rest, re.I)
+    if "?" in rest or not {int(n.replace(",", "")) for n in offered} <= {saved["total"], saved["found"], saved["usage"]}:
+        return None
+    return rest
+
+
+def ask(payload: dict, text: str) -> str:
+    """The agent's reply, with the app's own confirmation when it asks about a plan. An agent asks by ending on the
+    plan's question, or by trying to start a plan on a yes that wasn't about it. Any other reply is left as it is,
+    so a yes to it starts nothing."""
+    if not text or not payload.get("operator_id"):
+        return text
+    plans = _open_plans(payload, state.get)
+    plain = text.rstrip().rstrip("*_`")
+    asked = [(p, rest) for p in plans if (rest := _before(plain, p, _question(p))) is not None]
+    if len(asked) > 1:  # Two plans with the same count read the same. The one made in this answer is the one it means.
+        asked = [(p, rest) for p, rest in asked if p["turn"] == _turn(payload)]
+    if len(asked) == 1:
+        saved, rest = asked[0]
+        return f"{rest.rstrip().rstrip('*_`').rstrip()}\n\n{saved['confirm']}".strip()
+    place = _here_now(payload, state.get)
+    again = place["asks"].get(_turn(payload))
+    # They quoted a question about a long job. The agent didn't try to start one, and their yes still needs the right question.
+    if not again and any(not quotes.mismatch(f"> {line}", s["text"]) for line in quotes.cited(payload.get("text")) for s in place["said"]):
+        held = [p for p in plans if p["agent"] == payload.get("owner", p["agent"]) and p["turn"] != _turn(payload) and _other_quote(p, payload, place)
+                and _decision(payload["text"], p, [s["text"] for s in place["said"]]) == "yes"]
+        again = [held[0]["id"]] if len(held) == 1 else None
+    saved = next((p for p in plans if again and p["id"] == again[0]), None)
+    if saved and _before(f"{plain}\n\n{saved['confirm']}", saved, saved["confirm"]) is not None:
+        return f"{text.rstrip()}\n\n{saved['confirm']}"
+    return text
+
+
+def quoting(tx, row: dict) -> bool:
+    """This answer is about a plan they could approve, so it has to be posted in writing, even in a call."""
+    if not row["payload"].get("operator_id"):
+        return False
+    text = str((row.get("result") or {}).get("text") or "")
+    return any(p.get("task") == str(row["id"]) or _asks(text, p)
+               for p in _open_plans(_here(row), lambda key: _read(tx, key, lock=False)))
+
+
+def _here(row: dict) -> dict:
+    return {**row["payload"], "conversation_id": row.get("conversation_id") or ""}
+
+
+def _note(tx, payload: dict, message: Any) -> None:
+    """Keep the order of what's said here while a plan is waiting, so a plain yes only answers the last thing asked."""
+    key = _place_key(payload)
+    place = _place(_read(tx, key))
+    if not payload.get("operator_id") or not place["plans"]:
+        return
+    known = _order(message)
+    if not known and not place["seen"]:
+        return  # Nothing has been asked yet.
+    # Something said in a call has no place in the channel's order. It came after everything we know of.
+    entry = [str(message), False] if known else [max(place["seen"], key=lambda s: _order(s[0]))[0], True]
+    tx.put(key, {**place, "seen": [*place["seen"], entry][-KEEP:]})
+
+
+def heard(tx, payload: dict) -> None:
+    """The operator said something here. A plain yes after it isn't about an earlier question."""
+    _note(tx, payload, payload.get("first_message_id"))
+
+
+def posted(tx, row: dict, message: Any) -> None:
+    """An answer, or part of one, went up. A job's own progress isn't part of the conversation."""
+    if row["task_type"] == "batch_chunk" or not _order(message):
+        return
+    if row["payload"].get("operator_id"):
+        _note(tx, _here(row), message)
+    elif row.get("slack_channel") and not row.get("slack_thread"):
+        key = _room_key(row["slack_channel"])
+        tx.put(key, [*(_read(tx, key) or []), str(message)][-KEEP:])
+
+
+def delivered(tx, row: dict) -> None:
+    """The whole answer is posted. Only now has the operator been asked what it ends with.
+    A pending, partial or failed post never gets here."""
+    result, here = row.get("result") or {}, _here(row)
+    posts = result.get("post_ids")
+    if not posts or not here.get("operator_id") or result.get("failed") or result.get("text_only"):
+        return
+    text = "\n".join(part for _, part in result.get("posts") or [("", result.get("text") or "")])
+    place = _place(_read(tx, _place_key(here)))  # Every change to a plan here takes this lock first.
+    for saved in _open_plans(here, lambda key: _read(tx, key)):
+        asked = _asks(text, saved)
+        if asked and saved["agent"] == row["target_agent"] and _before(text, saved, asked) is not None:
+            tx.put(_plan_key(saved["id"]), {**saved, "quotes": [*(saved.get("quotes") or []), posts][-KEEP:]})
+            place["said"].append({"plan": saved["id"], "total": saved["total"], "text": text, "at": time.time()})
+            tx.put(_place_key(here), place)
+
+
+def _order(message: Any) -> tuple[int, ...]:
+    """Where a message comes in its channel: a Discord ID or a Slack timestamp. Empty when it isn't either."""
+    parts = str(message or "").split(".")
+    return tuple(int(part) for part in parts) if len(parts) < 3 and all(part.isdecimal() for part in parts) else ()
+
+
+def _sent_after(message: Any, post: Any) -> bool | None:
+    """The platform's own order. A reconnect can hand us an old message late, so our clock can't say.
+    None when the two can't be compared, like something said in a call."""
+    first, second = _order(post), _order(message)
+    return first < second if first and len(first) == len(second) else None
+
+
+def _moved_on(posts: list, message: Any, place: dict, turn: set[str]) -> bool:
+    """Something else was said here between this question and their message."""
+    asked, answer = _order(posts[-1]), _order(message)
+    return any(asked < (at := _order(other)) < answer or late and asked == at < answer
+               for other, late in place["seen"] if late or other not in turn)
+
+
+def _other_quote(saved: dict, payload: dict, place: dict) -> bool:
+    """They pasted something above their yes, and it isn't this plan's question, or it reads the same as another plan's.
+    Typing this plan's code picks it anyway. So does typing its amount, unless that's the pasted plan's amount too."""
+    text = payload.get("text")
+    if not quotes.cited(text) or _coded(payload, saved):
+        return False
+    asked = "\n".join([*(s["text"] for s in place["said"] if s["plan"] == saved["id"]), saved["confirm"], _confirmation(saved)])
+    others = [s for s in place["said"] if s["plan"] != saved["id"]]
+    # Replying to the question itself settles which of two plans the same words were about.
+    replied = any(m.get("reply_ref") for m in [payload, *(payload.get("joined") or [])])
+
+    def generic(line: str) -> bool:
+        return not re.search(r"\d", line) and _consents(f"approve {line}", saved)
+
+    if not quotes.mismatch(text, asked, () if replied else [s["text"] for s in others], generic):
+        return False
+    numbers = {n.replace(",", "") for n in re.findall(r"\d[\d,]*", quotes.own_words(text))}
+    pasted = {s["total"] for s in others if not quotes.mismatch(text, s["text"])}
+    return str(saved["total"]) not in numbers or saved["total"] in pasted
+
+
+def _quote_problem(saved: dict, payload: dict, place: dict) -> str:
+    """Every message in this turn answers this exact plan's question, sent after all of it was posted. A plain yes answers
+    only the last thing said. The plan's code, or a reply to its question, picks it however long ago it was asked."""
+    if not saved.get("confirm"):
+        return "That plan is from an older version. Size it again with plan_batch. Nothing started."
+    posted = saved.get("quotes") or []
+    again = "Say so in a line and ask nothing else. The app adds this plan's question to the end of your reply."
+    if not posted:
+        return f"Not approved: the operator was never asked about this plan. Nothing started. {again}"
+    messages = [payload, *(payload.get("joined") or [])]
+    turn = {str(m.get("first_message_id") or "") for m in messages}
+    coded = _coded(payload, saved)
+    for message in messages:
+        ref, sent = str(message.get("reply_ref") or ""), message.get("first_message_id")
+        about = [posts for posts in posted if ref in posts] if ref else posted
+        if not about:
+            return f"Not approved: they replied to a different message, not to this plan's question. Nothing started. {again}"
+        after = [_sent_after(sent, posts[-1]) for posts in about]
+        if not any(after):
+            return (f"Not approved: they sent that before this plan's question was fully posted. Nothing started. {again}" if False in after else
+                    f"Not approved: there's no telling if that came after the question. Nothing started. They need to type it here. {again}")
+        if not ref and not coded and all(_moved_on(posts, sent, place, turn) for posts, ok in zip(about, after, strict=True) if ok):
+            return ("Not approved: other messages came after this plan's question, so that yes was about something else. Nothing "
+                    f"started. Answer what they said. If they do want this plan: {again[0].lower()}{again[1:]}")
+    if _other_quote(saved, payload, place):
+        return (f"Not approved: what they quoted isn't this plan's question, or fits another plan too, so that yes can't be moved to "
+                f"this one. Nothing started. What's waiting now is {saved['total']:,} {saved['label']}. Tell them that in a line, "
+                "without repeating the other amount, and ask nothing else. The app adds this plan's question to the end of your reply.")
+    return ""
+
+
+def _which_problem(saved: dict, payload: dict, read: Callable[[str], Any]) -> str:
+    """With several plans waiting from earlier messages, only this one's code picks it."""
+    others = [p for p in _open_plans(payload, read) if p["id"] != saved["id"] and p["turn"] != _turn(payload)]
+    if not others or _coded(payload, saved):
+        return ""
+    listed = "; ".join(f"{p['total']:,} {p['label']}, code {p['code']}" for p in [saved, *others])
+    return (f"Not approved yet: {len(others) + 1} plans are waiting and that yes could mean any of them. Nothing "
+            f"started. Ask which one and wait for its code: {listed}.")
+
+
+def answered(said: str, payload: dict) -> bool:
+    """This message is a yes to a long job, so it can't also approve a change to the account."""
+    place = _here_now(payload, state.get)
+    return _turn(payload) in place["replies"] or any(
+        _decision(said, p, [s["text"] for s in place["said"]]) == "yes" and not _quote_problem(p, payload, place) for p in _open_plans(payload, state.get))
+
+
+def newly_answers(tx, message: dict, earlier: dict) -> bool:
+    """The same words came too early to answer a quote that's waiting, and now they do answer it."""
+    def read(key):
+        return _read(tx, key, lock=False)
+
+    place = _here_now(message, read)
+    return any(p.get("quotes") and not _quote_problem(p, message, place) and _quote_problem(p, earlier, place)
+               for p in _open_plans(message, read))
 
 
 def _withdraw(plan_id: str, agent: str, payload: dict) -> bool:
@@ -309,6 +584,7 @@ def _withdraw(plan_id: str, agent: str, payload: dict) -> bool:
         dropped.append(len(old.get("blocks") or []))
         return {**old, "status": "replaced"}, True
 
+    plan_id = _find(plan_id, payload)
     done = state.update(_plan_key(plan_id), decide)
     if done:
         _drop_blocks(plan_id, dropped[-1])
@@ -350,12 +626,14 @@ def propose(agent: str, activity_name: str, args: dict, *, limit: int | None, pa
     saved = {
         **sized, "id": plan_id, "agent": agent, "args": args, "found": found, "code": code,
         "status": "proposed", "created": time.time(), "turn": _turn(payload), **_origin(payload),
+        "task": str(payload.get("task_id") or ""), "quotes": [],  # the posts that asked about it, filled in once they're up
         "selection": None if large else ids, "blocks": blocks,
         # With repeats in the listing, a step's place in the list isn't its place in the source.
         "in_order": len(ids) == len(listed), "head": head,
         "signature": f"{found}:{_digest(listed[:head])}",
         "usage_cap": sized["usage"], "revision": _revision(agent, activity.skill),
     }
+    saved["confirm"] = _confirmation(saved)
     state.put(_plan_key(plan_id), saved)
 
     def add(old):
@@ -368,8 +646,10 @@ def propose(agent: str, activity_name: str, args: dict, *, limit: int | None, pa
         "ok": True, "plan_id": plan_id, "items": total, "matching": found,
         "steps": sized["chunks"], "per_step": sized["chunk_size"], "at_a_time": sized["workers"],
         "time": sized["eta"], "confirm_code": code,
-        "note": ("Nothing ran or was charged. Show the operator this plan in two short lines: how many, "
-                 "the usage, the time and the code. Then stop and wait for their OK in a new message."),
+        "question": _question(saved),
+        "note": ("Nothing ran or was charged. To ask for their OK, end your reply with exactly this question and nothing "
+                 "after it. Ask nothing else, and don't offer another amount. The app adds the search, the time and the "
+                 "code under it. Then wait for their answer in a new message."),
     }
     if replaced:
         out["replaced"] = replaces
@@ -389,6 +669,7 @@ def propose(agent: str, activity_name: str, args: dict, *, limit: int | None, pa
 
 def approval_problem(heard: str, plan_id: str, payload: dict) -> str:
     """Empty when the operator's own words in this turn approve this saved plan."""
+    plan_id = _find(plan_id, payload)
     saved = state.get(_plan_key(plan_id)) if plan_id else None
     if not isinstance(saved, dict):
         return "No saved plan with that id. Size it with plan_batch first."
@@ -400,16 +681,19 @@ def approval_problem(heard: str, plan_id: str, payload: dict) -> str:
         return problem
     if saved["turn"] and saved["turn"] == _turn(payload):
         return "The operator has to see the plan before approving it. Show it and wait for their next message."
-    if problem := _reply_problem(_place(state.get(_place_key(payload))), plan_id, payload):
+    place = _here_now(payload, state.get)
+    if problem := _reply_problem(place, plan_id, payload):
         return problem
-    said = _decision(heard, saved)
+    said = _decision(heard, saved, [s["text"] for s in place["said"]])
     if said == "yes":
-        others = _waiting(plan_id, payload)
-        if others and not re.search(rf"(?<!\d){saved['code']}(?!\d)", str(heard)):
-            listed = "; ".join(f"{p['total']:,} {p['label']}, code {p['code']}" for p in [saved, *others])
-            return (f"Not approved yet: {len(others) + 1} plans are waiting and that yes could mean any of them. Nothing "
-                    f"started. Ask which one and wait for its code: {listed}.")
-        return ""
+        if problem := _quote_problem(saved, payload, place):
+            def ask_again(old):
+                now = _place(old)
+                return {**now, "asks": {**now["asks"], _turn(payload): [plan_id, time.time()]}}, None
+
+            state.update(_place_key(payload), ask_again)
+            return problem
+        return _which_problem(saved, payload, state.get)
     if said == "cancel":
         state.update(_plan_key(plan_id), lambda p: (
             {**p, "status": "cancelled"} if isinstance(p, dict) and p.get("status") == "proposed" else p, None))
@@ -423,15 +707,26 @@ def approval_problem(heard: str, plan_id: str, payload: dict) -> str:
             "Either way, wait for their next message: a plain yes, go ahead, or the code.")
 
 
-def _decision(heard: str, saved: dict) -> str:
+def _plain(text: str) -> str:
+    return " ".join(text.replace("`", " ").casefold().split()).replace("’", "'")
+
+
+def _coded(payload: dict, saved: dict) -> bool:
+    """They typed this plan's code themselves. One inside a quote picks nothing."""
+    typed = _plain(quotes.own_words(payload.get("text")))
+    return bool(re.search(rf"(?<!\d){saved['code']}(?!\d)", _QUOTED.sub(" ", typed)))
+
+
+def _decision(heard: str, saved: dict, posted: tuple | list = ()) -> str:
     """What the operator's message says about this plan: "yes", "no", "cancel" or "" for neither.
 
     A refusal, change, condition or question wins over any yes or code beside it. After that, the whole
-    message has to be consent (_consents). Quoted text is somebody repeating the plan, not answering it."""
+    message has to be consent (_consents), in words they typed (quotes.own_words). A pasted line from one of the
+    questions we `posted` isn't a no. Whether it's this plan's question is for _quote_problem."""
     from . import usage
 
-    lines = [line for line in str(heard or "").splitlines() if not line.lstrip().startswith(">")]
-    whole = " ".join(" ".join(lines).replace("`", " ").casefold().split()).replace("’", "'")
+    own, whole = quotes.own_words(heard), _plain(quotes.doubts(heard, posted))
+    typed = _plain(own)
     text = " ".join(_QUOTED.sub(" ", whole).split())
     code, plan_id = str(saved["code"]), str(saved.get("id") or "\0").casefold()
     numbers = re.findall(r"\d[\d,.\-]*\d|\d", _DURATION.sub(" ", text.replace(plan_id, " ")))
@@ -441,7 +736,9 @@ def _decision(heard: str, saved: dict) -> str:
         return "no" if other else "cancel"
     if other or _REFUSE.search(_HARMLESS.sub(" ", whole)) or saved.get("usage") and usage.refuses(whole):
         return "no"
-    return "yes" if _consents(whole, saved) else ""
+    if "`" in own and code not in typed and not _consents(_plain(quotes.unmarked(own)), saved):
+        return ""  # A yes that's all in backticks is an example. The code can be written that way.
+    return "yes" if _consents(typed, saved) else ""
 
 
 def _consents(text: str, saved: dict) -> bool:
@@ -498,6 +795,7 @@ def _origin_problem(saved: dict, payload: dict) -> str:
 
 def start(agent: str, plan_id: str, payload: dict) -> dict:
     """Mark the plan started and queue the first step. Exactly once per plan, and one plan per message."""
+    plan_id = _find(plan_id, payload)
     saved = state.get(_plan_key(plan_id)) if plan_id else None
     if not isinstance(saved, dict):
         return {"ok": False, "error": "That plan can't start from here. Size it again with plan_batch."}
@@ -513,7 +811,7 @@ def start(agent: str, plan_id: str, payload: dict) -> dict:
         return {"ok": False, "error": f"Couldn't recheck the items ({type(exc).__name__}). Nothing started."}
     revision = _revision(agent, activity.skill)
 
-    def claim(current, place) -> tuple[str, str]:
+    def claim(current, place, now) -> tuple[str, str]:
         """(problem, the plan's new status). Read under the lock, so nothing here goes to the network."""
         if not isinstance(current, dict) or current.get("status") != "proposed" or current.get("agent") != agent:
             return "That plan already started, or can't start from here. Nothing new started.", ""
@@ -523,7 +821,8 @@ def start(agent: str, plan_id: str, payload: dict) -> dict:
             return problem, ""
         if current.get("turn") and current["turn"] == _turn(payload):
             return "The operator has to see the plan before approving it. Wait for their next message.", ""
-        if problem := _reply_problem(place, plan_id, payload):
+        if problem := (_reply_problem(place, plan_id, payload) or _quote_problem(current, payload, now)
+                       or _which_problem(current, payload, lambda key: _read(tx, key, lock=False))):
             return problem, ""
         if current.get("signature") and current["signature"] != fresh:
             return ("The items changed since you approved this plan. Nothing started. Size it again "
@@ -538,7 +837,7 @@ def start(agent: str, plan_id: str, payload: dict) -> dict:
     where, plan_key = _place_key(payload), _plan_key(plan_id)
     with bus.transaction(f"kv:{where}") as tx:
         place, current = _place(_read(tx, where)), _read(tx, plan_key)
-        problem, status = claim(current, place)
+        problem, status = claim(current, place, _here_now(payload, lambda key: _read(tx, key)))
         if status:
             tx.put(plan_key, {**current, "status": status})
         if not problem:
@@ -561,8 +860,8 @@ def start(agent: str, plan_id: str, payload: dict) -> dict:
     }
 
 
-def _read(tx, key: str) -> Any:
-    value = tx.get(key, lock=True)
+def _read(tx, key: str, *, lock: bool = True) -> Any:
+    value = tx.get(key, lock=lock)
     return json.loads(value) if isinstance(value, str) else value
 
 
@@ -986,7 +1285,9 @@ def tools(agent_name: str, payload: dict, skills: set[str]) -> list:
         return start(agent_name, str(args.get("plan_id") or ""), payload)
 
     def status_run(args: dict) -> dict:
-        return {"ok": True, "jobs": status(agent_name, channel)}
+        waiting = [{"plan_id": p["id"], "question": _question(p), "confirm_code": p["code"]}
+                   for p in _open_plans(payload, state.get) if p["agent"] == agent_name]
+        return {"ok": True, "jobs": status(agent_name, channel), **({"waiting_for_a_yes": waiting} if waiting else {})}
 
     catalog = " ".join(f"{a.name}: {a.label}. {a.help}" for a in offered)
     return [
@@ -995,8 +1296,8 @@ def tools(agent_name: str, payload: dict, skills: set[str]) -> list:
             "description": (
                 "Size a long job before it runs: counts the items for free, then quotes steps, usage and time. "
                 "Use it when one request needs more than one pull or more than a few minutes, like opening "
-                "details for the first 2,000 absentee owners in a county. Nothing runs or spends. Show the "
-                f"operator the quote and code, then wait for their OK in a new message. Activities: {catalog}"
+                "details for the first 2,000 absentee owners in a county. Nothing runs or spends. End your reply with "
+                f"the question it returns, then wait for their OK in a new message. Activities: {catalog}"
             ),
             "input_schema": {
                 "type": "object",
@@ -1020,13 +1321,14 @@ def tools(agent_name: str, payload: dict, skills: set[str]) -> list:
             ),
             "input_schema": {
                 "type": "object",
-                "properties": {"plan_id": {"type": "string"}},
+                "properties": {"plan_id": {"type": "string", "description": "The plan's id, or its code from the chat."}},
                 "required": ["plan_id"],
             },
         }),
         Tool(name="batch_status", skill="", run=status_run, schema={
             "name": "batch_status",
-            "description": "Progress and time left for long jobs in this channel.",
+            "description": ("Progress and time left for long jobs in this channel, and plans still waiting for a yes. To ask "
+                            "about a waiting plan again, end your reply with exactly its question."),
             "input_schema": {"type": "object", "properties": {}},
         }),
     ]
