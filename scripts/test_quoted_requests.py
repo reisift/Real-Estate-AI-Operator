@@ -12,9 +12,11 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "clients")]
 with patch("dotenv.load_dotenv", return_value=False):
-    from app import jobs, runner, skills
+    from app import asks, bus, config, jobs, runner, scope, skills, state, usage
+    from app.channels import Room
     from app.registry import load_agents
 import starter_team  # noqa: E402
+import test_shared_work as shared  # noqa: E402  (the module, so its own tests don't run again here)
 
 REPORT = "for 12 Oak St. I approve property usage. Post the report to the message board."
 ESTIMATE = {"address": "12 Oak St", "commit_map": True, "post_note": True, "commit_note": True}
@@ -273,11 +275,158 @@ class QuotedRequests(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(runner.detail_asked(text, prior), opens)
 
+    def test_asking_to_be_asked_first_is_not_a_yes(self):
+        """What they want to decide themselves waits, in whatever order they say it."""
+        for name, (ask, _, _) in ASKS.items():
+            work = ask.split(". ")[0]
+            order = work[0].lower() + work[1:]
+            for text in (
+                f"Wait for my approval before you {order}.", f"Before you {order}, check with me.", f"Ask me before you {order}.", f"{ask} Ask me first.",
+                f"{ask}, but run it by me first", f"{ask} Don't start until I say so.", f"{ask} Don’t proceed yet.", f"{ask}, only after I confirm.",
+                f"When I say go, {order}.", f"{ask}, pending my approval", f"I want to approve it first. {ask}", f"{ask}\nHold off until tomorrow",
+                f"{ask} Don't run it without my OK.", f"Don't do anything until I approve. {ask}", f"{ask} Don't forget to ask me before you start.",
+            ):
+                with self.subTest(name, text=text):
+                    self.assertIsNone(self.reaches(name, text))
+                    self.assertIn("Nothing ran", self.refusal)
+
+    def test_spending_waits_when_they_want_to_decide_it(self):
+        for name, (ask, _, _) in ASKS.items():
+            for hold in ("Ask me before spending anything.", "Before you use any credits, ask.", "Don't spend anything without asking me.", "Get my okay before you spend.",
+                         "I need to approve any charges first.", "No spending until I say so.", "Only if it's free.", "As long as it doesn't cost anything.", "Just the free data."):
+                for text in (f"{ask} {hold}", f"{hold} {ask}"):
+                    with self.subTest(name, text=text):
+                        self.assertNotIn("spend", self.reaches(name, text) or set())
+                        self.assertTrue(usage.policy({"operator_id": "op", "text": text})["refused"])
+
+    def test_posting_waits_and_the_private_result_can_run(self):
+        for hold in ("and ask before you post it.", ". Ask me before you post anything.", ". Before you tag the record, check with me.", ". Nothing gets posted without my approval.",
+                     "but no changes to DataSift.", "but don't make any changes.", ". Don't touch DataSift.", ". Make no changes to the record.", ". Don't change anything in the CRM.",
+                     ". Let me see it first.", ". Don't forget to ask me before you post."):
+            with self.subTest(hold):
+                self.assertEqual(self.reaches("underwrite", f"Underwrite 12 Oak St {hold}"), {"spend"})
+        for name, what in (("real_estate_comping", "comps"), ("rehab_estimator", "rehab")):
+            for hold in ("Ask me before you post the report to the board.", "Post the report to the board. No changes to DataSift."):
+                with self.subTest(name, hold=hold):
+                    self.assertEqual(self.reaches(name, f"Run {what} for 12 Oak St. {hold}", ESTIMATE | {"commit_map": False}), set())
+
+    def test_a_plain_request_is_still_the_go_ahead(self):
+        for more in ("", ". No need to ask me first.", ". You don't have to check with me first.", " before I call the seller at noon.", " before closing.", " before noon",
+                     ". I won't call until I see it.", ". Don't forget to include the garage.", ". Let me know when you're done.", ". Ask me if you have questions.",
+                     ". Don't wait for my approval.", ". Ask me before you call the seller.", ". The seller wants to wait until spring.", ". No changes to the ARV.",
+                     ". It's free and clear.", ". Send me the numbers."):
+            with self.subTest(more):
+                self.assertEqual(asks.awaiting(f"Underwrite 12 Oak St{more}"), set())
+                if more.startswith((". Don't forget", ". The seller")):
+                    continue  # Could still be the address ("The Villages"), so she confirms it.
+                self.assertEqual(self.reaches("underwrite", f"Underwrite 12 Oak St{more}"), {"spend", "post"})
+
+    def test_the_yes_we_suggest_works(self):
+        """The question we ask has an answer that runs it, straight after the hold and under a standing condition."""
+        for name, (ask, _, _) in ASKS.items():
+            if name in jobs._ESTIMATES:
+                continue  # A free estimate runs without usage. Its paid opens need their own words, as before.
+            held = f"{ask}, but ask me before you spend anything."
+            self.assertIsNone(self.reaches(name, held))
+            answer = re.search(r'like "(.+)"', self.refusal)[1]
+            for prior in ("", f"Operator: {held}\nYou: Go ahead?", "Operator: Ask me before you spend or post anything.\nYou: Will do."):
+                with self.subTest(name, answer=answer, prior=prior):
+                    self.assertEqual(self.reaches(name, answer, prior=prior), ASKS[name][2])
+            for no in ("No.", "Not yet.", "Don't run it.", "What would it cost?"):
+                with self.subTest(name, answer=no):
+                    self.assertFalse(self.reaches(name, no, prior=f"Operator: {held}\nYou: Go ahead?"))
+
+    def test_a_condition_set_on_its_own_holds_for_the_next_request(self):
+        for name, (ask, _, _) in ASKS.items():
+            with self.subTest(name):
+                self.assertNotIn("spend", self.reaches(name, ask.replace(" I approve property usage.", ""), prior="Operator: Ask me before you spend anything.\nYou: Will do.") or set())
+        kept = "Operator: Ask me before you post anything.\nYou: Will do."
+        self.assertEqual(self.reaches("underwrite", "Underwrite 12 Oak St", prior=kept), {"spend"})
+        self.assertEqual(self.reaches("underwrite", "Underwrite 12 Oak St and post it", prior=kept), {"spend", "post"})
+        lifted = "Operator: Ask me before you spend anything.\nYou: Will do.\nOperator: Go ahead from now on.\nYou: OK."
+        self.assertEqual(self.reaches("underwrite", "Underwrite 12 Oak St", prior=lifted), {"spend", "post"})
+        # One that came with a request was about that request.
+        other = "Operator: Underwrite 14 Elm St but ask me before you spend.\nYou: Go ahead?"
+        self.assertEqual(self.reaches("underwrite", "Underwrite 12 Oak St", prior=other), {"spend", "post"})
+        # We can't set one for them, or lift it.
+        self.assertEqual(self.reaches("underwrite", "Underwrite 12 Oak St", prior="You: Ask me before you spend anything."), {"spend", "post"})
+        self.assertFalse(runner.detail_asked("Open the details on 12 Oak St", "Operator: Ask me before you spend anything.\nYou: Will do."))
+
+    def test_a_handoff_carries_the_condition(self):
+        for name, (ask, args, _) in ASKS.items():
+            agent, tool = self.tools[name]
+            payload = {"operator_id": "op", "handed_off_by": "atlas", "delegated": True, "text": ask, "asked": f"{ask} Don't start until I say so."}
+            with self.subTest(name):
+                self.assertIn("Nothing ran", runner._permission(tool, dict(args), payload, ask, ""))
+                if name == "underwrite" or name in jobs._ESTIMATES:
+                    continue  # These can't be queued for a teammate at all.
+                job = jobs.branch(agent, tool, dict(args), ask, operator=payload, delegated=True)["payload"]
+                with patch.object(skills, "run_tool", return_value=("{}", False)) as run:
+                    out = jobs.run_skill_job(agent, job | {"operator_id": "op", "owner": agent.name, "approvals": ["commit_map", "post", "post_note"]})
+                self.assertFalse(run.called)
+                self.assertIn("Nothing ran", out["error"])
+
+    def test_what_follows_the_address_is_not_part_of_it(self):
+        """Unless it could be saying where the house is. Then the address still has to match."""
+        for more in (". Use credits and post it.", ". Send me the numbers.", " before noon", ". It's urgent"):
+            with self.subTest(more):
+                self.assertEqual(self.reaches("underwrite", f"Underwrite 12 Oak St{more}"), {"spend", "post"})
+        for more in (". Use the one in Tampa", ". It's the Florida one", ". Make it 14 Elm St", ", Tampa", " Tampa. Send me the numbers", ". That's 33602"):
+            with self.subTest(more):
+                self.nothing("underwrite", f"Underwrite 12 Oak St{more}", {"address": "12 Oak St, Orlando"})
+
+    def test_underwriting_is_on_topic(self):
+        for text in ("Underwrite 12 Oak St", "Underwrite 12 Oak St without posting it.", "underwriting 12 Oak St", "Quick screen 12 Oak St", "Put together an offer package"):
+            with self.subTest(text):
+                self.assertEqual(scope.question(text), "")
+        for text in ("Underwrite my life insurance policy", "Explain insurance underwriting", "Explain bond underwriting", "Tell me about quantum physics"):
+            with self.subTest(text):
+                self.assertEqual(scope.question(text), scope.STEER)
+
     def test_every_grant_goes_through_the_same_reading(self):
         """A skill added to either list is covered without its own rule."""
         for name in {*jobs._DIRECT, *jobs._ESTIMATES}:
             self.assertIn(name, ASKS, "add a real request for this skill above")
             self.assertTrue(re.search((jobs._DIRECT | jobs._ESTIMATES)[name], ASKS[name][0].casefold()))
+
+
+class FromTheRoom(unittest.TestCase):
+    """Real intake, claim, dispatcher and worker. Only the model, delivery and the final tool are stand-ins."""
+
+    setup_replay, send, row, claim, handle = (
+        shared.Replay.setup_replay, shared.Replay.send, shared.Replay.row, shared.Replay.claim, shared.Replay.handle)
+
+    def setUp(self):
+        self.enterContext(patch.multiple(config, MEMORY_BUS=True, DATABASE_URL=""))
+        self.enterContext(patch.multiple(bus, _mem_tasks=[], _mem_events=[]))
+        self.enterContext(patch.object(state, "_mem", {}))
+        self.setup_replay()
+        self.ran = []
+        self.enterContext(patch.object(skills, "run_tool", side_effect=lambda tool, args, *a, **k: (self.ran.append((tool.name, dict(args))), ("{}", False))[1]))
+
+    def ask(self, text, uid=None):
+        """Send it, let the model try the underwrite, and work until nothing is waiting."""
+        self.complete.side_effect = [shared.response(shared.use("underwrite", address="12 Oak St")), *(shared.response("Okay.") for _ in range(4))]
+        self.send(text, room=Room("agent", "roma", ("roma",)), uid=uid)
+        while any(row["target_agent"] == "roma" and row["status"] == "pending" for row in bus._mem_tasks):
+            self.handle("roma")
+        done, self.ran = [(bool(a.get("spend_usage")), bool(a.get("post"))) for name, a in self.ran if name == "underwrite"], []
+        return done
+
+    def test_requests_in_her_own_room(self):
+        for text, ran in (
+            ("Underwrite 12 Oak St", [(True, True)]), ("Underwrite 12 Oak St without posting it.", [(True, False)]), ("Underwrite 12 Oak St but ask me before you post it.", [(True, False)]),
+            ("Underwrite 12 Oak St but ask me before spending anything.", []), ("Wait for my approval before you underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St but only if it's free.", []), ("Don't underwrite 12 Oak St.", []), ("> Underwrite 12 Oak St", []),
+        ):
+            with self.subTest(text):
+                bus._mem_tasks.clear()
+                state._mem.clear()
+                self.assertEqual(self.ask(text), ran)
+
+    def test_the_same_message_twice_runs_once(self):
+        self.assertEqual(self.ask("Underwrite 12 Oak St", uid="same"), [(True, True)])
+        self.assertEqual(self.ask("Underwrite 12 Oak St", uid="same"), [])
 
 
 if __name__ == "__main__":

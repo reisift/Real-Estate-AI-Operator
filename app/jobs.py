@@ -12,6 +12,7 @@ from clients import address_match
 
 from . import asks, batch, config, privacy, quotes, skills, state, usage
 from .registry import Agent, load_agents
+from .scope import STATE_CODES
 
 from datasift_account import plan_digest, write_plans  # noqa: E402 — skills puts clients/ on sys.path
 
@@ -1590,6 +1591,13 @@ _STOP_AFTER_ADDRESS = re.compile(
     r"don t|dont|do not|no|never|skip|quick|full|mode|arv|buyers?)\b"
 )
 
+# The next thing they said, not more of the address, unless it could still be telling us where.
+_NEXT_AFTER_ADDRESS = re.compile(
+    r"\b(?:use|ask|send|let|before|after|once|when|until|if|it|its|i|you|get|check|make|give|only|as|my|wait|hold|nothing|this|that|go|first|pending)\b")
+_MAYBE_WHERE = re.compile(
+    r"\d|\b(?:in|near|around)\b(?! (?:datasift|crm|the (?:record|crm|board|account)|an? |my |your |it\b))|\b(?:"
+    + "|".join(re.escape(name) for name in STATE_CODES) + r")\b")
+
 
 def _address_matches_operator(operator_text: str, tool_address: str) -> bool:
     """The tool's address must carry every unit, city, state and ZIP the operator typed, and nothing else."""
@@ -1605,6 +1613,9 @@ def _address_matches_operator(operator_text: str, tool_address: str) -> bool:
     stop = _STOP_AFTER_ADDRESS.search(tail)
     if stop:
         tail = tail[:stop.start()].strip()
+    after = _NEXT_AFTER_ADDRESS.search(tail)
+    if after and not _MAYBE_WHERE.search(text[hit.end():].strip()[after.start():]):
+        tail = tail[:after.start()].strip()
     said = f"{street}, {tail}" if tail else street
     return address_match.compare(said, raw_addr) == "match"
 
@@ -1635,6 +1646,31 @@ def stray_place(text: str, args: dict, tool_name: str) -> str:
     return ""
 
 
+_AGAIN = {
+    "underwrite": "Go ahead and underwrite {address} with credits, and post it",
+    "market_analysis": "Go ahead and run the market analysis for {county} {state} with credits",
+    "siftmap_buyer_finder": "Go ahead and find buyers for {place} with credits",
+    "real_estate_comping": "Go ahead and run comps for {address}",
+    "rehab_estimator": "Go ahead and run rehab for {address}",
+}
+
+
+def on_hold(payload: dict, args: dict, tool_name: str) -> str:
+    """Why this waits for the operator, or "". Asking us to check with them first isn't a yes, whoever is holding the work."""
+    if not payload.get("operator_id"):
+        return ""
+    theirs = not any(payload.get(k) for k in ("internal", "delegated", "handed_off_by"))
+    said = [payload.get("text") if theirs else "", payload.get("asked"), *(payload.get("additions") or [])]
+    waiting = set().union(*(asks.awaiting(str(part), str(args.get("address") or "")) for part in said if part))
+    if not waiting & ({"start", "spend"} if tool_name in _DIRECT else {"start"}):
+        return ""
+    place = next((str(args[k]) for k in ("address", "zip", "neighborhood", "city", "county") if args.get(k)), "that place")
+    again = _AGAIN[tool_name].format(address=place, place=place, county=args.get("county") or place, state=args.get("state") or "")
+    what = "before this starts" if "start" in waiting else "before any property usage is spent"
+    return (f"They want to give the go-ahead {what}. Nothing ran. Say what it would do and ask one question: go ahead? "
+            f"Their yes has to name the request, like \"{' '.join(again.split())}\"")
+
+
 def direct_grants(payload: dict, args: dict, tool_name: str) -> list[str]:
     """Underwrite, buyer finder and market analysis: the operator asking for it in their own words is the approval.
 
@@ -1649,7 +1685,7 @@ def direct_grants(payload: dict, args: dict, tool_name: str) -> list[str]:
         return []
     said = str(payload.get("text") or "")
     hedged = " ".join(quotes.doubts(said).replace("’", "'").casefold().split())
-    if (not asks.wants(said, pattern) or stray_place(said, args, tool_name)
+    if (not asks.wants(said, pattern) or "start" in asks.awaiting(said, str(args.get("address") or "")) or stray_place(said, args, tool_name)
             or re.search(r"\b(?:how (?:do|does|would|could)|what happens|explain|(?<!where )should (?:we|i))\b", hedged)):
         return []
     grants = [] if asks.spending(said) else ["commit_map"]
@@ -1697,7 +1733,7 @@ def approvals(payload: dict, args: dict, tool_name: str) -> list[str]:
     named = [name for name, pattern in _ESTIMATES.items() if asks.wants(said, pattern)]
     address = " ".join(re.findall(r"\w+", str(args.get("address") or "").casefold()))
     requests = [" ".join(re.findall(r"\w+", part.casefold())) for part in asks.subjects(said, _ESTIMATES[tool_name], _PERMITS)]
-    if (named != [tool_name] or not re.match(r"\d+\w* \w", address)
+    if (named != [tool_name] or "start" in asks.awaiting(said, str(args.get("address") or "")) or not re.match(r"\d+\w* \w", address)
             or not any(f" {address} " in f" {request} " for request in requests)):
         return []
     grants = []
@@ -1726,6 +1762,7 @@ def branch(agent: Agent, tool: skills.Tool, args: dict, ask: str, *, delegated=F
         target_agent=agent.name, task_type="skill_job", retry_key=_args_key(agent.name, tool.name, inputs),
         payload=usage.stamp(dict(tool=tool.name, skill=tool.skill, args=inputs, text=ask, expected=expected,
                                  safe_retry=safe, delegated=delegated, approvals=grants,
+                                 **{k: operator[k] for k in ("asked", "additions") if (operator or {}).get(k)},
                                  skill_revision=skills.revision(agent, tool.skill) if tool.skill else "")),
     )
 
@@ -1868,6 +1905,9 @@ def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
         args = scoped_args(tool, payload.get("args") or {}, delegated=delegated)
     except ValueError as exc:
         return {"ok": False, "source": tool_name, "error": str(exc)}
+    if tool_name in _DIRECT or tool_name in _ESTIMATES:
+        if held := on_hold({**payload, "delegated": delegated}, args, tool_name):
+            return {"ok": False, "source": tool_name, "error": held}
     if tool_name in _ESTIMATES:
         # Recheck the saved direct request against the actual job inputs. A delegated
         # instruction, an earlier grant or a changed tool/address cannot authorize a post.

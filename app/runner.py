@@ -648,6 +648,10 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
             return refused
     name = args.get("tool", "") if tool.name == "delegate" else tool.name
     skill = str(name).replace("_", "-") if tool.name == "delegate" else tool.skill
+    if name in jobs._DIRECT or name in jobs._ESTIMATES:
+        inputs = args if tool.name == name else args.get("inputs") if isinstance(args.get("inputs"), dict) else {}
+        if held := jobs.on_hold(_direct_operator(payload, name, heard, prior), inputs, name):
+            return held
     if skill in _SKILL_NAMED and not skill_was_requested(heard, skill, prior=prior):
         if not (payload.get("correction") and skill_was_requested(payload["original"], skill)):
             return _HELD_SKILL
@@ -663,7 +667,7 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
             and not payload.get("correction") and not (managed and tool.name == "datasift_account")):
         return _HELD_SKILL
     if tool.name in _BOARD_NOTE_TOOLS:
-        grants = [] if managed else jobs.approvals(payload, args, tool.name)
+        grants = [] if managed else jobs.approvals(_direct_operator(payload, tool.name, heard, prior), args, tool.name)
         if "post_note" not in grants:
             args.update(post_note=False, commit_note=False)
         if args.get("commit_map") and "commit_map" not in grants:
@@ -684,7 +688,8 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
             return ("It isn't clear whether they want this posted. Nothing ran. Ask whether to post it to the record or just show it "
                     f"here, and to say it in one message, like \"Underwrite {args.get('address')} and post it\".")
         if wanted and "commit_map" not in grants and asks.spending(asked):
-            return "They asked for this without spending, and an underwrite needs property usage. Nothing ran. Offer comps or rehab alone."
+            return ("They asked for this without spending, and an underwrite needs property usage. Nothing ran. Say so and ask one "
+                    "question: use credits for it, or run comps or rehab alone on free data?")
         if tool.name == "underwrite" and "commit_map" not in grants:
             return ("Underwrite runs only when the operator asks for it in their own words and names the address. "
                     "Ask them to confirm the address, or run comps or rehab alone.")
@@ -1550,7 +1555,7 @@ def _answers_last(heard: str, prior: str) -> bool:
 
 def detail_asked(heard: str, prior: str = "") -> bool:
     """True when this turn, or a continue after a prior open, asks to spend a detail pull."""
-    if _NO_USAGE.search(heard or ""):
+    if _NO_USAGE.search(heard or "") or asks.holds_spending(heard) or "spend" in _standing(heard, prior):
         return False
     if any(_DETAIL_ASK.search(part) for part in asks.said(heard, asks.named)):
         return True
@@ -1630,14 +1635,26 @@ def _answered_request(heard: str, prior: str) -> str:
     return ""
 
 
+def _standing(heard: str, prior: str) -> str:
+    """What they told us earlier to check with them about, if they haven't lifted it."""
+    turns = re.split(r"(?m)^(?=(?:You|Operator): )", prior or "")
+    earlier = [turn[10:].strip() for turn in turns if turn.startswith("Operator: ")]
+    return asks.standing(earlier, heard, (jobs._DIRECT | jobs._ESTIMATES).values())
+
+
 def _direct_operator(payload: dict, tool_name: str, heard: str, prior: str) -> dict:
-    """A market analysis asked for, then a county or type answer, is one request for approval purposes."""
+    """The operator's request with what came before it that still counts: a condition they set, or the market analysis
+    a county or type answer belongs to."""
+    if tool_name not in jobs._DIRECT and tool_name not in jobs._ESTIMATES:
+        return payload
+    if not _not_operator(payload) and (held := _standing(heard, prior)):
+        payload = {**payload, "text": f"{held}\n{payload.get('text') or heard}"}
     if tool_name != "market_analysis":
         return payload
     request = _answered_request(heard, prior)
     if not request or not jobs._DIRECT["market_analysis"].search(" ".join(request.casefold().split())):
         return payload
-    return {**payload, "text": f"{request}\n{heard}"}
+    return {**payload, "text": f"{request}\n{payload.get('text') or heard}"}
 
 
 def _location_answer(heard, question):
@@ -1715,11 +1732,12 @@ def skill_was_requested(heard: str, skill: str = "", *, prior: str = "") -> bool
     """
     heard = heard or ""
     # For these, "don't post it" holds back the post, not the work (jobs.direct_grants and jobs.approvals).
+    # "No need to ask me" turns down the asking.
     posts = {*jobs._DIRECT, *jobs._ESTIMATES}
     if spend.is_question(quotes.doubts(heard)) or any(
         held[1].casefold() not in ("post", "share", "send") or skill.replace("-", "_") not in posts for held in re.finditer(
             r"\b(?:don['’]?t|do not|never|without|no need to|skip)\s+"
-            r"(ask|have|run|check|pull|execute|do|send|give|show|get|post|share)\b", heard, re.I,
+            r"(ask(?! (?:me|us|first)\b)|have(?! to\b)|check(?! with (?:me|us)\b)|run|pull|execute|do|send|give|show|get|post|share)\b", heard, re.I,
         )
     ):
         return False

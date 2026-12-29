@@ -51,6 +51,16 @@ Asking Roma to underwrite an address, in the operator's own words, approves two 
 
 A refusal asks for nothing. "Don't post the underwrite for 12 Oak St" starts no underwrite, while "Underwrite 12 Oak St but don't post it" runs one and leaves the record alone. Spending and posting are read separately, so holding one back says nothing about the other. When a message brings up posting or usage without clearly saying yes or no ("maybe post it later"), nothing runs and the agent asks.
 
+Asking to be asked isn't a yes. "Ask me before you spend anything", "wait for my approval before you underwrite it", "don't start until I say so" and "let me sign off first" leave that decision with the operator, before or after the request. What waits depends on what they named:
+
+| They want to decide | What happens |
+|---|---|
+| Starting | Nothing runs. The agent says what it would do and asks one question. |
+| Spending | No property usage is spent. An underwrite, a buyer list or a market analysis needs it, so the agent asks first. Comps and rehab can still run on free data. |
+| Posting | The result comes back in the chat and nothing goes on the record. |
+
+"Only if it's free" and "just the free data" mean no spending. "No changes to DataSift" and "don't touch the CRM" mean no note, tags or PDF. The yes has to name the request again ("Go ahead and underwrite 12 Oak St with credits, and post it"). A plain request with no condition still needs no second yes. A condition sent on its own ("Ask me before you spend anything") holds for later requests while it's still in the recent conversation, until the operator lifts it. One that came with a request belongs to that request. A handoff carries the operator's condition with it.
+
 `app/quotes.py` finds what was quoted. `app/asks.py` works out what they asked for, turned down and limited. The first check, the queued job and the worker all use it for every skill, so a new one doesn't need its own rule.
 
 That fits one company running its own team, where the person asking owns the account and the bill. `assignments:` still wins: `writes: false` or a lower `paid_opens_per_pull` holds whatever the message says.
