@@ -18,7 +18,11 @@ Every write and every paid pull needs the operator's yes. This page says what co
 
 Asking Roma to underwrite an address, in the operator's own words, approves two things at once: spending property usage on the comps, and posting the note, the tags and (on full) the PDF to that record. "Don't post" or "don't spend" in the same message holds that part back. Asking for a buyer list or a market analysis approves its paid opens and posts nothing to DataSift.
 
-"In the operator's own words" leaves out anything they quoted or pasted: lines starting with `>`, everything after `>>>`, code blocks, and a whole request in quotation marks. A quoted request runs nothing. An address or place that only a quote names is asked about first, and one split across a quote doesn't count. "Don't post" and "don't spend" work the other way: they hold back wherever they are, quoted or not. `app/quotes.py` does the reading for every skill, so a new one doesn't need its own rule.
+"In the operator's own words" leaves out anything they quoted or pasted: lines starting with `>`, everything after `>>>`, code blocks, and a request or permission in quotation marks, single or double. A quoted request runs nothing. An address or place that only a quote names is asked about first, and one split across a quote doesn't count. "Don't post" and "don't spend" work the other way: they hold back wherever they are, quoted or not.
+
+A refusal asks for nothing. "Don't post the underwrite for 12 Oak St" starts no underwrite, while "Underwrite 12 Oak St but don't post it" runs one and leaves the record alone. Spending and posting are read separately, so holding one back says nothing about the other. When a message brings up posting or usage without clearly saying yes or no ("maybe post it later"), nothing runs and the agent asks.
+
+`app/quotes.py` finds what was quoted. `app/asks.py` works out what they asked for, turned down and limited. The first check, the queued job and the worker all use it for every skill, so a new one doesn't need its own rule.
 
 That fits one company running its own team, where the person asking owns the account and the bill. `assignments:` still wins: `writes: false` or a lower `paid_opens_per_pull` holds whatever the message says.
 

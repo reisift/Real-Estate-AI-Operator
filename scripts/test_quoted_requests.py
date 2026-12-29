@@ -168,6 +168,77 @@ class QuotedRequests(unittest.TestCase):
                     with self.subTest(name, text=text):
                         self.assertEqual(self.reaches(name, text, args), allowed)
 
+    def test_turning_something_down_asks_for_nothing(self):
+        nouns = {"underwrite": "the underwrite for 12 Oak St", "real_estate_comping": "the comps for 12 Oak St", "rehab_estimator": "the rehab for 12 Oak St",
+                 "market_analysis": "the market analysis for Wake County, NC", "siftmap_buyer_finder": "the buyer list for 30001"}
+        for name, (ask, _, _) in ASKS.items():
+            order = ask.split(". ")[0]
+            order = order[0].lower() + order[1:]
+            for text in (*(f"{no} {act} {nouns[name]}." for no in ("Don't", "Don’t", "Do not", "Please don't", "Never") for act in ("post", "share", "run")),
+                         f"Don't {order}.", f"Do not {order}", f"I don't want you to {order}", f"Do not, under any circumstances, {order}",
+                         f"I don't want you to just {order}", f"Hold off on {nouns[name]}", f"Skip {nouns[name]}", f"{ask} Actually, never mind."):
+                with self.subTest(name, text=text):
+                    self.nothing(name, text)
+
+    def test_a_refusal_ends_where_the_request_starts(self):
+        for text, allowed in (
+            ("Don't post it, just underwrite 12 Oak St", {"spend"}), ("Without posting anything, underwrite 12 Oak St", {"spend"}),
+            ("Don't forget to underwrite 12 Oak St", {"spend", "post"}),
+            ("Why don't you underwrite 12 Oak St", {"spend", "post"}), ("No rush, underwrite 12 Oak St", {"spend", "post"}),
+            ("Don't underwrite 12 Oak St, underwrite 14 Elm St", None),
+        ):
+            with self.subTest(text):
+                self.assertEqual(self.reaches("underwrite", text), allowed)
+
+    def test_holding_back_the_post_or_the_spend(self):
+        for limit in ("without posting it.", "but no posting.", "but don't post it.", "and do not publish it", "- dont post", ", not posting", ", skip the PDF",
+                      "with no notes or tags", ". Don't publish anything.", "and keep it off the board", ". No need to share it.", "\n'don't post it'", "\n> no posting"):
+            with self.subTest(limit):
+                self.assertEqual(self.reaches("underwrite", f"Underwrite 12 Oak St {limit}"), {"spend"})
+        for limit in ("but don't spend and no posting", ", no usage, no posting", "without spending anything", ", free opens only"):
+            with self.subTest(limit):
+                self.nothing("underwrite", f"Underwrite 12 Oak St {limit}")
+        for name, what in (("real_estate_comping", "comps"), ("rehab_estimator", "rehab")):
+            free = ESTIMATE | {"commit_map": False}
+            for text, args, allowed in (
+                (f"Run {what} for 12 Oak St. I approve property usage but don't post it to the board.", ESTIMATE, {"spend"}),
+                (f"Run {what} for 12 Oak St. Post the report to the board but don't spend credits.", free, {"post"}),
+            ):
+                with self.subTest(name, text=text):
+                    self.assertEqual(self.reaches(name, text, args), allowed)
+
+    def test_an_unclear_post_is_asked_about(self):
+        for more in ("maybe post it later", "hold the post", "posting is off for now"):
+            with self.subTest(more):
+                self.assertIsNone(self.reaches("underwrite", f"Underwrite 12 Oak St, {more}"))
+                self.assertIn("Ask whether to post it", self.refusal)
+        self.assertIsNone(self.reaches("underwrite", "Underwrite 12 Oak St but don't spend"))
+        self.assertIn("without spending", self.refusal)
+
+    def test_single_quotation_marks(self):
+        for name, (ask, _, allowed) in ASKS.items():
+            for text in (f"'{ask}'", f"‘{ask}’", f"The guide says '{ask}'", f"The guide says ‘{ask}’", f"The guide says '{ask}", f"«{ask}»"):
+                with self.subTest(name, text=text):
+                    self.nothing(name, text)
+            for text in (f"It's urgent, y'all. {ask}", f"That's the sellers' number, don't worry about it.\n{ask}"):
+                with self.subTest(name, text=text):
+                    self.assertEqual(self.reaches(name, text), allowed)
+        for text in ("Underwrite '12 Oak St'", "Underwrite ‘12 Oak St’"):
+            with self.subTest(text):
+                self.assertEqual(self.reaches("underwrite", text), {"spend", "post"})
+        self.assertEqual(self.reaches("underwrite", "Underwrite 12 O'Brien St", {"address": "12 O'Brien St"}), {"spend", "post"})
+
+    def test_a_permission_in_quotation_marks_allows_nothing(self):
+        for name, what in (("real_estate_comping", "comps"), ("rehab_estimator", "rehab")):
+            ask, use, post = f"Run {what} for 12 Oak St.", "I approve property usage", "Post the report to the board"
+            for left, right in ("''", "‘’", '""', "“”", "``"):
+                for text, allowed in (
+                    (f"{ask} The notes say {left}{use}{right} and {left}{post}{right}.", set()),
+                    (f"{ask} {use}. The notes say {left}{post}{right}.", {"spend"}), (f"{ask} {post}. The notes say {left}{use}{right}.", {"post"}),
+                ):
+                    with self.subTest(name, text=text):
+                        self.assertEqual(self.reaches(name, text, ESTIMATE | {"commit_map": "spend" in allowed}), allowed)
+
     def test_answering_the_last_question(self):
         asked = "Operator: Run a market analysis for Wake County NC\nYou: Single family only?"
         for text, allowed in (

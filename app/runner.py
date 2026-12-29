@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import batch, brain, chat, config, datasets, jobs, llm, objectives, privacy, quotes, scope, skills, spend, timings, usage
+from . import asks, batch, brain, chat, config, datasets, jobs, llm, objectives, privacy, quotes, scope, skills, spend, timings, usage
 from .hello import CHAIN
 from .registry import Agent, load_agents, playbook_path
 
@@ -579,9 +579,19 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
         operator = _direct_operator(payload, tool.name, heard, prior)
         grants = [] if managed else jobs.direct_grants(operator, args, tool.name)
         args.update(jobs.apply_direct(tool.name, args, grants))
-        place = "" if managed or _not_operator(payload) else jobs.quoted_place(operator.get("text") or "", args)
+        asked = "" if managed or _not_operator(payload) else operator.get("text") or ""
+        place = jobs.stray_place(asked, args, tool.name)
         if place and tool.name != "underwrite":
-            return f"Only their quote names {place}. Nothing ran. Ask whether that's the place they want."
+            return f"Only their quote names {place}, or something they said not to do. Nothing ran. Ask whether that's the place they want."
+        if asked and asks.spending(asked) == "ask":
+            return ("They brought up usage without saying yes to it. Nothing ran. Ask whether to use property usage for this, "
+                    "and to say it with the whole request in one message.")
+        wanted = tool.name == "underwrite" and bool(asked) and asks.wants(asked, jobs._DIRECT[tool.name])
+        if wanted and asks.posting(asked, str(args.get("address") or "")) == "ask":
+            return ("It isn't clear whether they want this posted. Nothing ran. Ask whether to post it to the record or just show it "
+                    f"here, and to say it in one message, like \"Underwrite {args.get('address')} and post it\".")
+        if wanted and "commit_map" not in grants and asks.spending(asked):
+            return "They asked for this without spending, and an underwrite needs property usage. Nothing ran. Offer comps or rehab alone."
         if tool.name == "underwrite" and "commit_map" not in grants:
             return ("Underwrite runs only when the operator asks for it in their own words and names the address. "
                     "Ask them to confirm the address, or run comps or rehab alone.")
@@ -1432,7 +1442,7 @@ def detail_asked(heard: str, prior: str = "") -> bool:
     """True when this turn, or a continue after a prior open, asks to spend a detail pull."""
     if _NO_USAGE.search(heard or ""):
         return False
-    if any(_DETAIL_ASK.search(piece) for piece in quotes.pieces(heard)):
+    if any(_DETAIL_ASK.search(part) for part in asks.said(heard, asks.named)):
         return True
     return bool(prior and _DETAIL_ASK.search(prior) and _DETAIL_GO.search(quotes.own_words(heard)) and _answers_last(heard, prior))
 
@@ -1573,9 +1583,8 @@ def _ask_matches(text: str, skill: str) -> bool:
     if skill in ("", "leads-overlay") and not wondering and _LEADS_EXECUTE.search(text):
         return True
     if skill in ("", "underwrite", "siftmap-buyer-finder") and not wondering:
-        folded = " ".join((text or "").replace("’", "'").casefold().split())
         names = ("underwrite", "siftmap_buyer_finder") if skill == "" else (skill.replace("-", "_"),)
-        if any(jobs._DIRECT[name].search(folded) for name in names):
+        if any(asks.wants(text, jobs._DIRECT[name]) for name in names):
             return True
     if skill in ("", "datasift-record-lookup") and _RECORD_ASK.search(text) is not None:
         return True
@@ -1598,16 +1607,16 @@ def skill_was_requested(heard: str, skill: str = "", *, prior: str = "") -> bool
     # For these, "don't post it" holds back the post, not the work (jobs.direct_grants and jobs.approvals).
     posts = {*jobs._DIRECT, *jobs._ESTIMATES}
     if spend.is_question(quotes.doubts(heard)) or any(
-        held[1].casefold() != "post" or skill.replace("-", "_") not in posts for held in re.finditer(
+        held[1].casefold() not in ("post", "share", "send") or skill.replace("-", "_") not in posts for held in re.finditer(
             r"\b(?:don['’]?t|do not|never|without|no need to|skip)\s+"
             r"(ask|have|run|check|pull|execute|do|send|give|show|get|post|share)\b", heard, re.I,
         )
     ):
         return False
-    parts = quotes.pieces(heard)
+    parts = asks.said(heard, asks.named)  # Without anything they turned down.
     asked = prior if _answers_last(heard, prior) else ""  # What a short answer can complete.
     heard = quotes.own_words(heard)
-    if _ask_matches(heard, skill) and any(_ask_matches(part, skill) for part in parts):
+    if not _wondering(heard) and any(_ask_matches(part, skill) for part in parts):
         return True
     named = _SKILL_NAMED.get(skill)
     if named and _EXECUTE_IT.search(heard) and asked and named.search(asked) and not _wondering(heard):
