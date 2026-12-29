@@ -11,7 +11,13 @@ import re
 _CUT = "\0"  # Where a quote interrupted their own words.
 _PLAIN = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "\xa0": " "})
 _SPEAKER = re.compile(r"^[\s>]*[*_]*\w+[*_]*:[*_]*\s+")
-_EXAMPLE = re.compile(r'"([^"\n]*)"|“([^”\n]*)”|`([^`\n]*)`')
+# Something in quotation marks. A mark opens before a word and closes after one, so don't, the sellers' and 12" aren't quotes,
+# and neither are '90s and 'em. One that never closes runs to the end of its line.
+_OPENS, _ENDS = r"(?<![^\s(\[{:,;>*_—–-])", r"(?![^\W_])"
+_EXAMPLE = re.compile(
+    rf"""`([^`\n]*)`|«([^»]*)»"""
+    rf"""|{_OPENS}["“”„](?=\S)(?:([^"“”]*)(?<=\S)["“”]{_ENDS}|([^"“”\n]*))"""
+    rf"""|{_OPENS}['‘’](?=\S)(?!\d0s\b|(?:em|til|cause|bout|n)\b)(?:(.*?)(?<=\S)['’]{_ENDS}|([^\n]*))""", re.S | re.I)
 
 
 def _marks(line: str) -> str:
@@ -70,14 +76,22 @@ def unmarked(text: str) -> str:
     return re.sub(r"`[^`]*`", " ", text)
 
 
-def without_examples(text: str, request: re.Pattern) -> str:
-    """The same without a request written "in quotation marks". A name, or the request's own word, can be marked."""
-    def keep(found: re.Match) -> str:
-        said = next(group for group in found.groups() if group is not None)
-        asked = request.search(said.casefold())
-        return " " if asked and (said[:asked.start()] + said[asked.end():]).strip() else found[0]
+def _inside(found: re.Match) -> str:
+    return next(group for group in found.groups() if group is not None)
 
-    return _EXAMPLE.sub(keep, text)
+
+def marked(text: str) -> list[str]:
+    """Each thing written "in quotation marks", in any style."""
+    return [_inside(found) for found in _EXAMPLE.finditer(text)]
+
+
+def without_examples(text: str, keep=None) -> str:
+    """The same without anything "in quotation marks". It can't ask for something or allow it. `keep(before, inside,
+    after)` says when it's only a name, like the address in: Underwrite "12 Oak St"."""
+    def swap(found: re.Match) -> str:
+        return found[0] if keep and keep(text[:found.start()], _inside(found), text[found.end():]) else " "
+
+    return _EXAMPLE.sub(swap, text)
 
 
 def doubts(text: str | None, posted=()) -> str:
