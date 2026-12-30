@@ -195,6 +195,7 @@ This is the one checklist for a new or changed skill. Other guides link here.
 
 - [ ] Built from `templates/skill/` in `Skills/<category>/<skill>/`; script works from the CLI
 - [ ] Reads DataSift through `clients/`, with no invented endpoints and no account IDs in config
+- [ ] If it calls an app, it imports that app's client from `clients/` (copied from the app project). It does not invent HTTP. See [`HOW_TO_CREATE_AN_APP.md`](HOW_TO_CREATE_AN_APP.md)
 - [ ] Writes preview first in the shared shape and wait for the operator; anything that acts on its own is saved off
 - [ ] A playbook checks each step with `clients/skill_gate.py`
 - [ ] `SKILL.md` covers inputs, secrets, reply format, rules (frontmatter is valid YAML, no `model:` block by hand)

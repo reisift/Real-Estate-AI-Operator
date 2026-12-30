@@ -1,14 +1,7 @@
 # Email
 
-Email a pile of records you already have.
+Canonical playbook: [`playbooks/email.md`](../../playbooks/email.md).
 
-The strategy is one records-page filter preset. The records in it are the ones you email. A person approves each send. Gmail is the one-off send. A campaign is SiftEmail (`apps/SiftEmail`, Instantly). That app is not cleaned up yet.
+Email a pile of records already in the account. A campaign is SiftEmail. One approved email is Gmail. Replies and status come back through the SiftEmail API. The DataSift record is updated.
 
-| Piece | What it does |
-|---|---|
-| Skill `sift-market-research` | Atlas. Which market is worth emailing |
-| The preset | Holds the records |
-| Skip trace | Run it when you need a number and do not have one. Email still needs an address on the record |
-| Gmail | One approved email. The activity log is where it should land once that write exists |
-
-Same skills as bulk SMS. Different preset, different send.
+Not live until SiftEmail has `API.md` and `clients/siftemail.py` copied into the employee repo `clients/` folder.

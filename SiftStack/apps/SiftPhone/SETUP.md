@@ -17,7 +17,7 @@ Do it in this order.
 
 ## 1. Its own repo
 
-The AI copies this folder into its own git repository, separate from the AI employee repo. You do not commit the phone inside the employee repo.
+The AI copies this folder into its own git repository, separate from the AI employee repo. You do not commit the phone inside the employee repo. Add that folder to the same workspace as the employee repo. Build path: [`guides/HOW_TO_CREATE_AN_APP.md`](../../../guides/HOW_TO_CREATE_AN_APP.md). When employees need to call the phone, ship `API.md` and `clients/siftphone.py`, then copy that client into the employee repo `clients/` folder.
 
 ## 2. Ask the AI
 
