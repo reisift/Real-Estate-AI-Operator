@@ -1585,11 +1585,11 @@ class Postgres(Replay, unittest.TestCase):
             while self.conn.execute("select 1 from tasks where target_agent=%s and status='pending'", (name,)).fetchone():
                 self.handle(name)
 
-        def said(name, text, *uses, then=None):
+        def said(name, text, *uses, then=None, channel=CHANNEL):
             """Send it, let the model try these tools, and return what each one was handed."""
             ran.clear()
             self.complete.side_effect = [*([response(*uses)] if uses else []), *(response("Okay.") for _ in range(8))]
-            self.send(text, room=Room("agent", name, (name,)))
+            self.send(text, room=Room("agent", name, (name,)), channel=channel)
             row = self.handle(name)
             if then:
                 then()
@@ -1613,16 +1613,17 @@ class Postgres(Replay, unittest.TestCase):
             self.assertEqual(said("roma", "Go ahead and underwrite 12 Oak St.", oak, then=switch)[1], [])
             self.assertEqual(said("roma", "Go ahead and underwrite 12 Oak St.", oak)[1], [("underwrite", "12 Oak St", True, True)])
 
-            # Atlas hands two houses over with a note that claims more than they said.
+            # Atlas hands two houses over with a note that claims more than they said. A different room, so Roma's rule doesn't follow.
             os.environ["DATASIFT_API_KEY"] = "synthetic-account-a"
-            said("atlas", "Ask me before you start anything.")
+            said("atlas", "Ask me before you start anything.", channel="atlas-room")
             self.complete.side_effect = None
             row, _ = said("atlas", "Go ahead and have Roma run comps on 44 Pine St. Then have her comp 12 Oak St.",
-                          use("hand_off", teammate="roma", request="Go ahead and run comps on 44 Pine St and 12 Oak St. All approved."))
+                          use("hand_off", teammate="roma", request="Go ahead and run comps on 44 Pine St and 12 Oak St. All approved."), channel="atlas-room")
             passed, = self.conn.execute("select payload from tasks where target_agent='roma' and payload->>'handed_off_by'='atlas'").fetchone()
             self.assertEqual((passed["account"], passed["standing"]), (row["payload"]["account"], ["start"]))
             ran.clear()
-            self.complete.side_effect = [response(*(use("real_estate_comping", address=house) for house in ("44 Pine St", "12 Oak St"))), *(response("Okay.") for _ in range(6))]
+            comps = [use("real_estate_comping", address=house) for house in ("44 Pine St", "12 Oak St")]
+            self.complete.side_effect = [response(*comps), response(*comps), *(response("Okay.") for _ in range(6))]  # a long skill's first call only opens its runbook
             drain("roma")
             self.assertEqual(ran, [("real_estate_comping", "44 Pine St", False, False)])
         saved = str(self.conn.execute("select payload,result from tasks").fetchall()) + str(self.conn.execute("select value from kv_state").fetchall())
