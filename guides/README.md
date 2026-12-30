@@ -24,7 +24,7 @@ New? Open [`START_HERE.md`](../START_HERE.md) in the main folder.
 | [`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md) | Name the team chat, change an employee's channel, add a shared channel like `#marketing` (Discord or Slack) |
 | [`API_KEYS_AND_SECRETS.md`](API_KEYS_AND_SECRETS.md) | See every key, where it comes from, where it goes (Core / Communication / Skills / Apps) |
 | [`../brain/interview.md`](../brain/interview.md) | Interview the operator so agents know the company |
-| [`MAKE_IT_YOURS.md`](MAKE_IT_YOURS.md) | Change the settings that are still the original builder's (time zone, Fly app name, test addresses) |
+| [`MAKE_IT_YOURS.md`](MAKE_IT_YOURS.md) | Change the settings that are still the original builder's (report times, time zone, Fly app name) |
 
 ## Run it
 

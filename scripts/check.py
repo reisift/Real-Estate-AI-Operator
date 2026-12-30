@@ -1285,6 +1285,7 @@ def check_replays() -> None:
         "test_listening",
         "test_supervisor.GatewayTests",
         "test_setup",
+        "test_setup_schedules",
         "test_throttle",
         "test_batch",
         "test_playbooks",

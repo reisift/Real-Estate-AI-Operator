@@ -216,7 +216,9 @@ class HygieneAudits(Boards):
 
 class LeadManagementKpi(Boards):
     def test_counts_flags_and_yesterdays_new_lead(self):
-        noon = NOW.astimezone(ZoneInfo("America/New_York")).replace(hour=12) - timedelta(days=1)
+        settings = self.agents[self.agent].skills_dir / "lead-management-kpi-qa" / "config.json"
+        zone = ZoneInfo(json.loads(settings.read_text(encoding="utf-8")).get("timezone") or "America/New_York")
+        noon = NOW.astimezone(zone).replace(hour=12) - timedelta(days=1)
         yesterday = noon.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         came_in = [{"event_type": "property.status.updated", "timestamp": yesterday, "source": "web",
                     "payload": {"property": {"status": ["", "New Lead"]}}}]

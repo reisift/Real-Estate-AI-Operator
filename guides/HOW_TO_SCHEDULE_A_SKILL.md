@@ -21,7 +21,7 @@ schedules:
 
 One employee can have several schedules: add another `- skill:` block. Time zone names: [the full list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones).
 
-Changing an existing time (for example Roma's) works the same way: edit `at:` and `timezone:`.
+To change an existing time or time zone, use `python scripts/setup_schedules.py`. It lists every employee's schedules and also updates the `timezone` in the skill's `config.json`, then reinstalls and accepts only the assignments that change touched. Steps: [`MAKE_IT_YOURS.md`](MAKE_IT_YOURS.md). A skill you build gets the same treatment when its `config.json` has a `timezone` setting.
 
 **The same skill twice a day.** Each schedule has an identity, and each identity fires once a day. A skill scheduled once is known by its name. Schedule it twice and each run is known by its time (`lead-management-kpi-qa@08:54`, `lead-management-kpi-qa@16:00`), or give each one an `id:` that stays put when you change the time:
 
@@ -57,7 +57,7 @@ This posts in the schedule's channel exactly as the real run would, and doesn't 
 
 ## 4. Make it live
 
-- **On your computer:** it fires while `python -m app.gateway` is running. If your computer is asleep at that time, it doesn't run.
+- **On your computer:** it fires while `python -m app.gateway` is running. After a change, stop it with Ctrl+C and start it again. If your computer is asleep at that time, it doesn't run.
 - **In the cloud:** `git push` (with [auto-deploy](HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md)), or `fly deploy --ha=false -a <your-app>`. Then `https://<your-app>.fly.dev/health` lists the schedule under `schedules`. To force a cloud run:
   `fly ssh console -a <your-app> --process-group worker -C "python scripts/run_schedule_now.py <employee> <skill>"`
 

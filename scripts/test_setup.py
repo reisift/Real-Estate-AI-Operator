@@ -33,7 +33,7 @@ os.environ.setdefault("MEMORY_BUS", "1")
 import catalog_doctor  # noqa: E402
 import verify_setup  # noqa: E402
 
-from app import bus, config, database_url, packages  # noqa: E402
+from app import bus, config, database_url, packages, registry  # noqa: E402
 
 SECRET = "hunter2secret"
 THREAD = "/threads/00000000-0000-0000-0000-000000000123"
@@ -85,9 +85,11 @@ async def invite():
     async def send(text):
         print("INVITED", text)
     person = Fake(id=7, bot=False, voice=Fake(channel=Fake(id=9)))
-    bot = gateway.AgentBot("atlas", intents=discord.Intents.default())
+    from app import config
+    first = config.DISCORD_AGENTS[0]
+    bot = gateway.AgentBot(first, intents=discord.Intents.default())
     await bot.on_message(Fake(id=1, author=person, guild=object(), webhook_id=None, content="join me on voice",
-                              mentions=[], channel=Fake(id=5, name="atlas", send=send), reference=None))
+                              mentions=[], channel=Fake(id=5, name=first, send=send), reference=None))
 async def main():
     gateway._prepare_voice()
     await invite()
@@ -105,7 +107,7 @@ asyncio.run(main())
 NO_VOICE = '''
 from app import discord_gateway as gateway
 print("OFF", gateway.VOICE_OFF)
-print("HELP", gateway._voice_help("atlas"))
+print("HELP", gateway._voice_help(gateway.config.DISCORD_AGENTS[0]))
 gateway._prepare_voice()
 '''
 HEALTH = '''
@@ -197,8 +199,8 @@ class Verifier(Fresh):
         self.assertEqual(code, 0, out)
         self.assertIn("Installed on this computer: YES", out)
         self.assertIn("Ready for local operation:  not checked", out)  # packages alone don't prove it
-        for name in ("Atlas", "Diggs", "Quinn", "Reed", "Roma"):
-            self.assertIn(name, out)
+        for agent in registry.load_agents().values():
+            self.assertIn(agent.label, out)
         self.assertNotIn("psycopg", out)
         self.assertIn("a later step", out)
 
@@ -237,11 +239,11 @@ class Verifier(Fresh):
             self.assertNotIn(SECRET, out)
 
     def test_launch_catches_settings_the_package_check_does_not(self):
-        token = {"CHAT_PLATFORM": "discord", "DISCORD_BOT_TOKEN_ATLAS": SECRET}
+        token = {"CHAT_PLATFORM": "discord", f"DISCORD_BOT_TOKEN_{config.DISCORD_AGENTS[0].upper()}": SECRET}
         cases = (
             ({"MEMORY_BUS": "1", **token}, 0, "chat has a token to connect with"),
             ({"MEMORY_BUS": "0", **token}, 1, "DATABASE_URL is empty"),
-            ({"MEMORY_BUS": "1", **token, "DISCORD_BOT_TOKEN_ATLAS": ""}, 1, "no Discord bot tokens"),
+            ({"MEMORY_BUS": "1", **token, f"DISCORD_BOT_TOKEN_{config.DISCORD_AGENTS[0].upper()}": ""}, 1, "no Discord bot tokens"),
             ({"MEMORY_BUS": "1", **token, "CHAT_PLATFORM": SECRET}, 1, "CHAT_PLATFORM must be discord or slack"),
         )
         for settings, expected, says in cases:
@@ -431,10 +433,10 @@ class TextChat(Fresh):
     def hello(self, *blocked):
         code, out = self.python("-c", HELLO, blocked=blocked, MEMORY_BUS="1")
         self.assertEqual(code, 0, out)
-        self.assertEqual(set(re.search(r"^SAID (.*)$", out, re.M)[1].split()), {"atlas", "diggs", "reed", "roma", "quinn"}, out)
+        self.assertEqual(set(re.search(r"^SAID (.*)$", out, re.M)[1].split()), set(config.DISCORD_AGENTS), out)
         return out
 
-    def test_hello_world_reaches_all_five_with_voice_and_database_blocked(self):
+    def test_hello_world_reaches_everyone_with_voice_and_database_blocked(self):
         out = self.hello(*DATABASE, *packages.VOICE)
         self.assertRegex(out, r"(?m)^LOADED\s*$")
         self.assertIn("INVITED Voice isn't available where I'm running. Text still works here.", out)
@@ -764,7 +766,7 @@ class CloudDatabase(Fresh):
         url = {"MEMORY_BUS": "0", "DATABASE_URL": f"postgresql://u:{SECRET}@127.0.0.1:1/x"}
         for how, why in (("missing", "isn't installed"), ("blocked", "Windows blocked one of its files")):
             code, out = self.python("-c", "from app import bus\nprint(bus._use_memory(), bus.storage_problem())\nbus.enqueue("
-                                    "target_agent='atlas', task_type='x', payload={}, source='chat')", **{how: DATABASE}, **url)
+                                    "target_agent='anyone', task_type='x', payload={}, source='chat')", **{how: DATABASE}, **url)
             self.assertNotEqual(code, 0)
             self.assertIn("False psycopg", out)
             self.assertIn(why, out)

@@ -25,8 +25,10 @@ change, start or delete anything during this check.
   every message gets answered twice.
 - Brain: which of brain/user.md, voice.md, roles.md, bio.md and business.md still
   say "Status: Not filled in"?
-- Settings: does Roma's schedule in agents/roma/agent.yaml still say 08:54
-  America/New_York?
+- Team members: list the folders under agents/. The names below are the starter
+  team. If mine is different, use whoever holds that skill now.
+- Settings: run python scripts/setup_schedules.py. Do the schedules still show
+  the shipped times in America/New_York?
 - GitHub: does git remote -v point to my own repo, or still to the class repo?
 
 Then show me one short list with three groups: Done, Not done yet, and Can't tell.
@@ -47,8 +49,8 @@ load brain/datasift/ (course pack). "how cool is DataSift" in #general makes
 all five pitch from it. "hello world" makes all five introduce themselves.
 Voice is optional and not part of setup. Text chat works without ElevenLabs.
 Discord voice, if I ask for it later, is guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md.
-After brain/interview.md, they also know my company. Untagged #general → the
-whole room answers. @ or naming one agent → only that agent. Diggs looks up DataSift records. Roma posts
+After brain/interview.md, they also know my company. An untagged job in #general
+→ one owner. "Discuss ..." → the whole room answers. @ or naming one agent → only that agent. Diggs looks up DataSift records. Roma posts
 the Lead Management KPI and QA report daily.
 
 Steps:
@@ -84,11 +86,15 @@ Steps:
    Before the first question, tell me I can stop any time by saying "that's enough
    for now." When I say it, save what you have, list what's still blank, and go to
    step 8. If I later say "interview me some more," start at the first blank.
-8. Apply guides/MAKE_IT_YOURS.md: my time zone, what time I want Roma's and
-   Quinn's reports, and Diggs's test address (ask me for one in my DataSift).
-   Skip the Fly app name. Restart the team so the changes load.
-9. Then: a question in #atlas; "@diggs look up <my address>"; then
-   python scripts/run_schedule_now.py roma lead-management-kpi-qa
+8. Apply guides/MAKE_IT_YOURS.md with python scripts/setup_schedules.py: my time
+   zone and what time I want each daily report. Ask separately about weekly
+   schedules like the Friday audits. Never edit an ab_cases.yaml or ask me for an
+   address here. Skip the Fly app name. Show me the new schedule list, then
+   restart the team so the changes load.
+9. Then: a question in one employee's channel; run one daily report with
+   python scripts/run_schedule_now.py <employee> <schedule>. Optionally I can try
+   a lookup in the channel of whoever holds datasift-record-lookup, typing the
+   address only there. Don't ask me to tell you the address or save it anywhere.
 10. My own private GitHub repo via the website + IDE (no GitHub CLI required):
     guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md steps 1–3. Commit brain +
     .env.example changes first; confirm .env is not committed. Show me the
@@ -103,15 +109,15 @@ Steps:
 After the pitch + Hello World + my brain interview, keep this order:
 A. Walk me through guides/HOW_THE_PIECES_FIT.md in a few sentences
    (agent vs skill vs script vs app) before we build anything.
-B. Test Diggs lookup and Roma's report (already installed — do not reinstall).
+B. Test the lookup and the daily reports from step 9 (already installed).
 C. Help me build ONE new skill against the DataSift API for an agent I name,
    following guides/HOW_TO_CREATE_A_SKILL.md, then guides/HOW_TO_ADD_A_SKILL.md
    (start from templates/skill/, A/B, install_skill.py, then
    scripts/assignments.py accept). The checklist at the end of
    HOW_TO_CREATE_A_SKILL.md is the one to check off.
    DataSift is the primary data source; optional vendor APIs are opt-in only.
-D. More skills only when I ask — still DataSift-first. Never duplicate Roma's
-   8:54 report. The catalog is `SiftStack/`. Read `SiftStack/MANIFEST.md` before
+D. More skills only when I ask — still DataSift-first. Never duplicate a report
+   that's already scheduled. The catalog is `SiftStack/`. Read `SiftStack/MANIFEST.md` before
    picking one. A file there is not installed until it is ported, A/B tested,
    and installed. Do not install a chain as a skill.
 E. Apps (SMS / scrapers) only after skill installs work. Apps are not skills.
