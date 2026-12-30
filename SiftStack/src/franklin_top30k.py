@@ -561,34 +561,11 @@ def rung_tag(label: str) -> str:
     return "Top30K " + label.replace("&", "and")
 
 
-# The only accounts this script may write to, pinned by account uuid so a
-# token for the right email on the wrong account still refuses.
-TARGETS = {"staging@example.com": "00000000-0000-0000-0000-000000000001",
-           "data-staging@example.com": "00000000-0000-0000-0000-000000000002"}
-
-
-def _ty1(target: str = "staging@example.com"):
-    """Session on the destination account. staging-account resolves from the _api store;
-    any other target needs REISIFT_TARGET_JWT (or a file via
-    REISIFT_TARGET_JWT_FILE) holding that account's pasted token."""
-    try:
-        from reisift_session import Session
-    except ImportError:  # staff-only: the public release leaves it out
-        raise SystemExit("writing to a target account is a staff path (a pasted token) and is not in this "
-                         "copy of SiftStack") from None
-    from siftmap_pull import Map
-    if target not in TARGETS:
-        raise SystemExit("REFUSING: %s is not an allowed target %s"
-                         % (target, sorted(TARGETS)))
-    f = os.environ.get("REISIFT_TARGET_JWT_FILE", "").strip()
-    if f and not os.environ.get("REISIFT_TARGET_JWT"):
-        os.environ["REISIFT_TARGET_JWT"] = open(f, encoding="utf-8").read().strip()
-    s = Session(target_email=target)
-    ident = s.verify_target()
-    if ident["account"] != TARGETS[target]:
-        raise SystemExit("REFUSING: token account %s is not %s (%s)"
-                         % (ident["account"], target, TARGETS[target]))
-    return s, Map(s), ident
+def _ty1():
+    """The phases that write to or read back the destination account signed in with a staff session, which
+    this copy leaves out. They stop here; probe, neighborhoods, count and sweep run on your own key."""
+    raise SystemExit("this phase needs a staff sign-in that is not in this copy of SiftStack: to load a saved "
+                     "pool into your own account, use skills/market-analysis/best-lists-chain/scripts/pull_by_ids.py")
 
 
 class AmbiguousSend(RuntimeError):
@@ -651,7 +628,7 @@ def phase_pull(args) -> None:
     sel = _load(os.path.join(OUT, "selection.json"))
     if not sel:
         raise SystemExit("run --phase sweep first")
-    s, m, ident = _ty1(args.target)
+    s, m, ident = _ty1()
     labels = {w["n"]: w["label"] for w in sel["walk"]}
     by_rung: dict[int, list] = {}
     for i, n in sel["claimed"].items():
@@ -746,7 +723,7 @@ def phase_pull(args) -> None:
 
 def phase_qa(args) -> None:
     sel = _load(os.path.join(OUT, "selection.json"))
-    s, m, ident = _ty1(args.target)
+    s, m, ident = _ty1()
     ids = list(sel["claimed"])
     saved = ty1_saved(m, ids)
     lists = s.call("/api/internal/list/?limit=999").get("results", [])
@@ -871,7 +848,7 @@ def phase_phones(args) -> None:
     detail, plus every record's owner for the dedupe."""
     import math
     import random
-    s, m, ident = _ty1(args.target)
+    s, m, ident = _ty1()
     lists = s.call("/api/internal/list/?limit=999").get("results", [])
     list_uuid = next(x["uuid"] for x in lists if x["title"] == LIST_TITLE)
     n_list = int(s.call("/api/internal/property/", method="POST", method_override="GET",
@@ -959,7 +936,7 @@ def phase_harvest(args) -> None:
     resumable: one record detail per unique owner (phones are owner-level)."""
     import threading
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    s, m, ident = _ty1(args.target)
+    s, m, ident = _ty1()
     lists = s.call("/api/internal/list/?limit=999").get("results", [])
     list_uuid = next(x["uuid"] for x in lists if x["title"] == LIST_TITLE)
     owners = _load(OWNERS_PATH)
@@ -1193,7 +1170,7 @@ def _check_owner(s, v: dict) -> list:
 def phase_writeback(args) -> None:
     """Write each scored tier onto the CRM phone as a tag. --commit writes."""
     import random
-    s, m, ident = _ty1(args.target)
+    s, m, ident = _ty1()
     got, _ = _harvested()
     cache = _load(SCORES_PATH, {})
     plan = _plan_writes(got, cache)
@@ -1326,7 +1303,7 @@ def phase_export(args) -> None:
     aq = _load(os.path.join(OUT, "address_quality.json"), {"zero_number": [], "off_zip": []})
     rows = _load(LIST_ROWS_PATH)
     if rows is None and not args.offline:
-        s, m, ident = _ty1(args.target)
+        s, m, ident = _ty1()
         lists = s.call("/api/internal/list/?limit=999").get("results", [])
         list_uuid = next(x["uuid"] for x in lists if x["title"] == LIST_TITLE)
         rows = _list_rows(s, list_uuid)
@@ -1548,8 +1525,6 @@ def main() -> int:
     ap.add_argument("--phase", required=True, choices=sorted(PHASES))
     ap.add_argument("--commit", action="store_true")
     ap.add_argument("--variant", default="auto", choices=("auto", "ai", "lists"))
-    ap.add_argument("--target", default="staging@example.com", choices=sorted(TARGETS),
-                    help="account the pull writes into (pull/qa phases)")
     ap.add_argument("--sample", type=int, default=800, help="owners to read (phones)")
     ap.add_argument("--seed", type=int, default=29)
     ap.add_argument("--workers", type=int, default=6, help="score: Trestle threads")

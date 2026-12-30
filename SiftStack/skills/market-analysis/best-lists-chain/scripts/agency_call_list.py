@@ -64,7 +64,7 @@ def slug(name: str) -> str:
 def uuid_map(args) -> dict:
     """dataflik id -> record uuid, from the pull_by_ids state for this pool and account."""
     p = Path(args.pool).resolve()
-    account = args.key_env.lower() or args.target.split("@")[0].replace("+", "_")
+    account = args.key_env.lower()
     st = d4d._load(Path("output/pull_by_ids") / account / ("%s_%s" % (p.parent.name, p.stem)) / "state.json", {})
     m = {**(st.get("existing") or {}), **(st.get("new_uuids") or {})}
     d4d.gate(bool(m), "no pull_by_ids state for %s on this account; pull it first" % args.pool)
@@ -339,7 +339,6 @@ def main() -> int:
     ap.add_argument("--pool", required=True, help="pool JSON from ai_pools.py (rank order, dataflik_id)")
     ap.add_argument("--list", dest="list_name", required=True, help="the DataSift list the pool was pulled onto")
     ap.add_argument("--about", default="", help="one sentence for the Read me: what the pool is, its buy box")
-    ap.add_argument("--target", default="", help="staff only: an allowlisted account by a pasted token (see pull_by_ids)")
     ap.add_argument("--key-env", default="", help="env var holding another account's Open API key (default: DATASIFT_API_KEY)")
     ap.add_argument("--expect-email", default="")
     ap.add_argument("--phase", required=True, choices=["harvest", "export", "all"])
