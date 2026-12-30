@@ -118,10 +118,13 @@ An **app** is a bolt-on tool with one stated function. The agent calls it to exe
 | App | Function |
 |---|---|
 | SiftPhone | The phone. Twilio for the call, and later one text and a reply on that same account. Folder is `SiftStack/apps/SiftPhone` |
-| Smarter Contact | Not split out yet. Create a campaign. Reply on a campaign thread |
+| SiftSMS | Texts. Bulk campaign or one approved send. Folder is `SiftStack/apps/SiftSMS` |
+| SiftDeep | Deep prospect one address already in DataSift. Folder is `SiftStack/apps/SiftDeep` |
 | SiftFTM | The first-to-market page. Each pull, how many records were pulled, how many were added. Folder is `SiftStack/apps/SiftFTM` |
 
-SiftPhone is its own Fly app. SiftFTM is its own Fly app. The employee image is Python, so neither one is a process on that app. Follow `SiftStack/apps/SiftPhone/SETUP.md` and `SiftStack/apps/SiftFTM/SETUP.md`. Keys live in `.env`. A person still approves a send. Build an app only after its function is one sentence a user can bolt on.
+Each app is its own Fly app. The employee image is Python, and it does not copy `SiftStack/`. Keys live in `.env`. A person still approves a send.
+
+Build an app with [`HOW_TO_CREATE_AN_APP.md`](HOW_TO_CREATE_AN_APP.md). Prefer a new project folder, added to the same workspace. Every app ships `API.md` and `clients/<app>.py`. Copy that client into this repo's `clients/` folder so a skill can import it. Without that copy, the employees cannot call the app.
 
 ### Name collision: “Fly app”
 
@@ -134,7 +137,7 @@ In Fly docs, **app** means your cloud project name (`fly apps create …`). The 
 | | Agent | Skill | Script | App (bolt-on) |
 |---|---|---|---|---|
 | **Is** | Employee you talk to | One job that employee owns | Python that executes the job | One function the agent calls |
-| **Lives** | `agents/<name>/` | `Skills/<category>/<skill>/` + a copy under each agent that holds it | `Skills/<category>/<skill>/scripts/` | Its own process. SiftPhone is its own Fly app |
+| **Lives** | `agents/<name>/` | `Skills/<category>/<skill>/` + a copy under each agent that holds it | `Skills/<category>/<skill>/scripts/` | Its own process. Prefer its own project folder. Client copy lives in `clients/` |
 | **Talks in Discord?** | Yes | No (agent does) | No | No |
 | **Calls APIs?** | Via skills and apps | Via its script | Yes | Yes (its own process) |
 | **You add one when…** | Role needs its own owner | Someone needs a new capability | Always, as part of a skill | A user should be able to bolt on that one function |
@@ -161,6 +164,7 @@ A playbook tells the agent which of those to run together. The marketing agent's
 | Goal | Guide |
 |---|---|
 | Create a skill | [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md) |
+| Create an app | [`HOW_TO_CREATE_AN_APP.md`](HOW_TO_CREATE_AN_APP.md) |
 | Add a skill to an employee | [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) |
 | Hand a skill to another employee | [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md) |
 | Remove a skill from an employee | [`HOW_TO_REMOVE_A_SKILL.md`](HOW_TO_REMOVE_A_SKILL.md) |

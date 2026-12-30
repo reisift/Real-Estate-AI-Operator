@@ -39,6 +39,7 @@ New? Open [`START_HERE.md`](../START_HERE.md) in the main folder.
 | Guide | Use it to |
 |---|---|
 | [`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md) | Build a new skill (DataSift-first) from `templates/skill/`, through the A/B test. Holds the one checklist for a new or changed skill |
+| [`HOW_TO_CREATE_AN_APP.md`](HOW_TO_CREATE_AN_APP.md) | Build a bolt-on app: `API.md`, a Python client, then copy that client into `clients/` so the employees can call it |
 | [`HOW_TO_ADD_A_SKILL.md`](HOW_TO_ADD_A_SKILL.md) | Put an existing skill on an employee, or on a second one, with that employee's own settings (read only, paid limit). Also how to undo it |
 | [`HOW_TO_REMOVE_A_SKILL.md`](HOW_TO_REMOVE_A_SKILL.md) | Switch a skill off for an employee, or take it off. The skill stays in `Skills/` |
 | [`HOW_TO_MOVE_A_SKILL.md`](HOW_TO_MOVE_A_SKILL.md) | Hand a skill from one employee to another |

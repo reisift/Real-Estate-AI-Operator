@@ -44,7 +44,7 @@ Operators are beginners, and many will skip the starter prompt. Don't wait for i
 
 **How it runs:** `app/gateway.py` → Discord or Slack gateway → `app/inbox.py` + `app/channels.py` → task bus → `app/dispatcher.py` → `app/runner.py` → `app/chat.py`. Scheduler runs inside the dispatcher from each `agent.yaml` `schedules:`.
 
-**Layers:** agent (employee) owns skills; a skill is `SKILL.md` + tool adapter + Python script, with a generated `skill.yaml` manifest; bolt-on **apps** (SMS / dialer / scrapers) are separate machines, not skills. Teach operators this before they build: [`guides/HOW_THE_PIECES_FIT.md`](guides/HOW_THE_PIECES_FIT.md).
+**Layers:** agent (employee) owns skills; a skill is `SKILL.md` + tool adapter + Python script, with a generated `skill.yaml` manifest; bolt-on **apps** (SMS / dialer / scrapers) are separate machines, not skills. Teach operators this before they build: [`guides/HOW_THE_PIECES_FIT.md`](guides/HOW_THE_PIECES_FIT.md). A new app follows [`guides/HOW_TO_CREATE_AN_APP.md`](guides/HOW_TO_CREATE_AN_APP.md): `API.md`, `clients/<app>.py`, then copy that client into this repo's `clients/` so employees can call it. Prefer a new project folder for the app.
 
 **Assignments:** an agent holding a skill is an assignment: the installed copy plus that agent's settings under `assignments:` in `agent.yaml` (`enabled`, `writes`, `paid_opens_per_pull`, `note`). Two agents can share one definition with different access. A switched-off skill is gone on the next call. A previewed write, queued job or batch is bound to the assignment's fingerprint (`app/fingerprint.py`) and pauses if anything in it changed. `python scripts/assignments.py` lists touched assignments; `accept` runs the tests named in `reference/skill-tests.yaml` and locks them (`reference/assignments.lock`); a skill with no test that calls its own script can't be locked. What counts as the operator's yes: `reference/approvals.md`. New agents start from `templates/agent/` (`detail_opens_per_pull: 0`, no schedules); new skills from `templates/skill/`. Schedules have stable identities (`id:` or `skill@time`), validated inputs, and never grant writes or spend.
 
@@ -61,6 +61,7 @@ System prompt per agent: `agent.yaml` + root `TEAM.md` + core brain + the agent'
 | `STARTER_PROMPT.md` | Paste into the AI to walk setup |
 | `README.md` | Product / technical overview |
 | `guides/HOW_THE_PIECES_FIT.md` | Agent / skill / script / app — explain before they build |
+| `guides/HOW_TO_CREATE_AN_APP.md` | New app: API docs, Python client, copy the client into `clients/` |
 | `templates/` | Starting copies for a new skill and a new agent, tested offline by `check.py` |
 | `brain/interview.md` | First setup interview |
 | `scripts/catalog_doctor.py` | Which `.env` names are set (never prints values) |
