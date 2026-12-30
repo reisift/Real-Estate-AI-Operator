@@ -441,6 +441,8 @@ def _operator_message(agent, payload, heard, background):
                      + json.dumps(carried, ensure_ascii=False, default=str))
         return note
     prefix = background + "\n" if background else ""
+    if rules := asks.reminder(payload.get("standing")):
+        prefix += f"Said earlier by the operator and still in force: {' '.join(rules.splitlines())}\n"
     if payload.get("kind") == "specialist":
         prefix += ("Private specialist request. Return findings to the owner, not a public reply. "
                    "Use only these inputs and the brain; no live pulls. State missing facts.\n"
@@ -638,7 +640,7 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
                     "Ask for missing geography. Do not open property detail or use street autocomplete.")
         # A correction or rerun can arrive before the original job has even been saved.
         if action == "map-detail" and (payload.get("rerun") or payload.get("correction") or _NO_USAGE.search(heard)
-                                       or not detail_asked(heard, prior)):
+                                       or not detail_asked(heard, prior, payload.get("standing"))):
             return "No detail opened. Use a free search or ask for a fresh direct request before spending property usage."
     if managed and tool.name == "update_brain":
         return "Only return findings. A read objective is not permission to update shared memory."
@@ -1553,9 +1555,9 @@ def _answers_last(heard: str, prior: str) -> bool:
     return bool(ours) and not quotes.mismatch(heard, ours[-1], [turn for turn in ours[:-1] if turn.strip() != ours[-1].strip()])
 
 
-def detail_asked(heard: str, prior: str = "") -> bool:
+def detail_asked(heard: str, prior: str = "", standing: list | None = None) -> bool:
     """True when this turn, or a continue after a prior open, asks to spend a detail pull."""
-    if _NO_USAGE.search(heard or "") or asks.holds_spending(heard) or "spend" in _standing(heard, prior):
+    if _NO_USAGE.search(heard or "") or asks.holds_spending(heard) or {"start", "spend"} & set(_standing({"standing": standing}, heard, prior)):
         return False
     if any(_DETAIL_ASK.search(part) for part in asks.said(heard, asks.named)):
         return True
@@ -1571,7 +1573,7 @@ def owner_map_detail(payload: dict, heard: str, prior: str, action: str) -> bool
         and not payload.get("delegated")
         and not payload.get("rerun")
         and not payload.get("correction")
-        and detail_asked(heard, prior)
+        and detail_asked(heard, prior, payload.get("standing"))
     )
 
 
@@ -1635,8 +1637,11 @@ def _answered_request(heard: str, prior: str) -> str:
     return ""
 
 
-def _standing(heard: str, prior: str) -> str:
-    """What they told us earlier to check with them about, if they haven't lifted it."""
+def _standing(payload: dict, heard: str, prior: str) -> list[str]:
+    """What they told us earlier to check with them about, if they haven't lifted it. Intake works it out and saves it with
+    the turn. A turn queued before that was added still reads it from the recent messages."""
+    if payload.get("standing") is not None:
+        return payload["standing"]
     turns = re.split(r"(?m)^(?=(?:You|Operator): )", prior or "")
     earlier = [turn[10:].strip() for turn in turns if turn.startswith("Operator: ")]
     return asks.standing(earlier, heard, (jobs._DIRECT | jobs._ESTIMATES).values())
@@ -1647,7 +1652,7 @@ def _direct_operator(payload: dict, tool_name: str, heard: str, prior: str) -> d
     a county or type answer belongs to."""
     if tool_name not in jobs._DIRECT and tool_name not in jobs._ESTIMATES:
         return payload
-    if not _not_operator(payload) and (held := _standing(heard, prior)):
+    if not _not_operator(payload) and (held := asks.reminder(_standing(payload, heard, prior))):
         payload = {**payload, "text": f"{held}\n{payload.get('text') or heard}"}
     if tool_name != "market_analysis":
         return payload

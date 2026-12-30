@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from . import quotes, usage
+from . import config, quotes, usage
 
 _CUT = "\n\0\n"
 # Has a "no" in it, but isn't one.
@@ -44,6 +44,13 @@ _WRITE = (r"(?:post(?:s|ed|ing)?|publish\w*|upload\w*|shar(?:e|ed|ing)|send|sent
           r"|writ\w*|sav(?:e|ed|ing)|notes?|attach\w*)")
 _PAID = r"(?:spend\w*|usage|credits?|paid|charg\w*)"
 _SPEND = r"(?:spend(?:s|ing)?(?! \$?\d)|usage|credits|paid (?:opens?|pulls?|reads?|data|details?|usage|anything))"
+_ROOM = r"(?:in|to|on|within) (?:(?:the|this|our|my) )?(?:chat|channel|thread|room|conversation|discord|slack|dms?)"
+_HERE = (rf"(?:{_ROOM}|(?:right )?here|between (?:us|you and me)|to (?:ourselves|yourself|us|me)|(?:in )?private|in-?house"
+         r"|confidential|internal|secret|quiet)\b")
+_IN_CHAT = re.compile(  # Where the answer stays. "Keep me posted in chat" is about them, not the result.
+    rf"\b(?:keep|kept|leave|hold) (?:(?!me\b|us\b|you\b|your\b)[\w'-]+ ){{0,5}}?{_HERE}|\bstays? {_HERE}"
+    rf"|\b(?:only|just|strictly) (?:(?!you\b)[\w'-]+ ){{0,5}}?(?:{_ROOM}|here)\b|\b(?:chat|here|internal|private)[- ]only\b"
+    r"|\b(?:nowhere|anywhere|nobody|no one) else\b")
 _KEEP_BACK = re.compile(
     r"\b(?:preview|dry run|just show|only show|show me first|read[- ]only|off the record|(?:keep|kept) (?:it|this|that) (?:private|between us)"
     r"|(?:for )?my eyes only|privately|(?:off|out of) (?:of )?(?:the |my |our )?(?:board|record|crm|datasift)"
@@ -54,6 +61,15 @@ _FREE_ONLY = re.compile(
     r"(?: all| completely| totally)? free\b(?! and clear| of (?:liens?|debt))"
     r"|\b(?:only|just|stick (?:to|with)|keep (?:it|this)(?: to)?) (?:(?!you|i\b|we\b)\w+ ){0,3}free\b(?! and clear| of (?:liens?|debt))"
     r"|\b(?:if|as long as|so long as|provided)\b[^.!?;,]{0,20}\b(?:(?:doesn't|does not|don't|won't|will not|isn't going to) (?:cost|charge)|costs? (?:me |us )?(?:nothing|zero|\$?0\b)|no (?:cost|charge))")
+# It has to be free, or can't cost them anything. Not "free and clear", "free of liens" or "the seller should be free Friday".
+_MUST_BE_FREE = re.compile(
+    r"(?:(?<!\bi )(?<!\bwe )(?<!\byou )(?<!\bhe )(?<!\bshe )(?<!\bthey )(?<!seller )(?<!owner )(?<!buyer )\b(?:must|should|(?:has|have|needs?|got|ought) to|gotta)\b"
+    r"|\b(?:want|need|make sure|ensure|keep|leave)\b)[^.!?;,]{0,30}?\bfree\b"
+    r"(?! and clear| of (?!charge|cost)| (?:to|on|at|by|this|next|after|before|until|up|in|today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b)"
+    r"|\b(?:can't|cannot|can not|mustn't|must not|shouldn't|should not|may not|won't|will not|doesn't|does not|not) (?:\w+ )?cost (?:me |us )?"
+    r"(?:anything|money|extra|a (?:dime|cent|penny|thing)|(?=[.!?;,]|$))|\bcosts? (?:me |us )?(?:nothing|zero)\b"
+    r"|\b(?:no|zero) (?:costs?|charges?)\b(?! (?:to|for) (?:the |my )?(?:seller|buyer|owner))"
+    r"|\b(?:don't|do not|won't|can't|cannot|not|never|without) (?:\w+ ){0,2}?pay(?:ing)? (?:for (?:it|this|that|anything|data)|anything|a (?:dime|cent|penny))\b")
 _POST_WORD = re.compile(r"\b(?:post(?:s|ed|ing)?|publish\w*|upload\w*)\b(?!-)")
 _POST_ORDER = re.compile(
     r"(?:(?:^|[.,;:!?\n\0])\s*|\b(?:and|then|also|please|you|(?:want|need|remember|like|sure|you) to)\s+)(?:post|publish|upload)\b"
@@ -76,10 +92,11 @@ _OK = (r"(?:\w+ )?(?:ok|okay|approval|permission|go-?ahead|sign-?off|say-?so|con
        r"|green light|thumbs up|yes)\b")
 _DECIDE = (r"(?:approv\w*|confirm\w*|ok(?:ay)?(?:ed|'d)?|authoriz\w*|sign(?:ed)? off|agree\w*|green-?light\w*"
            r"|(?:say|said) (?:so|yes|go|ok|okay|when|it's)|clear(?:ed)? (?:it|this|that)|(?:give|gave|given|tell|told|let) you)\b")
+_US = r"(?:me|us|(?:my|our) [\w-]+)\b"  # "Check with my partner first" waits the same way.
 _START_OF = r"(?:^|[,;:]\s*|\b(?:and|but|please|just|then|also|always|should|must|you|(?:you|need) to) )"
-_CHECK = r"(?:check(?: in| back)?|confirm|clear (?:it|this|that)|run (?:it|this|that)|verify|talk) (?:with|by|past|to) (?:me|us)\b"
+_CHECK = rf"(?:check(?: in| back)?|confirm|clear (?:it|this|that)|run (?:it|this|that)|verify|talk) (?:with|by|past|to) {_US}"
 _GATE = re.compile(
-    rf"\b(?:ask|tell|show|send|give|warn|alert|notify|ping|text|message|consult) (?:me|us)\b|\blet (?:me|us)\b|\b{_CHECK}"
+    rf"\b(?:ask|tell|show|send|give|warn|alert|notify|ping|text|message|consult) (?:me|us)\b|\b(?:ask|consult|hear from) {_US}|\blet (?:me|us)\b|\b{_CHECK}"
     rf"|\b(?:my|our) {_OK}|\b(?:for|get|have|need) (?:an? |the )?{_OK}"
     r"|\b(?:i|we)(?:'d| would)? (?:want|need|have|like|get|must|should) (?:to )?(?:\w+ )?(?:approve|confirm|ok|okay|see|review|sign off|check|decide|authorize|know|look|read|hear)\b"
     rf"|{_START_OF}(?:ask|check|confirm|check in|double-?check)(?= (?:first|before|again)\b|\s*(?:[,;]|$))"
@@ -91,12 +108,12 @@ _BEFORE = re.compile(
     r"|(?:the |any )?(?:spend|post|run|start|usage|credits|upload|charges?|cost|changes?|write)\b"
     r"|(?!closing|listing|selling|buying|morning|evening|meeting|building|spring|leaving|moving)(?:\w+ly )?\w+ing\b)(?P<held>[^,;]*)")
 _FIRST = re.compile(
-    rf"(?:\b(?:ask (?:me|us)|{_CHECK})|{_START_OF}(?:ask|check|confirm)|\blet (?:me|us) know)(?P<held>(?: (?:about|if|whether|for|on|to)\b[^,;]{{0,50}})?) first\b(?P<more>(?: (?:about|if|whether|for|on)\b[^,;]*)?)"
-    rf"|(?:^|[,;:]\s*|\b(?:and|but|please) )first,? (?:please )?(?:ask (?:me|us)|{_CHECK}|get (?:my|our) {_OK})")
+    rf"(?:\b(?:ask {_US}|{_CHECK})|{_START_OF}(?:ask|check|confirm)|\blet (?:me|us) know)(?P<held>(?: (?:about|if|whether|for|on|to)\b[^,;]{{0,50}})?) first\b(?P<more>(?: (?:about|if|whether|for|on)\b[^,;]*)?)"
+    rf"|(?:^|[,;:]\s*|\b(?:and|but|please) )first,? (?:please )?(?:ask {_US}|{_CHECK}|get (?:my|our) {_OK})")
 _LOOK = re.compile(  # Seeing it first holds the post. They can't see it until it's done.
-    r"\b(?:let me|(?:i|we)(?:'d| would)? (?:want|need|have|like) to) (?:\w+ )?(?:see|review|look|read|check)\b(?P<held>[^,;]*) first\b")
+    r"\b(?:let (?:me|us|(?:my|our) [\w-]+)|(?:i|we)(?:'d| would)? (?:want|need|have|like) to) (?:\w+ )?(?:see|review|look|read|check)\b(?P<held>[^,;]*) first\b")
 _APPROVE = re.compile(
-    r"\b(?:let me|(?:i|we)(?:'ll| will| must|(?:'d| would)? (?:want|need|have|like) to)) (?:\w+ )?(?:approve|authorize|sign off|ok|okay|green-?light)\b(?P<held>[^,;]*)")
+    r"\b(?:let (?:me|us|(?:my|our) [\w-]+)|(?:i|we)(?:'ll| will| must|(?:'d| would)? (?:want|need|have|like) to)) (?:\w+ )?(?:approve|authorize|sign off|ok|okay|green-?light)\b(?P<held>[^,;]*)")
 _WHEN = re.compile(
     rf"\b(?:after|once|when|whenever|if|as soon as|until|till|til|unless) (?:i|we)(?:'(?:ve|ll|d|m))?(?: (?:have|had|can|could|will|get to|do|first|\w+ly))* {_DECIDE}"
     r"|\b(?:until|till|til) (?:i|we)\b|\bunless (?:i|we)(?:'ve)? (?:\w+ )?(?:ask|check|review|see|look|hear|reply|answer|verify|tell|told|want|request)\w*"
@@ -105,9 +122,36 @@ _WHEN = re.compile(
 _NEEDS_OK = re.compile(
     rf"\b(?:until|unless|after|once|upon|on|pending|only with|subject to|needs?|requires?|get|gets|want|for|contingent on|depend\w* on) (?:you (?:have|get|got) )?(?:my|our) {_OK}"
     rf"|\b(?:my|our) {_OK} (?:is |comes? |goes )?(?:required|needed|first)\b|\b(?:wait|hold|ask|stop)(?: (?:me|off|on))? for (?:me|us|an? |the )?\s?{_OK}")
+# Somebody else's go-ahead counts the same as theirs: "only if my manager approves", "once Dana signs off".
+_WHO = r"(?:(?!i\b|we\b|you\b|and\b|or\b|but\b)[\w'-]+ ){1,4}?"
+_AN_OK = r"(?:approval|permission|go-?ahead|sign-?off|say-?so|consent|blessing|authorization|green light|thumbs up)\b"
+_THEIR_OK = rf"(?:(?:my|our|his|her|their|the|an?|any) (?:[\w'-]+ ){{0,2}}?|[\w-]+'s? |[\w-]+ )?{_AN_OK}|(?:(?:his|her|their)|(?:my |our |the )?[\w-]+'s) (?:ok|okay)\b"
+_SOMEONE_DECIDES = re.compile(
+    rf"\b(?:after|once|when|whenever|if|as soon as|as long as|provided|assuming|until|till|til|unless) (?:that )?{_WHO}(?:(?:has|have|had|can|could|will|gets? to|does|first|also|\w+ly) )*"
+    r"(?:approv\w*|authoriz\w*|ok(?:ay)?(?:s|ed|'s|'d)?|signs? off|signed off|agrees?|agreed|green-?light\w*|confirms?|confirmed"
+    r"|(?:say|says|said) (?:so|yes|go|ok|okay|it's)|clear(?:s|ed)? (?:it|this|that)|(?:is|are) (?:ok|okay|fine|good|on board) with (?:it|this|that)"
+    rf"|(?:give|gives|gave|given)(?: (?:me|us|you|it))? (?:(?:the|his|her|their|an?) )?(?:{_AN_OK}|ok\b|okay\b|nod\b))(?![\w'])"
+    rf"|\b(?:until|till|unless|after|once|upon|pending|awaiting|only with|needs?|requires?|subject to|contingent on|depend\w* on|wait(?:ing)? (?:on|for)|get|want) (?:you (?:have|get|got) )?(?:{_THEIR_OK})"
+    rf"|\b(?:{_THEIR_OK}) (?:is |comes? |goes )?(?:still )?(?:required|needed|pending|first)\b"
+    rf"|(?:^|\b){_WHO}(?:still )?(?:needs? to|has to|have to|wants? to|must|should|gets? to|will have to) (?:\w+ )?(?:approve|authorize|sign off|okay|ok|agree|green-?light|decide|clear (?:it|this|that))\b")
+# They say nobody has approved it yet, or they haven't made up their mind.
+_UNAPPROVED = re.compile(
+    r"(?:n't|\b(?:havent|hasnt|isnt|not|never|nobody|no one|yet to))(?: (?:has|have|been|yet|actually|even|really|fully|formally|officially|it|this|that))* "
+    r"(?:approv(?:e|ed|ing)|authoriz(?:e|ed)|signed off(?: on)?|okayed|ok'd|green-?lit|agreed(?: to)?|said yes(?: to)?|(?:given|gave) (?:you )?(?:(?:my|our|the|an?|any) )?(?:approval|permission|go-?ahead|okay|ok))\b(?P<about>[^,;]*)"
+    r"|\bunapproved\b(?P<rest>[^,;]*)|\b(?:no|without) approval yet\b")
+_UNDECIDED = re.compile(
+    r"\bstill (?:deciding|thinking (?:about|on|over|it)|undecided)\b"
+    r"|(?:n't|\bnot)(?: yet)? (?:decided|made up (?:my|our) minds?)(?= (?:yet|if|whether|on (?:it|this|that))\b|\s*(?:[,;]|$))"
+    r"|\b(?:i'm|i am|we're|we are) not (?:sure|ready)(?: (?:yet|about (?:it|this|that)|for (?:it|this|that)|to (?:run|start|spend|post|proceed|commit)|(?:if )?(?:i|we) (?:want|should)))[^,;]*")
+_ABOUT_OURS = re.compile(r"\b(?:it|this|that|these|those|any|anything|work|job|request|run|budget|costs?|charges?)\b")
+# The seller, the bank or the court deciding is about the deal, not about whether we may start.
+_DEAL_SIDE = re.compile(
+    r"\b(?:sellers?|buyers?|(?:home)?owners?|banks?|lenders?|courts?|judge|city|county|hoa|tenants?|heirs?|executor|attorneys?|realtors?|title|insur\w+|permits?"
+    r"|short sale|sale|loans?|mortgage|offers?|contracts?|zoning|appraisers?|inspectors?|estate|probate|closing|financing)\b")
+_FINDING_OUT = re.compile(r"\b(?:let (?:me|us) know|tell (?:me|us)|flag|find out|see|verify)\b[^,;]*$")  # "Let me know if they agree"
 _WAIT = re.compile(
     rf"{_START_OF}(?:(?:wait|hold(?: off| on| up)?|pause|stand by|sit tight|stop)(?: (?:it|that|this|there|here))? "
-    r"(?=(?:until|till|til|before|for (?:me|us|now)|on (?:me|that|this|it|post\w*|spend\w*|start\w*|running|the)|to (?:run|start|post|spend|proceed))\b)|hold off\s*(?=[,;]|$))(?P<held>[^,;]*)")
+    r"(?=(?:until|till|til|before|for (?:me|us|now|my|our)|on (?:me|my|our|that|this|it|post\w*|spend\w*|start\w*|running|the)|to (?:run|start|post|spend|proceed))\b)|hold off\s*(?=[,;]|$))(?P<held>[^,;]*)")
 _NOT_YET = re.compile(
     r"(?:n't|\b(?:dont|do not|never|not))(?: (?:to|you|want|actually|please|even|ever|just))* "
     r"(?:start|proceed|begin|go ahead|move forward|launch|kick (?:it|this) off|(?:run|do|underwrite) (?:it|this|that|anything|any of (?:it|this)))"
@@ -128,8 +172,37 @@ _HOLDS_START = re.compile(
     r"(?<!the )(?<!this )(?<!that )(?<!my )(?<!your )\bunderwrit\w*|\b(?:run|running|start\w*|begin\w*|proceed\w*|go ahead|launch\w*|kick\w*|pull|pulling"
     r"|analy[sz]\w*|find|finding|do(?:ing)? (?:it|this|that|any\w*))\b")
 _NOT_OURS = re.compile(r"\b(?:call\w*|text\w*|email\w*|contact\w*|reach\w*|offer\w*|bid\w*|sign|signing|negotiat\w*|meet\w*|visit\w*|talk\w*)\b")
-_GO = re.compile(
-    r"\b(?:go ahead|go for it|(?:i|we) (?:approve|authorize)|approved|you have my|no need to ask|(?:ok|okay|fine|good) to (?:start|run|go|proceed))\b(?! (?:the )?(?:spend|post|usage|credits))")
+# A yes that names the work: "go ahead and underwrite ...", "approved, run the comps ...".
+_GO_TO_IT = re.compile(
+    r"\b(?:go ahead|go for it|approved|(?:i|we) (?:approve|authorize)|you have my \w+|(?:ok|okay|fine|good) to)\W+"
+    r"(?:(?:and|with|to|on|please|now|just|the|that|this|a|an|me|run|rerun|do|start|find|pull|get|put|together)\W+)*$")
+# For good, not just this time.
+_ONWARD = re.compile(
+    r"\b(?:from (?:now|here|this point) on(?:wards?)?(?: out)?|(?:going|moving) forward|always|(?:every|each|any) ?time|whenever|in (?:the )?future"
+    r"|any ?more|no longer|permanently|for good|as a rule|by default|ever again|again)\b")
+_EVERYTHING = re.compile(r"\b(?:anything|everything|any|all|every|each|ever|never|nothing|no spending|no posting)\b")
+_THIS_ONE = re.compile(r"\b(?:it|this|that|these|those|here)\b|\b(?:on|for|at) \d")
+_FOR_NOW = re.compile(r"\b(?:yet|for now|right now|today|tonight|tomorrow|this (?:time|one|week))\b")
+_FORBIDS = re.compile(  # Telling us not to, rather than telling us about it.
+    r"(?:\W|\b(?:hey|and|so|also|please|ok|okay|just|roma|atlas|diggs|reed|quinn|always|from now on|going forward)\b)*"
+    r"(?:don't|dont|do not|no|only|keep|leave|stick|stop|avoid|use only|(?:i|we) (?:don't|do not|never) want|nothing (?:gets|goes|should|is)"
+    r"|you (?:can't|cannot|may not|must not|mustn't|shouldn't|should not)|never (?:spend|post|publish|upload|share|tag|save|write|charge|pay|open|use|touch|change)"
+    r"|everything (?:stays|should|must|has))\b")
+_NO_ASKING = re.compile(
+    r"(?:\b(?:dont|do not|not|no|never|stop|quit|without|needn't|no more|no longer)|(?:\b(?:do|does|need))?n't)(?: (?:have|has|need|needing|bother|to|keep|you|any|more|always|the|ever|even))*"
+    r" (?:ask(?:ing)?|check(?:ing)?(?: in)?(?: with)?|confirm(?:ing)?(?: with)?|wait(?:ing)?(?: (?:for|on))?|run(?:ning)? (?:it|this|that|things|everything) (?:by|past))\b"
+    r"(?: (?:me|us)\b)?(?: for\b)?(?:(?: (?:my|our|an?|any))? (?:ok|okay|approval|permission|go-?ahead|sign-?off)\b)?")
+_DROP_RULE = re.compile(
+    r"\b(?:forget|ignore|drop|cancel|scrap|lift|remove|clear|end|undo) (?:what i said about |about )?(?:(?:the|that|my|our|those|all) )*(?:old |earlier |spending |posting |asking )*"
+    r"(?:rules?|limits?|restrictions?|conditions?|asking(?: me)?(?: first)?)\b")
+_MAY = re.compile(
+    r"\b(?:go ahead|go for it|approved|you have my (?:ok|okay|approval|permission|go-?ahead|blessing)|(?:i|we) (?:approve|authorize)(?: (?:it|this|that))?"
+    r"|(?:you (?:can|may|could)|(?:you're|you are) (?:free|allowed|welcome|clear|good|ok|okay|fine)|(?:it's|it is|that's) (?:ok|okay|fine|good)|feel free|(?:ok|okay|fine|good))(?: to)?(?: just)?)\b")
+_GO_AHEAD = re.compile(r"\b(?:go ahead|go for it|approved|you have my (?:ok|okay|approval|permission|go-?ahead|blessing)|(?:i|we) (?:approve|authorize)(?: (?:it|this|that))?)\b")
+_ONLY_ASKING = re.compile(  # What's left when a sentence is about nothing but the asking.
+    r"(?:\W|\b(?:and|or|both|with|on|for|to|the|a|my|our|me|us|i|we|you|your|it|this|that|do|does|will|be|is|as|please|yes|yeah|yep|sure|ok|okay|so|now|just|then|also|actually"
+    r"|first|before|start|starting|run|running|proceed|spend|spending|post|posting|publish|publishing|use|using|property|usage|credits?|money|anything|everything|things|all|any|each"
+    r"|thanks|thank|hey|hi|team|everyone|" + "|".join(map(re.escape, config.DISCORD_AGENTS or ("roma",))) + r")\b)*")
 _GO_SPEND = re.compile(r"\b(?:use|spend|approve|authorize|approved)\b[^.!?;]{0,25}\b(?:usage|credits)\b|\b(?:ok|okay|fine|good|free|ahead and) (?:to )?spend\b|\bwith credits\b")
 
 
@@ -255,7 +328,8 @@ def _waiting(line: str) -> set[str]:
     out: set[str] = set()
 
     def ours(found: re.Match) -> bool:
-        return _NOT_NEEDED.search(line[:found.start()] + (found[0][:len(found[0]) - len(found[0].lstrip())])) is None
+        lead = re.match(r"\s*(?:(?:you|need|have) )*(?:to )?", found[0])[0]  # "No need to ask first" starts at "need to".
+        return _NOT_NEEDED.search(line[:found.start()] + lead) is None
 
     gates = [gate for gate in _GATE.finditer(line) if ours(gate)]
     for found in _BEFORE.finditer(line):
@@ -286,6 +360,18 @@ def _waiting(line: str) -> set[str]:
             clause = min(clause, no.start())
         after = re.split(r"[;]" if not ahead.strip() else r"[,;]|\b(?:but|and|then)\b", line[found.start():])[0]
         out |= _holds(ahead[clause:] + after)
+    for found in (*_SOMEONE_DECIDES.finditer(line), *_UNAPPROVED.finditer(line), *_UNDECIDED.finditer(line)):
+        ahead, about = line[:found.start()], found.groupdict().get("about") or ""
+        clause = max((cut.end() for cut in re.finditer(r"[,;]|\b(?:but|and|then)\b", ahead)), default=0)
+        after = re.split(r"[;]" if not ahead.strip() else r"[,;]|\b(?:but|and|then)\b", line[found.end():])[0]
+        whole = ahead[clause:] + found[0] + after
+        if _DEAL_SIDE.search(whole) and not (_HOLDS_START.search(whole) or re.search(r"\bonly\b", whole)):
+            continue
+        if found.re is not _UNDECIDED and _THEIR_OWN.search(ahead[clause:]) or _FINDING_OUT.search(ahead[clause:]) or not ours(found):
+            continue
+        if re.sub(r"\byet\b", "", about).strip() and not any(ours_too.search(about) for ours_too in (_ABOUT_OURS, _HOLDS_START, _HOLDS_SPEND, _HOLDS_POST)):
+            continue  # "I haven't approved the contractor yet"
+        out |= _holds(" ".join([ahead[clause:], found[0] if found.re is _UNDECIDED else about, after]))
     return out
 
 
@@ -302,37 +388,135 @@ def awaiting(text: str | None, address: str = "") -> set[str]:
     return read(own) | read(str(text or "")) & {"spend", "post"}
 
 
-def standing(earlier: list[str], text: str | None, requests) -> str:
-    """A condition they set on its own ("Ask me before you spend anything") still holds for the next request, until they
-    lift it. One that came with a request belongs to that request."""
-    held: set[str] = set()
-    for said_then in earlier:
-        lifted = _lifted(said_then)
-        held -= lifted
-        if not any(wants(said_then, pattern) for pattern in requests):
-            held |= awaiting(said_then)
-    held -= _lifted(text)
-    return "\n".join(f"Ask me before you {name}." for name in ("start", "spend", "post") if name in held)
+NAMES = ("start", "spend", "post")
 
 
-def _lifted(text: str | None) -> set[str]:
-    out = {"start", "spend", "post"} if allows(text, _GO) else set()
+def _sentences(text: str | None) -> list[str]:
+    """Their own sentences, one by one. A question isn't an instruction, unless it asks us to ("Can you check with me
+    first?")."""
+    own = "\n".join(quotes.without_examples(_straight(piece)) for piece in quotes.pieces(text))
+    own, out, at = _ON_POST_RD.sub(r"\1", _soften(own)), [], 0
+    for stop in _STOP.finditer(own + "\n"):
+        line = _fold(own[at:stop.start()]).strip(" .,-–—")
+        if line and (stop[0] != "?" or re.match(r"(?:\W|\b(?:hey|and|so|please)\b)*(?:can|could|will|would) you\b", line)):
+            out.append(line)
+        at = stop.end()
+    return out
+
+
+def _asked_for(text: str | None, requests) -> bool:
+    return any(wants(text, pattern) for pattern in requests)
+
+
+def _limits(text: str | None, requests) -> tuple[set[str], set[str]]:
+    """What this message leaves for them to decide from here on: (a rule for everything after it, just what's in hand).
+    One that came with a request belongs to that request, unless they say it's for later ones too."""
+    rules, once, with_request = set(), set(), _asked_for(text, requests)
+    for line in _sentences(text):
+        onward, names = _ONWARD.search(line) is not None, _waiting(line)
+        if _FORBIDS.match(line) and (onward or _EVERYTHING.search(line)) and not _DEAL_SIDE.search(line):
+            names |= ({"spend"} if spending(line) == "no" else set()) | ({"post"} if posting(line) == "no" else set())
+        if with_request and not onward:
+            continue
+        passing = not onward and (_FOR_NOW.search(line) or _UNAPPROVED.search(line) or _UNDECIDED.search(line))
+        for name in names:
+            lasting = onward or _EVERYTHING.search(line) or name != "start" and not _THIS_ONE.search(line)
+            (rules if lasting and not passing else once).add(name)
+    return rules, once
+
+
+def _lifts(text: str | None, requests) -> set[str]:
+    """What they no longer want to be asked about. The sentence has to be about the asking and nothing else: "Go ahead
+    from now on", "You don't have to ask me before you post anymore". A yes to anything else lifts nothing."""
+    out, with_request = set(), _asked_for(text, requests)
+    for line in _sentences(text):
+        if re.search(r"\b(?:if|unless|until|till|when|once|after|except)\b", line):
+            continue
+        for part in (line, *re.split(r"[,;]|\bbut\b", line)):
+            left, dropped = _DROP_RULE.subn(" ", part)
+            left, no_asking = _NO_ASKING.subn(" ", left)
+            left, go = _MAY.subn(" ", left)
+            onward = _ONWARD.search(part) is not None
+            names = {name for name, words in (("spend", _HOLDS_SPEND), ("post", _POST_WORD)) if words.search(part)}
+            about_asking = no_asking and (onward or names or re.search(r"\b(?:first|before|stop|quit|no more)\b", part))
+            if not (dropped or about_asking or (go or names) and (onward or no_asking)) or with_request and not onward:
+                continue
+            if _ONWARD.sub(" ", left).split() and not _ONLY_ASKING.fullmatch(_ONWARD.sub(" ", left)):
+                continue
+            out |= names or set(NAMES)
+            break
+    return out - awaiting(text)
+
+
+def _permits(text: str | None, requests) -> set[str]:
+    """What this message says yes to, for this message only: a go-ahead that names the work, or their own words for the
+    spend or the post. "Go ahead and explain the filters" and "I approve the tag" say yes to something else."""
+    out = set()
     if allows(text, _GO_SPEND):
         out |= {"start", "spend"}
     if allows(text, _POST_ORDER):
         out.add("post")
+    for part in map(_fold, said(text)):
+        if any(_GO_TO_IT.search(part[:found.start()]) for pattern in requests for found in pattern.finditer(part)):
+            out |= set(NAMES)
+    for line in _sentences(text):
+        if _GO_AHEAD.search(line) and _ONLY_ASKING.fullmatch(_GO_AHEAD.sub(" ", line)):
+            # "Yes, go ahead." answers what we just asked. A plain "ok" may be answering something else.
+            named = {name for name, words in (("spend", _HOLDS_SPEND), ("post", _POST_WORD)) if words.search(line)}
+            out |= named | {"start"} if named else set(NAMES)
+        if _NO_ASKING.search(line) and not _NO.search(_NO_ASKING.sub(" ", line)) and _asked_for(text, requests):
+            out |= set(NAMES)  # "Underwrite 12 Oak St, no need to ask first."
     return out - awaiting(text)
+
+
+def changes(text: str | None, requests) -> tuple[set[str], set[str]]:
+    """(rules this message sets for everything after it, rules it lifts)."""
+    return _limits(text, requests)[0], _lifts(text, requests)
+
+
+def holds_back(text: str | None, requests) -> set[str]:
+    """What a follow-up holds on work that hasn't started: "Don't post it", "Wait", "Ask me before you spend anything"."""
+    if _asked_for(text, requests):
+        return set()  # It's about its own request.
+    lines = [line for line in _sentences(text) if _FORBIDS.match(line)]
+    return set().union(*_limits(text, requests), {"spend"} if any(spending(line) == "no" for line in lines) else (),
+                       {"post"} if any(posting(line) == "no" for line in lines) else ())
+
+
+def standing(earlier: list[str], text: str | None, requests, kept=None) -> list[str]:
+    """What still waits for them on this message, from what they said before it. `kept` is the rules they've set and not
+    lifted (app/conversation.py saves them, so they outlast the recent messages). Without it, `earlier` is all there is."""
+    rules, once = set(kept or ()), set()
+    for said_then in [*earlier, text]:
+        sets, lifts = changes(said_then, requests)
+        if kept is None:
+            rules = (rules - lifts) | sets
+        if said_then is not text:
+            once = (once - lifts - _permits(said_then, requests)) | _limits(said_then, requests)[1]
+        else:
+            once -= lifts
+    return [name for name in NAMES if name in (rules | once) - _permits(text, requests)]
+
+
+def reminder(names) -> str:
+    """The same limits in words every reading here understands."""
+    return "\n".join(f"Ask me before you {name}." for name in NAMES if name in (names or ()))
 
 
 def holds_spending(text: str | None) -> bool:
     """No paid opens under this message: free only, or they want to decide first."""
-    return bool(_FREE_ONLY.search(" ".join(_straight(text).casefold().split())) or awaiting(text) & {"start", "spend"})
+    return _free_only(text) or bool(awaiting(text) & {"start", "spend"})
+
+
+def _free_only(text: str | None) -> bool:
+    folded = " ".join(_straight(text).casefold().split())
+    return bool(_FREE_ONLY.search(folded) or _MUST_BE_FREE.search(folded))
 
 
 def spending(text: str | None) -> str:
     """"no" when they held spending back, "ask" when they brought it up without saying yes, else ""."""
     folded = " ".join(_straight(text).casefold().split())
-    if _turned_down(text, _SPEND, _PAID) or _FREE_ONLY.search(folded) or usage.refuses(folded):
+    if _turned_down(text, _SPEND, _PAID) or _free_only(text) or usage.refuses(folded):
         return "no"
     unclear = any(_USE_WORD.search(line) and not _USE_OK.search(line) or _USE_WORD.search(line) and asks
                   for part in said(text) for line, asks in _lines(part))
@@ -346,7 +530,7 @@ def posting(text: str | None, address: str = "") -> str:
         text = re.sub(re.escape(name.strip()), " here ", text, flags=re.I)
     text = _ON_POST_RD.sub(r"\1", text)
     if _turned_down(text, _WRITE, _FILED) or any(
-            held.search(" ".join(text.casefold().split())) for held in (_KEEP_BACK, _NO_CHANGES)):
+            held.search(" ".join(text.casefold().split())) for held in (_KEEP_BACK, _IN_CHAT, _NO_CHANGES)):
         return "no"
     for part in said(text):
         for line, asks in _lines(part):

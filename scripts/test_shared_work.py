@@ -1545,6 +1545,32 @@ class Postgres(Replay, unittest.TestCase):
         self.assertEqual(str(self.claim()["id"]), str(pending["id"]))
         self.assertIsNone(bus.claim("atlas", "another-worker"))
 
+    def test_a_standing_rule_is_saved_and_survives_a_restart(self):
+        room = Room("agent", "roma", ("roma",))
+
+        def talk(text, uid=None, operator="op"):
+            task = self.send(text, room=room, uid=uid, operator=operator)
+            if not task:
+                return None
+            self.complete.side_effect = [response("Understood.") for _ in range(3)]
+            row = self.handle("roma")
+            self.assertTrue(dispatcher.deliver(row))
+            return row["payload"]["standing"]
+
+        self.assertEqual(talk("Ask me before you spend or post anything.", uid="rule"), ["spend", "post"])
+        bus._pool.close()
+        with patch.multiple(bus, _pool=None, _pool_url=""), patch.object(config, "CHAT_HISTORY_MESSAGES", 1):
+            for text in ("Explain tags.", "Go ahead and explain the filters.", "I approve the tag.", "Explain lists.", "Explain records.", "Explain boards."):
+                self.assertEqual(talk(text), ["spend", "post"])
+            self.assertEqual(talk("Explain tags.", operator="another"), [])
+            self.assertEqual(talk("Go ahead from now on.", uid="lift"), [])
+            self.assertEqual(talk("Don't spend anything.", uid="again"), ["spend"])
+            self.assertIsNone(talk("Go ahead from now on.", uid="lift"))
+            self.assertEqual(talk("Explain phases."), ["spend"])
+            bus._pool.close()
+        rows = self.conn.execute("select value from kv_state where key like 'standing:%'").fetchall()
+        self.assertEqual([row[0]["rules"] for row in rows], [["post", "spend"]])
+
     def cloud(self, **settings):
         """Act like a cloud machine, optionally with other connection options."""
         from psycopg.conninfo import conninfo_to_dict, make_conninfo

@@ -1593,9 +1593,9 @@ _STOP_AFTER_ADDRESS = re.compile(
 
 # The next thing they said, not more of the address, unless it could still be telling us where.
 _NEXT_AFTER_ADDRESS = re.compile(
-    r"\b(?:use|ask|send|let|before|after|once|when|until|if|it|its|i|you|get|check|make|give|only|as|my|wait|hold|nothing|this|that|go|first|pending)\b")
+    r"\b(?:use|ask|send|let|before|after|once|when|until|if|it|its|i|you|get|check|make|give|only|as|my|wait|hold|nothing|this|that|go|first|pending|keep|leave|show|stay|run|must|has|needs|nobody|just|chat|internal)\b")
 _MAYBE_WHERE = re.compile(
-    r"\d|\b(?:in|near|around)\b(?! (?:datasift|crm|the (?:record|crm|board|account)|an? |my |your |it\b))|\b(?:"
+    r"\d|\b(?:in|near|around)\b(?! (?:datasift|crm|chat|here|discord|slack|th(?:e|is) (?:record|crm|board|account|chat|channel|thread|room)|an? |my |your |it\b))|\b(?:"
     + "|".join(re.escape(name) for name in STATE_CODES) + r")\b")
 
 
@@ -1661,13 +1661,14 @@ def on_hold(payload: dict, args: dict, tool_name: str) -> str:
         return ""
     theirs = not any(payload.get(k) for k in ("internal", "delegated", "handed_off_by"))
     said = [payload.get("text") if theirs else "", payload.get("asked"), *(payload.get("additions") or [])]
-    waiting = set().union(*(asks.awaiting(str(part), str(args.get("address") or "")) for part in said if part))
+    waiting = set(payload.get("standing") or []).union(*(asks.awaiting(str(part), str(args.get("address") or "")) for part in said if part))
     if not waiting & ({"start", "spend"} if tool_name in _DIRECT else {"start"}):
         return ""
     place = next((str(args[k]) for k in ("address", "zip", "neighborhood", "city", "county") if args.get(k)), "that place")
     again = _AGAIN[tool_name].format(address=place, place=place, county=args.get("county") or place, state=args.get("state") or "")
     what = "before this starts" if "start" in waiting else "before any property usage is spent"
-    return (f"They want to give the go-ahead {what}. Nothing ran. Say what it would do and ask one question: go ahead? "
+    return (f"They want a go-ahead {what}: theirs, or from whoever they said has to approve it. Nothing ran. "
+            "Say what it would do and ask one question: go ahead? "
             f"Their yes has to name the request, like \"{' '.join(again.split())}\"")
 
 
@@ -1908,17 +1909,19 @@ def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
     if tool_name in _DIRECT or tool_name in _ESTIMATES:
         if held := on_hold({**payload, "delegated": delegated}, args, tool_name):
             return {"ok": False, "source": tool_name, "error": held}
+    # The rules saved with the job count here too, whatever the request text it was queued with says.
+    text = "\n".join(part for part in (asks.reminder(payload.get("standing")), payload.get("text")) if part)
     if tool_name in _ESTIMATES:
         # Recheck the saved direct request against the actual job inputs. A delegated
         # instruction, an earlier grant or a changed tool/address cannot authorize a post.
-        request = {"operator_id": payload.get("operator_id"), "text": payload.get("text"), "delegated": delegated}
+        request = {"operator_id": payload.get("operator_id"), "text": text, "delegated": delegated}
         grants = set(payload.get("approvals") or []) & set(approvals(request, args, tool_name))
         if "post_note" not in grants:
             args.update(post_note=False, commit_note=False)
         if args.get("commit_map") and "commit_map" not in grants:
             return {"ok": False, "source": tool_name, "error": "No direct property usage approval for this address."}
     if tool_name in _DIRECT:
-        request = {"operator_id": payload.get("operator_id"), "text": payload.get("text"), "delegated": delegated}
+        request = {"operator_id": payload.get("operator_id"), "text": text, "delegated": delegated}
         grants = set(payload.get("approvals") or []) & set(direct_grants(request, args, tool_name))
         args = apply_direct(tool_name, args, grants)
         if tool_name == "underwrite" and "commit_map" not in grants:

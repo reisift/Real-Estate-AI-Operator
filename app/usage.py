@@ -26,6 +26,7 @@ REFUSE = re.compile(
     r"|\bfree (?:records?|opens?|reads?|data) only\b|\bonly (?:use )?free (?:data|reads?|records?)\b",
     re.I,
 )
+ASK_FIRST = "the operator set a rule to be asked before any property usage is spent"
 _CURRENT: ContextVar[dict | None] = ContextVar("usage_policy", default=None)
 
 
@@ -50,6 +51,8 @@ def policy(payload: dict) -> dict:
             refused, reason = True, "the operator said not to spend property usage or credits"
         elif any(asks.holds_spending(part) for part in said):
             refused, reason = True, "the operator wants to approve property usage first, or free data only"
+        elif {"start", "spend"} & set(payload.get("standing") or []):
+            refused, reason = True, ASK_FIRST
     cap = inherited.get("cap")
     cap = 0 if refused else (int(cap) if isinstance(cap, int) and cap >= 0 else None)
     return {"refused": refused, "cap": cap, "reason": reason}

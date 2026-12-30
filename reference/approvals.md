@@ -59,7 +59,25 @@ Asking to be asked isn't a yes. "Ask me before you spend anything", "wait for my
 | Spending | No property usage is spent. An underwrite, a buyer list or a market analysis needs it, so the agent asks first. Comps and rehab can still run on free data. |
 | Posting | The result comes back in the chat and nothing goes on the record. |
 
-"Only if it's free" and "just the free data" mean no spending. "No changes to DataSift" and "don't touch the CRM" mean no note, tags or PDF. The yes has to name the request again ("Go ahead and underwrite 12 Oak St with credits, and post it"). A plain request with no condition still needs no second yes. A condition sent on its own ("Ask me before you spend anything") holds for later requests while it's still in the recent conversation, until the operator lifts it. One that came with a request belongs to that request. A handoff carries the operator's condition with it.
+Somebody else's go-ahead waits the same way: "only if my manager approves", "check with my partner first". So does "I have not approved this yet". What the seller, the bank or the court still has to decide is about the deal, so it holds nothing unless they say "only".
+
+"Only if it's free", "it must be free" and "just the free data" mean no spending. "Keep this in chat", "No changes to DataSift" and "don't touch the CRM" mean no note, tags or PDF. The yes has to name the request again ("Go ahead and underwrite 12 Oak St with credits, and post it"). A plain request with no condition still needs no second yes.
+
+**A rule stays until they lift it.** "Ask me before you spend or post anything", sent on its own, holds for every later request, however much is said in between and through a restart. So does "Don't spend anything". One that came with an underwrite, comps, rehab, buyer list or market request belongs to that request, unless they say "from now on".
+
+| They say | What it does |
+|---|---|
+| "Go ahead and underwrite 12 Oak St" | A yes to that one job, spend and post. The rule stays for the next one. |
+| "Go ahead and explain the filters", "I approve the tag", "What are my approved lists?" | Nothing. It's a yes to something else, or no yes at all. |
+| "Go ahead from now on", "You don't have to ask me before you post anymore" | Lifts the rule, or the part they named. |
+
+- **Whose it is:** the person who said it, in that room and thread. A second operator there isn't held by it and can't lift it.
+- **Which account:** the rule follows the person to another DataSift account. Lifting it counts only for the account it was lifted on.
+- **Work that hasn't started:** a limit sent right after a request reaches it if it's still waiting to start. It can't call back work that's already running.
+- **Handoffs and queued jobs** carry the rule, and the worker checks it again before it runs.
+- **A batch** can still be sized under "ask me first", because sizing is free and the plan asks for a yes. "Don't spend anything" plans nothing.
+
+Intake saves the rule in the same step as the message (`_rules` in `app/conversation.py`). `app/usage.py` applies it to every paid skill.
 
 `app/quotes.py` finds what was quoted. `app/asks.py` works out what they asked for, turned down and limited. The first check, the queued job and the worker all use it for every skill, so a new one doesn't need its own rule.
 

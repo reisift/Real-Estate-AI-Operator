@@ -601,7 +601,9 @@ def propose(agent: str, activity_name: str, args: dict, *, limit: int | None, pa
         raise ValueError("args must be an object.")
     from . import usage
 
-    if activity.usage_per_item and (usage.current()["refused"] or usage.refuses(payload.get("text") or "")):
+    # Sizing is free and the plan asks for their yes, so a standing "ask me first" is already being followed.
+    here = usage.current()
+    if activity.usage_per_item and (here["refused"] and here["reason"] != usage.ASK_FIRST or usage.refuses(payload.get("text") or "")):
         return {"ok": False, "error": "You said not to spend property usage, so no paid job was planned."}
     found = int(activity.count(args))
     wanted = found if not limit else min(found, int(limit))

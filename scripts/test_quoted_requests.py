@@ -3,6 +3,7 @@
 Every case goes the whole way: the permission check, the queued job, and the flags the worker hands the tool."""
 from __future__ import annotations
 
+import json
 import re
 import sys
 import unittest
@@ -12,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "clients")]
 with patch("dotenv.load_dotenv", return_value=False):
-    from app import asks, bus, config, jobs, runner, scope, skills, state, usage
+    from app import asks, batch, bus, config, jobs, runner, scope, skills, state, usage
     from app.channels import Room
     from app.registry import load_agents
 import starter_team  # noqa: E402
@@ -352,6 +353,96 @@ class QuotedRequests(unittest.TestCase):
         self.assertEqual(self.reaches("underwrite", "Underwrite 12 Oak St", prior="You: Ask me before you spend anything."), {"spend", "post"})
         self.assertFalse(runner.detail_asked("Open the details on 12 Oak St", "Operator: Ask me before you spend anything.\nYou: Will do."))
 
+    def test_it_has_to_be_free(self):
+        for name, (ask, _, _) in ASKS.items():
+            for hold in ("It must be free.", "It has to be free.", "Make sure it's free.", "It can't cost me anything.", "I don't want to pay for this.", "This should cost nothing."):
+                with self.subTest(name, hold=hold):
+                    self.assertNotIn("spend", self.reaches(name, f"{ask}\n{hold}") or set())
+                    self.assertTrue(usage.policy({"operator_id": "op", "text": f"{ask}\n{hold}"})["refused"])
+        self.assertIsNone(self.reaches("underwrite", "Underwrite 12 Oak St, but it must be free."))
+        self.assertIn("question", self.refusal)
+
+    def test_keep_it_in_the_chat(self):
+        for hold in (", but keep this in chat.", " and keep the results in this channel.", ". Keep this in chat.", ", chat only.", ". Just show me here.", ". This stays between us.", ". Nobody else sees it."):
+            with self.subTest(hold):
+                self.assertEqual(self.reaches("underwrite", f"Underwrite 12 Oak St{hold}"), {"spend"})
+        for name, what in (("real_estate_comping", "comps"), ("rehab_estimator", "rehab")):
+            text = f"Run {what} for 12 Oak St. Post the report to the board, but keep it in chat."
+            self.assertEqual(self.reaches(name, text, ESTIMATE | {"commit_map": False}), set())
+
+    def test_somebody_elses_go_ahead_waits_too(self):
+        for name, (ask, _, _) in ASKS.items():
+            for hold in ("Only if my manager approves.", "My manager has to approve it first.", "Once Dana signs off.", "Pending my partner's approval.", "Run it by my partner first.",
+                         "Wait for my manager.", "It needs Quinton's sign-off.", "Only if the seller agrees."):
+                with self.subTest(name, hold=hold):
+                    self.assertIsNone(self.reaches(name, f"{ask}\n{hold}"))
+                    self.assertIn("ask one question", self.refusal)
+        self.assertEqual(asks.awaiting("Underwrite 12 Oak St, but don't post it until my manager approves."), {"post"})
+        self.assertEqual(asks.awaiting("Underwrite 12 Oak St, but my manager has to approve the spend."), {"spend"})
+
+    def test_saying_it_is_not_approved_yet_waits(self):
+        for name, (ask, _, _) in ASKS.items():
+            for hold in ("I have not approved this yet.", "I haven’t approved it.", "This isn't approved yet.", "Nobody has signed off on this.", "I'm still deciding."):
+                with self.subTest(name, hold=hold):
+                    self.assertIsNone(self.reaches(name, f"{ask}\n{hold}"))
+                    self.assertIn("ask one question", self.refusal)
+
+    def test_what_the_other_side_decides_is_not_our_go_ahead(self):
+        for more in ("The seller hasn't agreed to the price yet.", "The sale needs court approval.", "The bank has not approved the short sale yet.", "If the seller agrees, I'll call.",
+                     "It's free and clear.", "The seller should be free Friday.", "I haven't approved the contractor yet.", "My manager approved it.", "Let me know if my partner agrees.",
+                     "Don't wait for my manager's approval.", "I don't want to pay more than 150k.", "It won't cost much to fix.", "Keep me updated."):
+            for text in (f"Underwrite 12 Oak St. {more}", f"{more} Underwrite 12 Oak St"):
+                with self.subTest(text):
+                    self.assertEqual((asks.awaiting(text), asks.spending(text), asks.posting(text)), (set(), "", ""))
+
+    def test_only_words_about_the_asking_lift_a_rule(self):
+        requests = (jobs._DIRECT | jobs._ESTIMATES).values()
+        for text, lifted in (
+            ("Go ahead from now on.", {"start", "spend", "post"}), ("You don't have to ask me anymore.", {"start", "spend", "post"}), ("Forget the asking rule.", {"start", "spend", "post"}),
+            ("Roma, you don't need to ask me first.", {"start", "spend", "post"}), ("Stop asking me before you spend.", {"spend"}), ("You can spend and post without asking me.", {"spend", "post"}),
+            ("You can post without asking me, but still ask before you spend.", {"post"}),
+            *((text, set()) for text in (
+                "Go ahead and explain the filters.", "Go ahead and explain the filters from now on.", "What are my approved lists?", "I approve the tag.", "Go ahead.", "Yes", "Ok, approved.",
+                "I approve the spend.", "Go ahead and underwrite 12 Oak St with credits, and post it", "Do I have to approve everything from now on?", "If it's cheap, go ahead from now on.",
+                "My partner said you don't have to ask anymore.", "You don't have to ask me about the tag anymore.", "Don't post without asking me anymore.", "Always post the Friday report.",
+                "> Go ahead from now on.\nWhat does that do?", 'He wrote "go ahead from now on"', "Underwrite 12 Oak St, no need to ask first.")),
+        ):
+            with self.subTest(text):
+                self.assertEqual(asks.changes(text, requests)[1], lifted)
+
+    def test_which_limits_last(self):
+        requests = (jobs._DIRECT | jobs._ESTIMATES).values()
+        for text, rules in (
+            ("Ask me before you spend or post anything.", {"spend", "post"}), ("Can you check with me before you spend?", {"spend"}), ("Don't spend anything.", {"spend"}),
+            ("Keep everything in chat from now on.", {"post"}), ("From now on ask me before you spend. Underwrite 12 Oak St", {"spend"}),
+            *((text, set()) for text in (
+                "Don't start yet.", "Don't post it.", "Hold off until tomorrow.", "I have not approved this yet.", "Should you ask me before you spend?", "I never got the PDF.",
+                "Underwrite 12 Oak St but ask me before you spend.", "> Ask me before you spend anything.\nWhat's this?")),
+        ):
+            with self.subTest(text):
+                self.assertEqual(asks.changes(text, requests)[0], rules)
+
+    def test_a_yes_to_one_job_leaves_the_rule(self):
+        rule = "Operator: Ask me before you spend or post anything.\nYou: Will do.\n"
+        for name, (ask, _, _) in ASKS.items():
+            if name in jobs._ESTIMATES:
+                continue
+            yes = f"Go ahead and {ask[0].lower()}{ask[1:]} with credits{', and post it' if name == 'underwrite' else ''}"
+            with self.subTest(name):
+                self.assertEqual(self.reaches(name, yes, prior=rule), ASKS[name][2])
+                self.assertIsNone(self.reaches(name, ask, prior=f"{rule}Operator: {yes}\nYou: Done."))
+
+    def test_sizing_a_batch_is_already_asking(self):
+        """The plan is free and ends in a yes or no question. "Don't spend" still plans nothing."""
+        job = type("Job", (), {"usage_per_item": 1, "count": staticmethod(lambda args: 0)})
+        with patch.dict(batch.ACTIVITIES, {"job": job}):
+            for text, standing, planned in (("Open every record on my list", ["spend"], True), ("Open every record on my list, but don't spend", ["spend"], False)):
+                payload = {"operator_id": "op", "text": text, "standing": standing}
+                with self.subTest(text), usage.scope(payload):
+                    self.assertTrue(usage.current()["refused"])
+                    out = batch.propose("diggs", "job", {}, limit=None, payload=payload)
+                    self.assertEqual("Nothing matches" in out["error"], planned)
+
     def test_a_handoff_carries_the_condition(self):
         for name, (ask, args, _) in ASKS.items():
             agent, tool = self.tools[name]
@@ -401,13 +492,34 @@ class FromTheRoom(unittest.TestCase):
         self.enterContext(patch.multiple(bus, _mem_tasks=[], _mem_events=[]))
         self.enterContext(patch.object(state, "_mem", {}))
         self.setup_replay()
-        self.ran = []
-        self.enterContext(patch.object(skills, "run_tool", side_effect=lambda tool, args, *a, **k: (self.ran.append((tool.name, dict(args))), ("{}", False))[1]))
+        self.ran, self.paid, self.real = [], [], skills.run_tool
+        self.enterContext(patch.object(skills, "run_tool", side_effect=self.stand_in))
 
-    def ask(self, text, uid=None):
+    def stand_in(self, tool, args, *a, **k):
+        if not tool.skill:
+            return self.real(tool, args, *a, **k)  # handing work over is the app's own step, not a live tool
+        self.ran.append((tool.name, dict(args)))
+        self.paid.append((tool.name, not usage.current()["refused"]))
+        return "{}", False
+
+    def deliver(self):
+        for row in [r for r in bus._mem_tasks if r["status"] == "ready"]:
+            self.assertTrue(shared.dispatcher.deliver(row))
+
+    def chat(self, *texts, name="roma", **where):
+        """Ordinary talk, answered and delivered."""
+        for text in texts:
+            self.deliver()
+            self.complete.side_effect = [shared.response("Understood.") for _ in range(4)]
+            self.send(text, room=Room("agent", name, (name,)), **where)
+            while any(r["target_agent"] == name and r["status"] == "pending" for r in bus._mem_tasks):
+                self.handle(name)
+        self.deliver()
+
+    def ask(self, text, uid=None, **where):
         """Send it, let the model try the underwrite, and work until nothing is waiting."""
         self.complete.side_effect = [shared.response(shared.use("underwrite", address="12 Oak St")), *(shared.response("Okay.") for _ in range(4))]
-        self.send(text, room=Room("agent", "roma", ("roma",)), uid=uid)
+        self.send(text, room=Room("agent", "roma", ("roma",)), uid=uid, **where)
         while any(row["target_agent"] == "roma" and row["status"] == "pending" for row in bus._mem_tasks):
             self.handle("roma")
         done, self.ran = [(bool(a.get("spend_usage")), bool(a.get("post"))) for name, a in self.ran if name == "underwrite"], []
@@ -423,6 +535,145 @@ class FromTheRoom(unittest.TestCase):
                 bus._mem_tasks.clear()
                 state._mem.clear()
                 self.assertEqual(self.ask(text), ran)
+
+    def fresh(self):
+        for saved in (bus._mem_tasks, bus._mem_events, state._mem):
+            saved.clear()
+
+    RULE = "Ask me before you spend or post anything."
+    OAK = "Underwrite 12 Oak St"
+    YES = "Go ahead and underwrite 12 Oak St with credits, and post it"
+
+    def test_conditions_in_the_request(self):
+        for more, ran in ((", but it must be free.", []), (", but keep this in chat.", [(True, False)]), (". Keep this in chat.", [(True, False)]),
+                          (", only if my manager approves.", []), (", but I have not approved this yet.", []), (". My manager approved it.", [(True, True)])):
+            with self.subTest(more):
+                self.fresh()
+                self.assertEqual(self.ask(self.OAK + more), ran)
+
+    def test_a_yes_to_something_else_leaves_the_rule(self):
+        for other in ("Go ahead and explain the filters.", "What are my approved lists?", "I approve the tag.", "Yes, that looks good."):
+            with self.subTest(other):
+                self.fresh()
+                self.chat(self.RULE, other)
+                self.assertEqual(self.ask(self.OAK), [])
+
+    def test_the_rule_outlasts_the_recent_messages(self):
+        self.chat(self.RULE, *(f"Explain {what}." for what in ("tags", "lists", "filters", "sequences", "records", "boards", "phases")))
+        with patch.object(config, "CHAT_HISTORY_MESSAGES", 1):  # Nothing recent mentions it any more.
+            self.assertEqual(self.ask(self.OAK), [])
+            self.deliver()
+            self.assertEqual(self.ask(self.YES), [(True, True)])
+            self.deliver()
+            self.assertEqual(self.ask(self.OAK), [], "a yes to one job lifted the rule")
+        said = str(self.complete.call_args_list[-1].kwargs["messages"])
+        self.assertIn("still in force: Ask me before you spend. Ask me before you post.", said)
+
+    def test_lifting_it_out_loud(self):
+        for lift, ran in (("Go ahead from now on.", [(True, True)]), ("You don't have to ask me anymore.", [(True, True)]), ("You can spend without asking me from now on.", [(True, False)])):
+            with self.subTest(lift):
+                self.fresh()
+                self.chat(self.RULE, lift, "Explain tags.")
+                self.assertEqual(self.ask(self.OAK), ran)
+                self.deliver()
+                self.chat(self.RULE)
+                self.assertEqual(self.ask(self.OAK), [], "it can be set again")
+
+    def test_one_operators_rule_is_theirs(self):
+        self.chat(self.RULE)
+        self.assertEqual(self.ask(self.OAK, operator="someone-else"), [(True, True)])
+        self.deliver()
+        self.chat("Go ahead from now on.", operator="someone-else")  # and they can't lift it
+        self.assertEqual(self.ask(self.OAK), [])
+        self.deliver()
+        self.assertEqual(self.ask(self.OAK, source="slack"), [(True, True)], "the same ids on another platform are another person")
+
+    def test_a_yes_for_one_account_is_not_for_another(self):
+        """The rule follows the person. Lifting it only counts for the account it was lifted on."""
+        with patch.dict("os.environ", {"DATASIFT_API_KEY": "synthetic-account-a"}):
+            self.chat(self.RULE, "Go ahead from now on.")
+            self.assertEqual(self.ask(self.OAK), [(True, True)])
+            self.deliver()
+        with patch.dict("os.environ", {"DATASIFT_API_KEY": "synthetic-account-b"}):
+            self.assertEqual(self.ask(self.OAK), [])
+            self.deliver()
+        self.assertNotIn("synthetic-account", json.dumps(state._mem, default=str))
+
+    def test_a_restart_and_a_second_delivery(self):
+        self.chat(self.RULE, uid="rule")
+        self.chat("Go ahead from now on.", uid="lift")
+        self.chat(self.RULE, uid="again")
+        self.assertFalse(self.send("Go ahead from now on.", room=Room("agent", "roma", ("roma",)), uid="lift"), "a late copy counts once")
+        saved = json.loads(json.dumps({k: v for k, v in state._mem.items() if k.startswith("standing:")}))
+        self.assertEqual([sorted(v["rules"]) for v in saved.values()], [["post", "spend"]])
+        with patch.multiple(bus, _mem_tasks=[], _mem_events=[]), patch.object(state, "_mem", saved):  # only what was saved
+            self.assertEqual(self.ask(self.OAK), [])
+
+    def test_a_rule_from_before_it_was_saved(self):
+        self.chat(self.RULE, "Explain tags.")
+        state._mem.clear()
+        self.chat("Explain lists.", "Explain filters.", "Explain records.", "Explain boards.", "Explain phases.")
+        self.assertEqual(self.ask(self.OAK), [])
+
+    def test_two_quick_messages_make_one_turn(self):
+        """Or two, when each stands alone. Either way a limit reaches work that hasn't started."""
+        for first, second, ran in ((self.OAK, self.RULE, []), (self.RULE, self.OAK, []), (self.OAK, "Wait, don't start yet.", []), (self.OAK, "But it must be free.", []),
+                                   (self.OAK, "Don't post it.", [(True, False)]), (self.OAK, "Keep this in chat.", [(True, False)]), (self.OAK, "Thanks!", [(True, True)])):
+            with self.subTest(first=first, second=second):
+                self.fresh()
+                self.ran = []
+                self.send(first, room=Room("agent", "roma", ("roma",)), delay=30)
+                self.complete.side_effect = lambda *a, **k: shared.response(  # whichever turn names it tries it once
+                    shared.use("underwrite", address="12 Oak St") if self.OAK in str(k["messages"][-1]) and "tool_result" not in str(k["messages"][-1]) else "Okay.")
+                self.send(second, room=Room("agent", "roma", ("roma",)), delay=30)
+                for row in bus._mem_tasks:
+                    row["available_at"] = bus._now(-1)
+                while any(r["status"] == "pending" for r in bus._mem_tasks):
+                    self.handle("roma")
+                    self.deliver()
+                self.assertEqual([(a["spend_usage"], a["post"]) for name, a in self.ran if name == "underwrite"], ran)
+
+    def test_training_talk_sets_no_rule(self):
+        self.chat("Start training mode.", self.RULE, "End training mode.")
+        self.assertFalse([k for k in state._mem if k.startswith("standing:")])
+
+    def test_every_paid_skill_waits_not_just_the_ones_named_above(self):
+        """Farm rank opens details on its own. It has no request wording of its own to check, so the ceiling holds it."""
+        farm = shared.use("farm_rank", county="Wake", state="NC", property_type="single family")
+        for rule, may_spend in (((), True), ((self.RULE, "Explain tags."), False)):
+            with self.subTest(rule=rule):
+                self.fresh()
+                self.chat(*rule, name="atlas")
+                self.ran, self.paid = [], []
+                self.complete.side_effect = [shared.response(farm), *(shared.response("Okay.") for _ in range(6))]
+                self.send("Rank the farm ZIPs for Wake County, NC", room=Room("agent", "atlas", ("atlas",)))
+                while any(r["status"] == "pending" for r in bus._mem_tasks):
+                    self.handle("atlas")
+                self.assertEqual({paid for name, paid in self.paid if name == "farm_rank"}, {may_spend})
+
+    def test_a_teammate_gets_the_rule_with_the_work(self):
+        self.chat(self.RULE, "Explain tags.", name="atlas")
+        self.complete.side_effect = [shared.response(shared.use("hand_off", teammate="roma", request="Underwrite 12 Oak St with credits and post it")), shared.response("Roma has it.")]
+        self.send("Hand 12 Oak St to Roma to underwrite", room=Room("agent", "atlas", ("atlas",)))
+        self.handle("atlas")
+        self.deliver()
+        self.complete.side_effect = [shared.response(shared.use("underwrite", address="12 Oak St", spend_usage=True, post=True)), *(shared.response("Okay.") for _ in range(4))]
+        work = self.handle("roma")
+        self.assertEqual(work["payload"]["standing"], ["spend", "post"])
+        self.assertTrue(usage.policy(work["payload"])["refused"])
+        self.assertFalse(self.ran)
+
+    def test_the_worker_decides_for_itself(self):
+        """A queued job carries the rule, so flags changed on the way still spend and post nothing."""
+        agent, tool = next((a, t) for a in load_agents().values() for t in skills.tools_for(a) if t.name == "underwrite")
+        for standing, ran in ((["spend", "post"], None), (["post"], (True, False)), ([], (True, True))):
+            payload = {"operator_id": "op", "text": self.OAK, "standing": standing}
+            job = jobs.branch(agent, tool, {"address": "12 Oak St"}, self.OAK, operator=runner._direct_operator(payload, "underwrite", self.OAK, ""))["payload"]
+            self.ran = []
+            jobs.run_skill_job(agent, job | {"operator_id": "op", "owner": "roma", "standing": standing, "approvals": ["commit_map", "post"],
+                                             "args": {"address": "12 Oak St", "spend_usage": True, "post": True}})
+            with self.subTest(standing=standing):
+                self.assertEqual((self.ran[0][1]["spend_usage"], self.ran[0][1]["post"]) if self.ran else None, ran)
 
     def test_the_same_message_twice_runs_once(self):
         self.assertEqual(self.ask("Underwrite 12 Oak St", uid="same"), [(True, True)])
