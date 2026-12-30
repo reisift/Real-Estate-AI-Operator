@@ -61,23 +61,27 @@ Asking to be asked isn't a yes. "Ask me before you spend anything", "wait for my
 
 Somebody else's go-ahead waits the same way: "only if my manager approves", "check with my partner first". So does "I have not approved this yet". What the seller, the bank or the court still has to decide is about the deal, so it holds nothing unless they say "only".
 
-"Only if it's free", "it must be free" and "just the free data" mean no spending. "Keep this in chat", "No changes to DataSift" and "don't touch the CRM" mean no note, tags or PDF. The yes has to name the request again ("Go ahead and underwrite 12 Oak St with credits, and post it"). A plain request with no condition still needs no second yes.
+"Only if it's free", "it must be free", "just the free data" and "my budget is zero" mean no spending. "My rehab budget is zero" is about the house and holds nothing. "Keep this in chat", "No changes to DataSift" and "don't touch the CRM" mean no note, tags or PDF. The yes has to name the request again ("Go ahead and underwrite 12 Oak St with credits, and post it"). A plain request with no condition still needs no second yes.
 
-**A rule stays until they lift it.** "Ask me before you spend or post anything", sent on its own, holds for every later request, however much is said in between and through a restart. So does "Don't spend anything". One that came with an underwrite, comps, rehab, buyer list or market request belongs to that request, unless they say "from now on".
+**A rule stays until they lift it.** "Ask me before you spend or post anything", sent on its own, holds for every later request, however much is said in between and through a restart. So do "Don't spend credits" and "Don't post to DataSift". One about a single job ("don't post it", "don't use credits on the buyer list") stays with that job. One that came with an underwrite, comps, rehab, buyer list or market request belongs to that request, unless they say "from now on".
 
 | They say | What it does |
 |---|---|
 | "Go ahead and underwrite 12 Oak St" | A yes to that one job, spend and post. The rule stays for the next one. |
+| "Go ahead and run comps on 44 Pine St. Underwrite 12 Oak St" | A yes to the comps on 44 Pine St only. The agent asks about 12 Oak St. |
+| "I approve credits for the buyer list. Underwrite 12 Oak St" | A yes to spending on the buyer list only. |
+| "Underwrite 12 Oak St, no need to ask me before posting it" | Not a yes to spending. The agent asks about the credits, and its question covers the post too. |
 | "Go ahead and explain the filters", "I approve the tag", "What are my approved lists?" | Nothing. It's a yes to something else, or no yes at all. |
 | "Go ahead from now on", "You don't have to ask me before you post anymore" | Lifts the rule, or the part they named. |
 
+- **Which job a yes is for:** the work it names, or the work it's said with, at the address or place they named, and only the action they named. "Go ahead" with nothing after it counts when the message asks for one job. When it isn't clear which job a yes is for, the agent asks.
 - **Whose it is:** the person who said it, in that room and thread. A second operator there isn't held by it and can't lift it.
-- **Which account:** the rule follows the person to another DataSift account. Lifting it counts only for the account it was lifted on.
-- **Work that hasn't started:** a limit sent right after a request reaches it if it's still waiting to start. It can't call back work that's already running.
+- **Which account:** the rule follows the person to another DataSift account. Lifting it counts only for the account it was lifted on. Every request, preview and batch also keeps a one-way ID of the account it was asked on, never the key. If another account is connected by the time it would spend or post, nothing runs and the agent asks again.
+- **Work that hasn't started:** a limit sent right after a request reaches it if it's still waiting to start. It takes a new yes after that. It can't call back work that's already running.
 - **Handoffs and queued jobs** carry the rule, and the worker checks it again before it runs.
 - **A batch** can still be sized under "ask me first", because sizing is free and the plan asks for a yes. "Don't spend anything" plans nothing.
 
-Intake saves the rule in the same step as the message (`_rules` in `app/conversation.py`). `app/usage.py` applies it to every paid skill.
+Intake saves the rule in the same step as the message (`_rules` in `app/conversation.py`). `held_back` in `app/jobs.py` decides what still waits for each job, and everything that queues, runs, spends or posts asks it. `app/usage.py` applies the answer to every paid skill.
 
 `app/quotes.py` finds what was quoted. `app/asks.py` works out what they asked for, turned down and limited. The first check, the queued job and the worker all use it for every skill, so a new one doesn't need its own rule.
 

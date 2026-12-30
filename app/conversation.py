@@ -253,11 +253,12 @@ def _rules(tx, scope, text, rows, *, practice):
 
 
 def _hold_unstarted(tx, opened, names):
-    """A limit they add seconds later reaches work that's still waiting to start. Nothing has been spent or posted yet."""
+    """A limit they add seconds later reaches work that's still waiting to start. Nothing has been spent or posted yet.
+    It came after whatever that work was asked with, so only a yes they give from here on (`since`) settles it."""
     for row in opened if names else ():
         for job in (row, *tx.children(row["id"])):
             if job["status"] == "pending" and not job["payload"].get("resume"):
-                job["payload"]["standing"] = [n for n in asks.NAMES if n in names or n in job["payload"].get("standing", [])]
+                job["payload"].update(held=[n for n in asks.NAMES if n in names or n in job["payload"].get("held", [])], since="")
                 tx.save(job)
 
 
@@ -323,8 +324,10 @@ def _link_replies(data, payload):
 def _join(data, payload):
     """Another message becomes part of this turn. Keep when it was sent and what it replied to."""
     data["text"] = quotes.closed(data["text"]) + "\n" + payload["text"]
-    if "standing" in data:  # One turn now, so a yes in either part counts for both.
-        data["standing"] = [name for name in data["standing"] if name in payload.get("standing", [])]
+    if "standing" in payload:  # One turn now, under the rules as they are after the last message.
+        data["standing"] = payload["standing"]
+    if data.get("held"):
+        data["since"] = f"{data.get('since') or ''}\n{payload['text']}".strip()
     data.setdefault("joined", []).append({k: payload.get(k) for k in ("first_message_id", "reply_ref", "arrived")})
 
 
@@ -422,7 +425,7 @@ def _extend(tx, row, payload, fingerprint, *, question):
         bus.insert_child(tx, row, {
             "target_agent": row["target_agent"], "task_type": "assignment_add",
             "retry_key": str(uuid.uuid5(uuid.NAMESPACE_URL, fingerprint)),
-            "payload": {"text": payload["text"], "original": (data.get("original", "") + "\n" + data["text"]).strip(),
+            "payload": {"text": payload["text"], "asked": payload["text"], "held": [], "account": payload.get("account"), "original": (data.get("original", "") + "\n" + data["text"]).strip(),
                         "safe_retry": True, "delegated": True, "standing": payload.get("standing", [])},
         })
         if row["status"] in ("pending", "ready"):
@@ -470,7 +473,7 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             room = replace(room, members=home + guests)
             called = payload["called"] = named_members(room, quotes.own_words(text) or text)
         in_force = _rules(tx, scope, text, rows, practice=bool(payload.get("practice_id")))
-        payload["standing"] = in_force(text)
+        payload.update(standing=in_force(text), account=account_id())
         opened = [r for r in rows if r["status"] in bus.OPEN]
         _hold_unstarted(tx, opened, asks.holds_back(text, (jobs._DIRECT | jobs._ESTIMATES).values()))
         history = [r for r in rows if r["status"] == "done"]

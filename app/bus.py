@@ -647,8 +647,9 @@ def insert_child(tx: Transaction, parent: dict, job: dict) -> dict:
         "read_only": bool(restricted or job["task_type"] == "read_objective"),
         "origin": payload.get("origin", parent["source"]),
     }
-    if "standing" in payload:  # The operator's limits hold for whoever does the work.
-        child_payload["standing"] = job["payload"].get("standing", payload["standing"])
+    for field in ("standing", "held", "since", "account"):  # The operator's limits, and the account they asked on, hold for whoever does the work.
+        if field in payload:
+            child_payload[field] = job["payload"].get(field, payload[field])
     if version := payload.get("scope_version"):
         child_payload["dependency_key"] = retry_key
         retry_key = f"{version}:{retry_key}"

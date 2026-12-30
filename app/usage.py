@@ -17,6 +17,7 @@ if _CLIENTS not in sys.path:
     sys.path.insert(0, _CLIENTS)
 
 from datasift_account import Account  # noqa: E402
+from throttle import account_id  # noqa: E402
 
 REFUSE = re.compile(
     r"\b(?:don't|dont|do not|no|without|never|avoid|zero)\b[^.!?;]{0,40}"
@@ -27,6 +28,7 @@ REFUSE = re.compile(
     re.I,
 )
 ASK_FIRST = "the operator set a rule to be asked before any property usage is spent"
+MOVED = "the DataSift account changed after the operator asked for this"
 _CURRENT: ContextVar[dict | None] = ContextVar("usage_policy", default=None)
 
 
@@ -38,20 +40,28 @@ def refuses(text: str) -> bool:
     return bool(REFUSE.search(_words(text)))
 
 
+def moved(saved: dict) -> bool:
+    """A different DataSift account is connected than when this was asked for, previewed or approved. Only the one-way id
+    from account_id() is ever saved. Work saved before that was added has none, and runs as it did."""
+    return saved.get("account") is not None and saved["account"] != account_id()
+
+
 def policy(payload: dict) -> dict:
     """{"refused": bool, "cap": int | None, "reason": str}. A refusal anywhere up the chain wins."""
     inherited = dict(payload.get("usage") or {}) if isinstance(payload.get("usage"), dict) else {}
     refused = bool(inherited.get("refused"))
     reason = str(inherited.get("reason") or "")
+    if not refused and moved(payload):
+        refused, reason = True, MOVED
     if not refused and payload.get("operator_id"):
-        from . import asks  # asks reads refusals through this module
+        from . import asks, jobs  # both read refusals through this module
 
         said = [str(part) for part in (payload.get("text"), payload.get("asked"), *(payload.get("additions") or [])) if part]
         if any(refuses(part) for part in said):
             refused, reason = True, "the operator said not to spend property usage or credits"
         elif any(asks.holds_spending(part) for part in said):
             refused, reason = True, "the operator wants to approve property usage first, or free data only"
-        elif {"start", "spend"} & set(payload.get("standing") or []):
+        elif {"start", "spend"} & set(jobs.held_back(payload, payload.get("args"), str(payload.get("tool") or ""))):
             refused, reason = True, ASK_FIRST
     cap = inherited.get("cap")
     cap = 0 if refused else (int(cap) if isinstance(cap, int) and cap >= 0 else None)

@@ -163,6 +163,7 @@ def _handoff(tx, row, nxt):
         data.update(delegated=True, assignment=True, operator_id=row["payload"].get("operator_id"),
                     voice=rooms.transfer(tx, row, target), also_typed=row["payload"].get("also_typed", False),
                     asked=conversation.operator_words(row["payload"]), standing=row["payload"].get("standing", []),
+                    **{k: row["payload"][k] for k in ("held", "since", "account") if k in row["payload"]},
                     objective=objectives.open_goal(data.get("text") or ""), carried=conversation.carry(tx, row))
     child = tx.insert(
         target, nxt["task_type"], data, f"agent:{row['target_agent']}",

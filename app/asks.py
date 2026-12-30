@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+from clients import address_match
+
 from . import config, quotes, usage
 
 _CUT = "\n\0\n"
@@ -15,7 +17,7 @@ _SOFT = re.compile(
     r"\b(?:(?:don't|do not|never) (?:forget|hesitate|fail) to|(?:why don't|can't|couldn't|won't|wouldn't) (?:you|we)|if you don't mind"
     r"|(?:don't|do not) worry(?! about)|not (?:only|a problem)|no (?:problem|worries|rush|hurry)|no later than|keep (?:me|us) posted)\b", re.I)
 _NO = re.compile(
-    r"\b(?:\w+n't|dont|cant|wont|shouldnt|cannot|not|never|no|nothing|none|neither|nor|without|unless|except|skip|avoid|stop|cancel"
+    r"\b(?:\w+n't|dont|cant|wont|shouldnt|cannot|not|never|no|nothing|none|neither|nor|without|unless|except|skip|avoid|stop|quit(?![ -]?claim)|cancel"
     r"|forget|leave (?:out|off)|hold off|refrain|instead of|rather than)\b", re.I)
 # Nothing has been turned down yet: "do not, under any circumstances, ..." runs on past its commas.
 _EMPTY = re.compile(
@@ -184,7 +186,8 @@ _NOT_OURS = re.compile(r"\b(?:call\w*|text\w*|email\w*|contact\w*|reach\w*|offer
 # A yes that names the work: "go ahead and underwrite ...", "approved, run the comps ...".
 _GO_TO_IT = re.compile(
     r"\b(?:go ahead|go for it|approved|(?:i|we) (?:approve|authorize)|you have my \w+|(?:ok|okay|fine|good) to)\W+"
-    r"(?:(?:and|with|to|on|please|now|just|the|that|this|a|an|me|run|rerun|do|start|find|pull|get|put|together)\W+)*$")
+    r"(?:(?:and|with|to|on|please|now|just|the|that|this|a|an|me|run|rerun|do|start|find|pull|get|put|together|have|ask|tell|let|full|complete|whole|quick|new|fresh|"
+    + "|".join(map(re.escape, config.DISCORD_AGENTS or ("roma",))) + r")\W+)*$")
 # For good, not just this time.
 _ONWARD = re.compile(
     r"\b(?:from (?:now|here|this point) on(?:wards?)?(?: out)?|(?:going|moving) forward|always|(?:every|each|any) ?time|whenever|in (?:the )?future"
@@ -194,7 +197,7 @@ _THIS_ONE = re.compile(r"\b(?:it|this|that|these|those|here)\b|\b(?:on|for|at) \
 _FOR_NOW = re.compile(r"\b(?:yet|for now|right now|today|tonight|tomorrow|this (?:time|one|week))\b")
 _FORBIDS = re.compile(  # Telling us not to, rather than telling us about it.
     r"(?:\W|\b(?:hey|and|so|also|please|ok|okay|just|roma|atlas|diggs|reed|quinn|always|from now on|going forward)\b)*"
-    r"(?:don't|dont|do not|no|only|keep|leave|stick|stop|avoid|use only|(?:i|we) (?:don't|do not|never) want|nothing (?:gets|goes|should|is)"
+    r"(?:don't|dont|do not|no|only|keep|leave|stick|stop|quit|avoid|let's not|we (?:shouldn't|should not)|use only|(?:i|we) (?:don't|do not|never) want|nothing (?:gets|goes|should|is)"
     r"|you (?:can't|cannot|may not|must not|mustn't|shouldn't|should not)|never (?:spend|post|publish|upload|share|tag|save|write|charge|pay|open|use|touch|change)"
     r"|everything (?:stays|should|must|has))\b")
 _NO_ASKING = re.compile(
@@ -212,7 +215,44 @@ _ONLY_ASKING = re.compile(  # What's left when a sentence is about nothing but t
     r"(?:\W|\b(?:and|or|both|with|on|for|to|the|a|my|our|me|us|i|we|you|your|it|this|that|do|does|will|be|is|as|please|yes|yeah|yep|sure|ok|okay|so|now|just|then|also|actually"
     r"|first|before|start|starting|run|running|proceed|spend|spending|post|posting|publish|publishing|use|using|property|usage|credits?|money|anything|everything|things|all|any|each|go|want"
     r"|thanks|thank|hey|hi|team|everyone|" + "|".join(map(re.escape, config.DISCORD_AGENTS or ("roma",))) + r")\b)*")
-_GO_SPEND = re.compile(r"\b(?:use|spend|approve|authorize|approved)\b[^.!?;]{0,25}\b(?:usage|credits)\b|\b(?:ok|okay|fine|good|free|ahead and) (?:to )?spend\b|\bwith credits\b")
+_GO_SPEND = re.compile(r"\b(?:use|spend|approve|authorize|approved)\b[^.!?;]{0,25}\b(?:usage|credits)\b|\b(?:ok|okay|fine|good|free|approved|allowed|ahead and) (?:to )?spend\b|\bwith credits\b")
+
+# What a yes can be said about without naming the work: the job itself, its result, or nothing at all.
+_IT = r"(?:it|this|that|them|these|those)(?: (?:one|job|request|run|property))?|(?:the|my|your|this|that) (?:job|request|work|run|property|record|whole thing)"
+_ENDS = r"\W*(?:please|thanks|too|now|also|here|there|first|when|once|today)?\W*$"
+_SPENT_ON = re.compile(rf"(?:{_ENDS}|\W*(?:for|on|to do|to run)\W+(?:{_IT})\b|\W*(?:to|if) (?:start|run|proceed|you need|needed)\b)")
+_POSTED = re.compile(
+    rf"(?:{_ENDS}|\W*(?:{_IT})\b|\W*(?:to|on|in|when|once)\b|\W*(?:(?:the|your|its|all|any) )*(?:results?|reports?|numbers|findings|notes?|tags|pdf|package|summary)\b)")
+_ASKED_FIRST = re.compile(
+    rf"(?:{_ENDS}|\W*(?:about |for |on )?(?:{_IT})\b|\W*(?:first|again|before|to|for (?:my|our|an?|approval|permission|credits|usage)|about (?:credits|usage|spending|posting|the (?:spend|post|credits|usage|cost)))\b)")
+_AND_ALSO = re.compile(r"(?!.*(?:[,;:]|\b(?:then|but)\b)).*\b(?:and|plus)\b.*|.*&.*")
+_TOGETHER = re.compile(r"\W*(?:(?:and|plus|the|a|an|run|do|also)\W+)*")
+_PART_OF_IT = re.compile(r"\b(?:with|including|includes?|using|my|our|light|heavy|medium|full)(?: (?!and\b)[\w$-]+){0,2} $")
+_A_NUMBER = re.compile(r" (?:budget|number|cost|costs|figure|total|allowance)\b")
+# Ends an address someone says in a sentence.
+_PLACE_ENDS = re.compile(
+    r"(?:and|or|but|with|without|for|from|in|on|at|to|by|of|is|are|was|has|needs?|please|pls|then|first|next|now|today|tonight|tomorrow|using|use|too|also|asap|thanks?|no|not|don|if|when|before|after|while|the|a|my|it|i|you|we|go|run|post|keep|just|only|ok|okay)")
+_NOT_A_STREET = re.compile(  # "6 months", "3 comps", "150 k"
+    r"(?:miles?|mi|months?|mos?|days?|weeks?|years?|yrs?|hours?|hrs?|min(?:ute)?s?|am|pm|k|m|mm|thousand|million|percent|pct|dollars?|bucks|credits?|units?|beds?|bedrooms?|br|baths?|bathrooms?|ba"
+    r"|sq|sqft|feet|ft|acres?|comps?|sales|sold|buyers?|investors?|homes?|houses?|properties|records?|leads?|deals?|zips?|or|to|x|of|more|less|times?|opens?|details?|st|nd|rd|th)")
+# A budget of nothing for our work. "My rehab budget is zero" is about the house.
+_ZERO = (r"(?:zero|nothing|none|nil|\$ ?0(?:\.0+)?|0(?:\.0+)?|gone|used up|spent|exhausted|maxed out|empty)(?: (?:dollars|bucks|credits|usd|left))*"
+         r"(?=\s*(?:[,;:!?)\n]|\.(?!\d)|$|(?:for|on|right|now|today|this|at|so|and|but|until|here|please|as|because|since)\b))")
+_ZERO_BUDGET = re.compile(
+    rf"\bbudget\b[^.!?;,\n]{{0,40}}?(?:\b(?:is|was|of|at|has|equals|remains|stays)\b|'s\b|[=:-])\s*(?:(?:now|still|currently|basically|exactly|about|set|at|to|down|all|completely)\s+)*{_ZERO}"
+    r"|(?<![\d.,])(?:\bzero|\$ ?0|\b0|\bno)[- ](?:(?!rehab|repair)[\w-]+ ){0,2}budget\b(?! (?:limit|cap|concern|issue|problem|constraint)s?\b)"
+    r"|(?<![\d.,])(?:\bzero|\$ ?0|\bnothing|\b0)(?: (?:dollars|bucks|credits|money))?(?: left)? to spend\b")
+_HOUSE_MONEY = re.compile(
+    r"\b(?:rehab\w*|repairs?|renovat\w*|remodel\w*|construction|contractors?|roof\w*|kitchen|bath\w*|hvac|landscap\w*|staging|holding|carrying|closing|purchase|acquisition"
+    r"|down ?payment|marketing|advertising|ads?|earnest|sellers?|buyers?|owners?|tenants?|flip|materials?|labor|paint\w*|floor\w*|plumb\w*|electrical|cosmetic\w*|upgrades?|improvements?|fix\w*|reno)\b")
+# A limit said in words that can only be about spending or posting, so it needs no "any" or "from now on".
+_LIMITS_SPEND = re.compile(
+    r"\b(?:spend(?:ing)?|us(?:e|ing)|burn(?:ing)?|touch(?:ing)?|charg(?:e|ing)|pay(?:ing)?|buy(?:ing)?)\b[^.!?;,]{0,20}\b(?:credits?|usage|money|paid)\b"
+    r"|\bspend(?:ing)?\b(?!(?: \w+){0,4} (?:time|long|hours?|days?|minutes?|energy)\b)|\bno (?:more |paid |property )*(?:credits?|usage|charges?|opens|pulls|data)\b")
+_LIMITS_POST = re.compile(r"\b(?:post|publish|upload|writ|sav|send|add|log)\w*(?: (?:anything|things|stuff|notes?|tags?|files?|results|reports))? (?:to|in|into|on) (?:the |my |our )?(?:datasift|sift|crm|records?|boards?|message boards?)\b")
+_ONE_THING = re.compile(  # "on the buyer search", "to find buyers", "the PDF": about one piece of work, not a rule.
+    r"\b(?:for|on|to|with|about|at|from) (?!(?:(?:the|my|our|any) )?(?:datasift|sift|crm|siftmap|account|boards?|records?|property (?:usage|details?)|usage|credits?|data|properties|message boards?|spend|post|use|me|us|now)\b)\w"
+    r"|\b(?:the|that|his|her|their) (?!(?:datasift|sift|crm|siftmap|account|boards?|records?|message|credits?|usage)\b)\w")
 
 
 def _straight(text: str | None) -> str:
@@ -423,7 +463,8 @@ def _limits(text: str | None, requests) -> tuple[set[str], set[str]]:
     rules, once, with_request = set(), set(), _asked_for(text, requests)
     for line in _sentences(text):
         onward, names = _ONWARD.search(line) is not None, _waiting(line)
-        if _FORBIDS.match(line) and (onward or _EVERYTHING.search(line)) and not _DEAL_SIDE.search(line):
+        broke = _zero_budget(line)
+        if (_FORBIDS.match(line) or broke) and (onward or _EVERYTHING.search(line) or _whole_limit(line)) and not _DEAL_SIDE.search(line):
             names |= ({"spend"} if spending(line) == "no" else set()) | ({"post"} if posting(line) == "no" else set())
         if with_request and not onward:
             continue
@@ -432,6 +473,13 @@ def _limits(text: str | None, requests) -> tuple[set[str], set[str]]:
             lasting = onward or _EVERYTHING.search(line) or name != "start" and not _THIS_ONE.search(line)
             (rules if lasting and not passing else once).add(name)
     return rules, once
+
+
+def _whole_limit(line: str) -> bool:
+    """"Don't spend credits." is about all of it. "Don't post it" and "no credits on the buyer search" are about one job."""
+    if _THIS_ONE.search(line) or _ONE_THING.search(line):
+        return False
+    return any(words.search(line) for words in (_LIMITS_SPEND, _LIMITS_POST, _POST_WORD, _IN_CHAT, _NO_CHANGES)) or _free_only(line)
 
 
 def _lifts(text: str | None, requests) -> set[str]:
@@ -457,24 +505,170 @@ def _lifts(text: str | None, requests) -> set[str]:
     return out - awaiting(text)
 
 
-def _permits(text: str | None, requests) -> set[str]:
-    """What this message says yes to, for this message only: a go-ahead that names the work, or their own words for the
-    spend or the post. "Go ahead and explain the filters" and "I approve the tag" say yes to something else."""
-    out = set()
-    if allows(text, _GO_SPEND):
+def _places(text: str) -> tuple[list[tuple[str, list[str]]], set[str], set[str]]:
+    """(street addresses, ZIPs, counties) these words name."""
+    line = address_match.canonical(text)
+    streets = []
+    for found in re.finditer(r"\b(\d+[a-z]?) (?=((?:[a-z0-9]+ ?){1,8}))", line):
+        tail = found[2].split()
+        if not (_NOT_A_STREET.fullmatch(tail[0]) or _PLACE_ENDS.fullmatch(tail[0]) or len(found[1]) == 5 and len(tail) == 1):
+            streets.append((found[1], tail))
+    return streets, set(re.findall(r"\b\d{5}\b", line)), set(re.findall(r"\b([a-z]+) county\b", line))
+
+
+def _same_street(number: str, tail: list[str], address: str, *, strict: bool) -> bool:
+    """The address they said is this one. A shorter form counts ("12 Oak"), a different street, unit or city doesn't."""
+    ours = address_match.parse(address)
+    name = ours["street"].split()
+    if not name or name[0] != number:
+        return False
+    for at, word in enumerate(name[1:]):
+        if at and (at >= len(tail) or _PLACE_ENDS.fullmatch(tail[at])):
+            return True
+        if at >= len(tail) or tail[at] != word:
+            return False
+    rest = tail[len(name) - 1:]
+    unit = rest[1] if len(rest) > 1 and rest[0] == "unit" else ""
+    if unit and ours["unit"] and unit != ours["unit"]:
+        return False
+    more = [word for word in rest if not _PLACE_ENDS.fullmatch(word)][:1]
+    return not (strict and more and ours["words"] and rest[0] == more[0] and not unit and more[0] not in ours["words"])
+
+
+def _about(text: str, place: dict, *, strict: bool = False) -> bool | None:
+    """These words name this job's place, only another one, or none we can compare."""
+    streets, zips, counties = _places(text)
+    line, address = f" {address_match.canonical(text)} ", str(place.get("address") or "")
+    zip_code = str(place.get("zip") or "") or address_match.parse(address)["zip"]
+    county = re.sub(r"\bcounty\b", "", address_match.canonical(place.get("county") or "")).strip()
+    if address and streets:
+        return any(_same_street(*street, address, strict=strict) for street in streets)
+    if any(value and f" {value} " in line for value in (
+            zip_code, county, *(address_match.canonical(place.get(k) or "") for k in ("city", "neighborhood")))):
+        return True
+    return False if zips and zip_code or counties and county else None
+
+
+def _named_work(line: str, works: dict) -> list[tuple[int, int, set[str]]]:
+    """Each piece of work a sentence names, in order: (start, end, what it could be)."""
+    out: list[tuple[int, int, set[str]]] = []
+    for start, end, name in sorted((m.start(), m.end(), name) for name, pattern in works.items() for m in pattern.finditer(line)):
+        if (_PART_OF_IT.search(line[:start]) and not _GO_TO_IT.search(line[:start])) or _A_NUMBER.match(line, end):
+            continue  # "Underwrite it with a light rehab" is one job.
+        if out and start < out[-1][1]:
+            out[-1] = (out[-1][0], max(end, out[-1][1]), out[-1][2] | {name})
+        else:
+            out.append((start, end, {name}))
+    return out
+
+
+class _Yes:
+    """Which job each yes in a message belongs to. A yes covers the work it names, or the work it's said with. One that
+    names no work counts when the message asks for one job. Anything we can't place covers nothing, so we ask."""
+
+    def __init__(self, text: str | None, work: str, works: dict, place: dict | None):
+        self.work, self.works, self.place = work, works, place or {}
+        self.lines = [line for part in said(text) for piece in _STOP.split(part) if (line := _fold(piece).strip())]
+        self.asked = [(line, *found) for line in self.lines for found in _named_work(line, works)]
+        self.often = sum(work in names for *_, names in self.asked) > 1
+        self.whole = " . ".join(self.lines)
+
+    def _here(self, *around: str) -> bool:
+        """The closest words that name a place name this job's."""
+        for words in around:
+            found = _about(words, self.place, strict=self.often)
+            if found is not None:
+                return found
+        return not (self.place and self.often)
+
+    def job(self, line: str, jobs: list, at: int) -> bool:
+        start, end, names = jobs[at]
+        after = line[end:jobs[at + 1][0] if at + 1 < len(jobs) else len(line)]
+        # Asked for twice, each one is only about the place said with it.
+        return self.work in names and self._here(line[start:end] + after, line, *(() if self.often else (self.whole,)))
+
+    def alone(self, line: str = "") -> bool:
+        """The message asks for one job, and it's this one."""
+        streets = {(number, tail[0]) for number, tail in _places(self.whole)[0]}
+        return (all(self.work in names for *_, names in self.asked) and len(streets) < 2 and (len(streets) == 1 or not self.often)
+                and self._here(line, self.whole))
+
+    def beside(self, line: str, start: int, end: int) -> bool:
+        """The work a yes is said with: what comes just before it, or else just after."""
+        jobs = _named_work(line, self.works)
+        before = [at for at, job in enumerate(jobs) if job[0] < end]
+        if before:
+            at = before[-1]
+            while at and _TOGETHER.fullmatch(line[jobs[at - 1][1]:jobs[at][0]]):
+                before, at = [*before, at - 1], at - 1
+            return any(self.job(line, jobs, i) for i in range(at, max(before) + 1))
+        return self.job(line, jobs, 0) if jobs else self.alone(line)
+
+    def ahead(self, line: str) -> bool:
+        """"Go ahead and" this work, with whatever "and" adds to it. A comma or "then" starts something else."""
+        jobs = _named_work(line, self.works)
+        for first, (start, *_) in enumerate(jobs):
+            if not _GO_TO_IT.search(line[:start]):
+                continue
+            last = first
+            while last + 1 < len(jobs) and _AND_ALSO.fullmatch(line[jobs[last][1]:jobs[last + 1][0]]):
+                last += 1
+            if any(self.job(line, jobs, at) for at in range(first, last + 1)):
+                return True
+        both = _GO_AHEAD.search(line)
+        if both and re.match(r"\W*(?:(?:and|with|on|do|run)\W+)*(?:both|all|everything)\b", line[both.end():]):
+            return any(self.job(line, jobs, at) for at in range(len(jobs))) or not jobs
+        trailing = re.search(rf"[,–—-]\s*(?:{_GO_AHEAD.pattern})", line)
+        return bool(trailing and jobs and jobs[-1][1] <= trailing.start() and _ONLY_ASKING.fullmatch(line[trailing.end():])
+                    and self.beside(line, trailing.start(), trailing.end()))
+
+    def given(self, line: str, start: int, end: int, *, thing: re.Pattern) -> bool:
+        """A yes to one action, by what it says it's for: "credits for the comps", "post it", "before posting the rehab"."""
+        jobs = _named_work(line, self.works)
+        if any(start <= job[0] < end for job in jobs):
+            return any(self.job(line, jobs, at) for at, job in enumerate(jobs) if start <= job[0] < end)
+        clause = re.split(r"[,;]|\b(?:and|but|then)\b", line[end:])[0]
+        inside = [at for at, job in enumerate(jobs) if end <= job[0] < end + len(clause)]
+        if inside:
+            return self.job(line, jobs, inside[0])
+        if re.match(r"\W*(?:(?:for|on|to|with)\W+)?(?:both|all|everything|anything)\b", clause):
+            return self.beside(line, start, end) or not jobs and self._here(self.whole)
+        about = _about(clause, self.place)
+        if any(_places(clause)):  # "Credits for 12 Oak St"
+            on_it = [names for told, at, _, names in self.asked if _about(told[at:], self.place) is not False]
+            return about is True and all(self.work in names for names in on_it)
+        return bool(thing.match(clause)) and self.beside(line, start, end)
+
+
+def covers(text: str | None, pattern: re.Pattern, work: str, works: dict, place: dict | None = None) -> bool:
+    """They gave this permission themselves, and gave it to this job."""
+    yes = _Yes(text, work, works, place)
+    return any(yes.given(line, found.start(), found.end(), thing=_SPENT_ON if pattern.search("use credits") else _POSTED)
+               for line in yes.lines for found in pattern.finditer(line))
+
+
+def permits(text: str | None, work: str, works: dict, place: dict | None = None) -> set[str]:
+    """What the operator's words say yes to for one job: which of start, spend and post. `work` is one of `works`
+    (name: how they'd ask for it), and `place` its inputs. The rule itself stays (_lifts). "Go ahead and run comps on
+    44 Pine St", "I approve credits for the buyer list" and "I approve the tag" say nothing about an underwrite."""
+    out, yes = set(), _Yes(text, work, works, place)
+    if covers(text, _GO_SPEND, work, works, place):
         out |= {"start", "spend"}
-    if allows(text, _POST_ORDER):
+    if covers(text, _POST_ORDER, work, works, place):
         out.add("post")
-    for part in map(_fold, said(text)):
-        if any(_GO_TO_IT.search(part[:found.start()]) for pattern in requests for found in pattern.finditer(part)):
-            out |= set(NAMES)
+    if any(yes.ahead(line) for line in yes.lines):
+        out |= set(NAMES)
     for line in _sentences(text):
+        named = {name for name, words in (("spend", _HOLDS_SPEND), ("post", _POST_WORD)) if words.search(line)}
         if _GO_AHEAD.search(line) and _ONLY_ASKING.fullmatch(_GO_AHEAD.sub(" ", line)):
             # "Yes, go ahead." answers what we just asked. A plain "ok" may be answering something else.
-            named = {name for name, words in (("spend", _HOLDS_SPEND), ("post", _POST_WORD)) if words.search(line)}
-            out |= named | {"start"} if named else set(NAMES)
-        if _NO_ASKING.search(line) and not _NO.search(_NO_ASKING.sub(" ", line)) and _asked_for(text, requests):
-            out |= set(NAMES)  # "Underwrite 12 Oak St, no need to ask first."
+            if yes.alone() or re.search(r"\b(?:both|all|everything)\b", line):
+                out |= named | {"start"} if named else set(NAMES)
+        if yes.asked and (waived := _NO_ASKING.search(line)) and not _NO.search(_NO_ASKING.sub(" ", line)):
+            clause = re.split(r"[,;]|\bbut\b", line[waived.end():])[0]  # "Underwrite 12 Oak St, no need to ask first."
+            only = {name for name, words in (("spend", _HOLDS_SPEND), ("post", _POST_WORD)) if words.search(clause)}
+            if yes.given(line, waived.start(), waived.end(), thing=_ASKED_FIRST):
+                out |= only | ({"start"} if "spend" in only else set()) if only else set(NAMES)
     return out - awaiting(text)
 
 
@@ -487,24 +681,28 @@ def holds_back(text: str | None, requests) -> set[str]:
     """What a follow-up holds on work that hasn't started: "Don't post it", "Wait", "Ask me before you spend anything"."""
     if _asked_for(text, requests):
         return set()  # It's about its own request.
-    lines = [line for line in _sentences(text) if _FORBIDS.match(line)]
+    lines = [line for line in _sentences(text) if _FORBIDS.match(line) or _free_only(line)]
     return set().union(*_limits(text, requests), {"spend"} if any(spending(line) == "no" for line in lines) else (),
                        {"post"} if any(posting(line) == "no" for line in lines) else ())
 
 
 def standing(earlier: list[str], text: str | None, requests, kept=None) -> list[str]:
-    """What still waits for them on this message, from what they said before it. `kept` is the rules they've set and not
-    lifted (app/conversation.py saves them, so they outlast the recent messages). Without it, `earlier` is all there is."""
+    """What waits for them on this message, from what they said before it. `kept` is the rules they've set and not
+    lifted (app/conversation.py saves them, so they outlast the recent messages). Without it, `earlier` is all there is.
+    A yes in this message isn't taken off here: it belongs to one job, and which job is only known later (permits)."""
+    requests = list(requests)
+    works = {str(n): pattern for n, pattern in enumerate(requests)}
     rules, once = set(kept or ()), set()
     for said_then in [*earlier, text]:
         sets, lifts = changes(said_then, requests)
         if kept is None:
             rules = (rules - lifts) | sets
         if said_then is not text:
-            once = (once - lifts - _permits(said_then, requests)) | _limits(said_then, requests)[1]
+            # Only a yes that names nothing else settles what was left waiting.
+            once = (once - lifts - permits(said_then, "", works)) | _limits(said_then, requests)[1]
         else:
             once -= lifts
-    return [name for name in NAMES if name in (rules | once) - _permits(text, requests)]
+    return [name for name in NAMES if name in rules | once]
 
 
 def reminder(names) -> str:
@@ -519,7 +717,19 @@ def holds_spending(text: str | None) -> bool:
 
 def _free_only(text: str | None) -> bool:
     folded = " ".join(_straight(text).casefold().split())
-    return bool(_FREE_ONLY.search(folded) or _MUST_BE_FREE.search(folded))
+    return bool(_FREE_ONLY.search(folded) or _MUST_BE_FREE.search(folded) or _zero_budget(text))
+
+
+def _zero_budget(text: str | None) -> bool:
+    """They have nothing to spend on our work. What they have for the house doesn't count."""
+    line = _fold(_straight(text))
+    for found in _ZERO_BUDGET.finditer(line):
+        start = max((cut.end() for cut in re.finditer(r"[.!?;,\n]", line[:found.start()])), default=0)
+        clause = line[start:found.end()] + re.split(r"[.!?;,\n]", line[found.end():])[0]
+        lead = re.search(r"(?:^|[.!?;,\n])\s*((?:for|on|as for)\b[^.!?;,\n]*),\s*$", line[:start])  # "For the rehab, my budget is zero."
+        if not _HOUSE_MONEY.search(clause) and not (lead and _HOUSE_MONEY.search(lead[1])):
+            return True
+    return False
 
 
 def spending(text: str | None) -> str:

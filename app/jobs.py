@@ -15,6 +15,7 @@ from .registry import Agent, load_agents
 from .scope import STATE_CODES
 
 from datasift_account import plan_digest, write_plans  # noqa: E402 — skills puts clients/ on sys.path
+from throttle import account_id  # noqa: E402
 
 MAX_BRANCHES = 8
 
@@ -320,6 +321,7 @@ def record_preview(payload: dict, tool_name: str, args: dict, out: str, *, super
         "plans": material["plans"],
         "digest": material["digest"],
         "revision": revision,
+        "account": account_id(),
         "expires_at": time.time() + APPROVAL_TTL_SECONDS,
     }
 
@@ -1572,6 +1574,24 @@ _DIRECT = {
         r"|\banalyze (?:the )?(?:market|county)\b|\bwhere (?:should|do) we market\b"
     ),
 }
+# Opening paid property detail through the account skill.
+DETAIL_ASK = re.compile(
+    r"\b(?:open|show|pull)\b.{0,90}\b(?:details?|price history|those|them)\b"
+    r"|\b(?:read|get)\b.{0,60}\b(?:details?|price history)\b"
+    r"|\bprice history\b"
+    r"|\bopen (?:up )?(?:all|every|those|them|\d+)\b"
+    r"|\bread those\b"
+    r"|\b(?:allowed to|should be able to) read\b",
+    re.I,
+)
+# The other skills that can open paid detail. Their own request is enough, unless a rule says to ask first.
+_PAID_READS = {
+    "farm_rank": re.compile(r"\bfarm rank\w*|\brank (?:the |our |my )?farm\b"),
+    "unique_buyers": re.compile(r"\bunique (?:buyers?|investors?)\b"),
+    "demand_score": re.compile(r"\bdemand scores?\b"),
+    "closed_deal_overlay": re.compile(r"\bclosed[- ]deals?\b|\boverlay.{0,20}(?:deals?|closings?)\b"),
+}
+_WORK = {**_DIRECT, **_ESTIMATES, **_PAID_READS}
 _NO_WRITE = re.compile(
     r"\b(?:don't|dont|do not|no|without|never|skip)\b[^.!?;]{0,30}\b(?:post|tag|upload|pdf|board|record|writ\w*|save)\b"
     r"|\b(?:preview|dry run|just show|only show|show me first)\b"
@@ -1655,21 +1675,64 @@ _AGAIN = {
 }
 
 
+def _their_words(payload: dict) -> list[str]:
+    """What the operator typed about this work. A teammate's note or a model's instructions never count."""
+    # Every queued job runs as internal. One that isn't delegated was saved with the operator's own message (branch).
+    theirs = not any(payload.get(k) for k in ("delegated", "handed_off_by")) and (not payload.get("internal") or bool(payload.get("tool")))
+    said = [payload.get("original") if theirs and payload.get("correction") else "", payload.get("text") if theirs else "",
+            payload.get("asked"), *(payload.get("additions") or [])]
+    return [str(part) for part in said if part]
+
+
+def held_back(payload: dict, args: dict | None = None, tool_name: str = "") -> list[str]:
+    """The one decision about an "ask me first" rule: which of start, spend and post still wait for the operator on this
+    job. Everything that queues, runs, spends or posts asks here, so a yes covers the job it was given for and no other.
+    Without a tool it's the whole turn: what no job in it has a yes for."""
+    standing, held = set(payload.get("standing") or []), set(payload.get("held") or [])
+    if not standing | held:
+        return []
+    args = args if isinstance(args, dict) else {}
+    works = _WORK
+    if tool_name == "datasift_account" and args.get("action") == "map-detail":
+        works, tool_name = {**_WORK, "map-detail": DETAIL_ASK}, "map-detail"
+
+    def given(words: str) -> set[str]:
+        if tool_name:
+            return asks.permits(words, tool_name, works, args)
+        everything = {**_WORK, "map-detail": DETAIL_ASK}
+        return set().union(asks.permits(words, "", _WORK), *(asks.permits(words, name, everything) for name in everything))
+
+    left = (standing - given("\n".join(_their_words(payload)))) | (held - given(str(payload.get("since") or "")))
+    return [name for name in asks.NAMES if name in left]
+
+
 def on_hold(payload: dict, args: dict, tool_name: str) -> str:
     """Why this waits for the operator, or "". Asking us to check with them first isn't a yes, whoever is holding the work."""
     if not payload.get("operator_id"):
         return ""
-    theirs = not any(payload.get(k) for k in ("internal", "delegated", "handed_off_by"))
-    said = [payload.get("text") if theirs else "", payload.get("asked"), *(payload.get("additions") or [])]
-    waiting = set(payload.get("standing") or []).union(*(asks.awaiting(str(part), str(args.get("address") or "")) for part in said if part))
+    # A free estimate can run on any account. Its post and its paid opens can't.
+    if usage.moved(payload) and (tool_name in _DIRECT or payload.get("approvals") or approvals(payload, args, tool_name)):
+        return (f"Nothing ran: {usage.MOVED}, so their yes was for the other one. Say so and ask one question: run it on the "
+                f"account that's connected now? Their yes has to name the request, like \"{_again(args, tool_name)}\"")
+    waiting = set(held_back(payload, args, tool_name)).union(
+        *(asks.awaiting(part, str(args.get("address") or "")) for part in _their_words(payload)))
     if not waiting & ({"start", "spend"} if tool_name in _DIRECT else {"start"}):
         return ""
-    place = next((str(args[k]) for k in ("address", "zip", "neighborhood", "city", "county") if args.get(k)), "that place")
-    again = _AGAIN[tool_name].format(address=place, place=place, county=args.get("county") or place, state=args.get("state") or "")
+    again, address = _again(args, tool_name), str(args.get("address") or "")
+    if tool_name == "underwrite" and any(
+            asks.posting(part, address) == "no" and "post" not in asks.awaiting(part, address) | asks.permits(part, tool_name, _WORK, args)
+            for part in _their_words(payload)):
+        again = again.replace("and post it", "but don't post it")  # They already said it stays here.
     what = "before this starts" if "start" in waiting else "before any property usage is spent"
     return (f"They want a go-ahead {what}: theirs, or from whoever they said has to approve it. Nothing ran. "
             "Say what it would do and ask one question: go ahead? "
-            f"Their yes has to name the request, like \"{' '.join(again.split())}\"")
+            f"Their yes has to name the request, like \"{again}\"")
+
+
+def _again(args: dict, tool_name: str) -> str:
+    place = next((str(args[k]) for k in ("address", "zip", "neighborhood", "city", "county") if args.get(k)), "that place")
+    words = _AGAIN[tool_name].format(address=place, place=place, county=args.get("county") or place, state=args.get("state") or "")
+    return " ".join(words.split())
 
 
 def direct_grants(payload: dict, args: dict, tool_name: str) -> list[str]:
@@ -1738,9 +1801,9 @@ def approvals(payload: dict, args: dict, tool_name: str) -> list[str]:
             or not any(f" {address} " in f" {request} " for request in requests)):
         return []
     grants = []
-    if asks.allows(said, _POST_REPORT) and not asks.posting(said, str(args.get("address") or "")):
+    if asks.covers(said, _POST_REPORT, tool_name, _WORK, args) and not asks.posting(said, str(args.get("address") or "")):
         grants.append("post_note")
-    if asks.allows(said, _USE_USAGE) and not asks.spending(said):
+    if asks.covers(said, _USE_USAGE, tool_name, _WORK, args) and not asks.spending(said):
         grants.append("commit_map")
     return grants
 
@@ -1910,7 +1973,7 @@ def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
         if held := on_hold({**payload, "delegated": delegated}, args, tool_name):
             return {"ok": False, "source": tool_name, "error": held}
     # The rules saved with the job count here too, whatever the request text it was queued with says.
-    text = "\n".join(part for part in (asks.reminder(payload.get("standing")), payload.get("text")) if part)
+    text = "\n".join(part for part in (asks.reminder(held_back({**payload, "delegated": delegated}, args, tool_name)), payload.get("text")) if part)
     if tool_name in _ESTIMATES:
         # Recheck the saved direct request against the actual job inputs. A delegated
         # instruction, an earlier grant or a changed tool/address cannot authorize a post.

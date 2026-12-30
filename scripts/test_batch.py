@@ -204,6 +204,23 @@ class BatchTests(unittest.TestCase):
         ))
         return items, calls
 
+    def test_a_plan_stays_on_the_account_it_was_sized_for(self):
+        with patch.dict("os.environ", {"DATASIFT_API_KEY": "synthetic-account-a"}) as account:
+            _, calls = self.source()
+            plan_id = self.propose()["plan_id"]
+            account["DATASIFT_API_KEY"] = "synthetic-account-b"
+            self.assertIn("account changed", batch.approval_problem("Yes", plan_id, LATER))
+            self.assertFalse(batch.start("atlas", plan_id, LATER)["ok"])
+            account["DATASIFT_API_KEY"] = "synthetic-account-a"
+            self.assertTrue(batch.start("atlas", plan_id, LATER)["ok"])
+            drain(limit=1)
+            done = len(calls)
+            self.assertTrue(done)
+            account["DATASIFT_API_KEY"] = "synthetic-account-b"  # between two steps
+            self.assertIn("account changed", drain()[-1]["text"])
+            self.assertEqual(len(calls), done)
+            self.assertNotIn("synthetic-account", json.dumps([state._mem, bus._mem_tasks], default=str))
+
     def test_another_operator_or_thread_cannot_approve(self):
         self.source()
         plan_id = self.propose()["plan_id"]

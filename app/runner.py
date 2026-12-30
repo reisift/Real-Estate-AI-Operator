@@ -442,7 +442,10 @@ def _operator_message(agent, payload, heard, background):
         return note
     prefix = background + "\n" if background else ""
     if rules := asks.reminder(payload.get("standing")):
-        prefix += f"Said earlier by the operator and still in force: {' '.join(rules.splitlines())}\n"
+        prefix += f"Said earlier by the operator and still in force: {' '.join(rules.splitlines())}"
+        if set(jobs.held_back(payload)) != set(payload["standing"]):
+            prefix += " This message gives a go-ahead. It covers only the job and the action it names, so don't ask about that part again."
+        prefix += "\n"
     if payload.get("kind") == "specialist":
         prefix += ("Private specialist request. Return findings to the owner, not a public reply. "
                    "Use only these inputs and the brain; no live pulls. State missing facts.\n"
@@ -638,6 +641,8 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
         ):
             return ("Neighborhoods use free map-search with county, state and the typed neighborhood. "
                     "Ask for missing geography. Do not open property detail or use street autocomplete.")
+        if action == "map-detail" and usage.moved(payload):
+            return f"No detail opened: {usage.MOVED}. Say so, and ask whether to open it on the account that's connected now."
         # A correction or rerun can arrive before the original job has even been saved.
         if action == "map-detail" and (payload.get("rerun") or payload.get("correction") or _NO_USAGE.search(heard)
                                        or not detail_asked(heard, prior, payload.get("standing"))):
@@ -652,7 +657,7 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
     skill = str(name).replace("_", "-") if tool.name == "delegate" else tool.skill
     if name in jobs._DIRECT or name in jobs._ESTIMATES:
         inputs = args if tool.name == name else args.get("inputs") if isinstance(args.get("inputs"), dict) else {}
-        if held := jobs.on_hold(_direct_operator(payload, name, heard, prior), inputs, name):
+        if held := jobs.on_hold(_direct_operator(payload, name, heard, prior, inputs), inputs, name):
             return held
     if skill in _SKILL_NAMED and not skill_was_requested(heard, skill, prior=prior):
         if not (payload.get("correction") and skill_was_requested(payload["original"], skill)):
@@ -669,13 +674,13 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
             and not payload.get("correction") and not (managed and tool.name == "datasift_account")):
         return _HELD_SKILL
     if tool.name in _BOARD_NOTE_TOOLS:
-        grants = [] if managed else jobs.approvals(_direct_operator(payload, tool.name, heard, prior), args, tool.name)
+        grants = [] if managed else jobs.approvals(_direct_operator(payload, tool.name, heard, prior, args), args, tool.name)
         if "post_note" not in grants:
             args.update(post_note=False, commit_note=False)
         if args.get("commit_map") and "commit_map" not in grants:
             return "Opening property detail needs the operator's explicit usage approval for this address."
     if tool.name in jobs._DIRECT:
-        operator = _direct_operator(payload, tool.name, heard, prior)
+        operator = _direct_operator(payload, tool.name, heard, prior, args)
         grants = [] if managed else jobs.direct_grants(operator, args, tool.name)
         args.update(jobs.apply_direct(tool.name, args, grants))
         asked = "" if managed or _not_operator(payload) else operator.get("text") or ""
@@ -745,6 +750,10 @@ def _run_commit(tool, inp: dict, payload: dict, attachments=None, agent: Agent |
             jobs.retire_write(payload, tool.name, inp, "stale", "skill or its settings changed after approval")
             return json.dumps({"ok": False, "error": ("The skill, or this agent's settings for it, changed after the "
                                                       "operator approved. Nothing was sent. Preview it again.")}), True
+        if usage.moved(entry) or usage.moved(payload):
+            jobs.retire_write(payload, tool.name, inp, "stale", "the DataSift account changed after approval")
+            return json.dumps({"ok": False, "error": ("The DataSift account changed after the operator saw or approved this. "
+                                                      "Nothing was sent. Preview it again on this account.")}), True
         recheck = {k: v for k, v in inp.items() if k not in ("commit", "confirm")}
         fresh_out, fresh_error = skills.run_tool(tool, recheck)
         if fresh_error:
@@ -1088,7 +1097,7 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                 else:
                     private_read = read_batch and (tool.name == "datasift_account" or tool.name in _BOARD_NOTE_TOOLS)
                     owner_detail = owner_map_detail(payload, heard, prior, str(inp.get("action") or ""))
-                    operator = _direct_operator(payload, tool.name, heard, prior)
+                    operator = _direct_operator(payload, tool.name, heard, prior, inp)
                     job = jobs.branch(agent, tool, inp, operator.get("text") or heard, operator=operator, delegated=bool(
                         (private_read or payload.get("internal") or payload.get("delegated")) and not owner_detail
                     ))
@@ -1531,15 +1540,7 @@ _NO_USAGE = re.compile(
     r"|\bfree (?:searches?|lookups?|reads?) only\b",
     re.I,
 )
-_DETAIL_ASK = re.compile(
-    r"\b(?:open|show|pull)\b.{0,90}\b(?:details?|price history|those|them)\b"
-    r"|\b(?:read|get)\b.{0,60}\b(?:details?|price history)\b"
-    r"|\bprice history\b"
-    r"|\bopen (?:up )?(?:all|every|those|them|\d+)\b"
-    r"|\bread those\b"
-    r"|\b(?:allowed to|should be able to) read\b",
-    re.I,
-)
+_DETAIL_ASK = jobs.DETAIL_ASK
 _DETAIL_GO = re.compile(
     r"\b(?:yes|yeah|yep|ok|okay|continue|go ahead|do it|that's fine|thats fine|open them)\b",
     re.I,
@@ -1557,7 +1558,8 @@ def _answers_last(heard: str, prior: str) -> bool:
 
 def detail_asked(heard: str, prior: str = "", standing: list | None = None) -> bool:
     """True when this turn, or a continue after a prior open, asks to spend a detail pull."""
-    if _NO_USAGE.search(heard or "") or asks.holds_spending(heard) or {"start", "spend"} & set(_standing({"standing": standing}, heard, prior)):
+    if _NO_USAGE.search(heard or "") or asks.holds_spending(heard) or {"start", "spend"} & set(jobs.held_back(
+            {"text": heard, "standing": _standing({"standing": standing}, heard, prior)}, {"action": "map-detail"}, "datasift_account")):
         return False
     if any(_DETAIL_ASK.search(part) for part in asks.said(heard, asks.named)):
         return True
@@ -1647,13 +1649,15 @@ def _standing(payload: dict, heard: str, prior: str) -> list[str]:
     return asks.standing(earlier, heard, (jobs._DIRECT | jobs._ESTIMATES).values())
 
 
-def _direct_operator(payload: dict, tool_name: str, heard: str, prior: str) -> dict:
-    """The operator's request with what came before it that still counts: a condition they set, or the market analysis
-    a county or type answer belongs to."""
+def _direct_operator(payload: dict, tool_name: str, heard: str, prior: str, args: dict | None = None) -> dict:
+    """The operator's request with what came before it that still counts: a condition they set and haven't said yes to for
+    this job (jobs.held_back), or the market analysis a county or type answer belongs to."""
     if tool_name not in jobs._DIRECT and tool_name not in jobs._ESTIMATES:
         return payload
-    if not _not_operator(payload) and (held := asks.reminder(_standing(payload, heard, prior))):
-        payload = {**payload, "text": f"{held}\n{payload.get('text') or heard}"}
+    if not _not_operator(payload):
+        asked = {**payload, "text": payload.get("text") or heard, "standing": _standing(payload, heard, prior)}
+        if held := asks.reminder(jobs.held_back(asked, args, tool_name)):
+            payload = {**payload, "text": f"{held}\n{asked['text']}"}
     if tool_name != "market_analysis":
         return payload
     request = _answered_request(heard, prior)
