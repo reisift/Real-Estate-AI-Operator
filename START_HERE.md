@@ -117,12 +117,12 @@ Build against **your DataSift API** first. Extra vendor APIs are optional later.
 
 2. **Make the brain yours** — walk [`brain/interview.md`](brain/interview.md) so they know your company too (DataSift pack stays).
 
-3. **Make it yours** — time zone, test address, Fly app name: [`guides/MAKE_IT_YOURS.md`](guides/MAKE_IT_YOURS.md).  
+3. **Make it yours** — report times, time zone, Fly app name: [`guides/MAKE_IT_YOURS.md`](guides/MAKE_IT_YOURS.md).  
    Own GitHub + Actions: [`guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md`](guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md).
 
 4. **Test the skills that already shipped**  
-   - Diggs: look up an address in your DataSift account.  
-   - Roma: `python scripts/run_schedule_now.py roma lead-management-kpi-qa` (or wait for 8:54).
+   - Optional: in `#diggs`, look up an address you know is in your DataSift account. Type it only there.  
+   - Roma: `python scripts/run_schedule_now.py roma lead-management-kpi-qa` (or wait for its scheduled time). `python scripts/setup_schedules.py` lists every report.
 
 5. **Build one skill of your own** and assign it to an agent (DataSift-first).  
    Tell your AI: “Create a skill for Quinn that … following `guides/HOW_TO_CREATE_A_SKILL.md`.” Then add it with `guides/HOW_TO_ADD_A_SKILL.md`.

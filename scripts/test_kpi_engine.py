@@ -90,6 +90,7 @@ class FakePuller(ENGINE.Puller):
 def config():
     cfg = ENGINE.load_config(ROOT / "Skills" / "operations" / "kpi-engine" / "config.json")
     cfg["excluded_users"] = ["admin@example.com"]
+    cfg["timezone"] = "America/New_York"  # The fixtures' clock, whatever zone this install reports in.
     return cfg
 
 
@@ -445,11 +446,16 @@ class CountingFixes(unittest.TestCase):
         self.assertEqual((tuesday["totals"]["answered"], tuesday["totals"]["conversations"]), (0, 0))
 
     def test_log_is_read_past_the_window_edges(self):
-        puller = FakePuller()
-        ENGINE.run_report(config=config(), puller=puller, now=MONDAY)
-        start, end = puller.log_windows[0][:2]
-        self.assertEqual(start, datetime(2026, 7, 6, 4, tzinfo=timezone.utc) - ENGINE.ANSWER_JOIN)
-        self.assertEqual(end, datetime(2026, 7, 7, 4, tzinfo=timezone.utc) + ENGINE.ANSWER_JOIN)
+        # Local midnight on July 6 and 7, 2026 in each report zone, expressed in UTC.
+        for zone, hour in (("America/New_York", 4), ("America/Chicago", 5), ("America/Los_Angeles", 7)):
+            with self.subTest(zone=zone):
+                puller = FakePuller()
+                cfg = config()
+                cfg["timezone"] = zone
+                ENGINE.run_report(config=cfg, puller=puller, now=MONDAY)
+                start, end = puller.log_windows[0][:2]
+                self.assertEqual(start, datetime(2026, 7, 6, hour, tzinfo=timezone.utc) - ENGINE.ANSWER_JOIN)
+                self.assertEqual(end, datetime(2026, 7, 7, hour, tzinfo=timezone.utc) + ENGINE.ANSWER_JOIN)
 
     def test_manual_correct_marks_stay_out_of_per_dial_rates(self):
         # K05: one failed dial, two numbers marked correct by hand.

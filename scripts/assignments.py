@@ -3,6 +3,9 @@
     python scripts/assignments.py                 # list assignments that differ from the lock, exit 1 if any
     python scripts/assignments.py accept          # run every changed one's tests, then lock them
     python scripts/assignments.py accept roma/underwrite atlas/market-analysis
+    python scripts/assignments.py accept roma/underwrite --expect=roma/underwrite=<revision>
+
+--expect locks nothing unless that assignment is still at the revision the caller checked.
 
 An assignment is one agent holding one skill. Its fingerprint (app/fingerprint.py) covers the
 installed copy, the adapter in app/skills.py, the clients/ libraries its scripts import, the
@@ -153,8 +156,15 @@ def behind(keys: list[str]) -> list[str]:
     return out
 
 
-def accept(keys: list[str] | None = None) -> int:
+def accept(keys: list[str] | None = None, expect: dict[str, str] | None = None) -> int:
     now, then = current(), locked()
+    if expect is not None:
+        if not keys or set(expect) != set(keys):
+            print("--expect needs one revision for each assignment named. Nothing locked.")
+            return 1
+        if moved := [k for k in keys if (now.get(k) or {}).get("revision") != expect[k]]:
+            print(f"{', '.join(moved)} changed after it was checked. Nothing locked.")
+            return 1
     if unknown := [k for k in keys or [] if k not in now and k not in then]:
         print(f"No such assignment: {', '.join(unknown)}. Use agent/skill, like roma/underwrite. Nothing locked.")
         return 1
@@ -189,7 +199,11 @@ def accept(keys: list[str] | None = None) -> int:
 
 def main(argv: list[str]) -> int:
     if argv[:1] == ["accept"]:
-        return accept(argv[1:] or None)
+        pins = [a.removeprefix("--expect=") for a in argv[1:] if a.startswith("--expect=")]
+        keys = [a for a in argv[1:] if not a.startswith("--expect=")]
+        if pins:
+            return accept(keys, dict((p.split("=", 1) + [""])[:2] for p in pins))
+        return accept(keys or None)
     changed = changes()
     if not changed:
         print("Every assignment matches reference/assignments.lock.")
