@@ -1,5 +1,7 @@
 # How SiftFTM works
 
+Build path: [`guides/HOW_TO_CREATE_AN_APP.md`](../../../guides/HOW_TO_CREATE_AN_APP.md). `API.md` is here. This app still needs `clients/siftftm.py`. Copy that client into the employee repo `clients/` folder before an employee skill calls this app. Prefer a separate project folder, added to the workspace.
+
 The core is one path.
 
 A county's Python script reads that county's website and shapes rows. `src/account_save.py` writes those rows into the DataSift account on `DATASIFT_API_KEY`. The same script posts the finished run to this app. The page shows the list, how many records, and how many were added.

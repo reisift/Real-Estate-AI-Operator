@@ -14,6 +14,8 @@ An app states its function in one line, so a person can bolt that function on an
 
 | Strategy | Playbook |
 |---|---|
-| First to market | [first-to-market.md](first-to-market.md) |
-| Bulk SMS | [bulk-sms.md](bulk-sms.md) |
-| Email | [email.md](email.md) |
+| First to market | [first-to-market.md](first-to-market.md) → [`playbooks/first-to-market.md`](../../playbooks/first-to-market.md) |
+| Bulk SMS | [bulk-sms.md](bulk-sms.md) → [`playbooks/bulk-sms.md`](../../playbooks/bulk-sms.md) |
+| Email | [email.md](email.md) → [`playbooks/email.md`](../../playbooks/email.md) |
+| Deep prospect | [deep-prospect.md](deep-prospect.md) → [`playbooks/deep-prospect.md`](../../playbooks/deep-prospect.md) |
+| Phone | [phone.md](phone.md) → [`playbooks/phone.md`](../../playbooks/phone.md) |

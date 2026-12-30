@@ -2,7 +2,7 @@
 
 This file is for the class repo, `reisift/AI-Operator`. A student's own copy follows [`guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md`](guides/HOW_TO_SET_UP_GITHUB_AND_AUTO_DEPLOY.md): they push their `main`, and that deploys their Fly app when `FLY_API_TOKEN` and `FLY_APP_NAME` are set.
 
-Read `AGENTS.md` and `guides/HOW_THE_PIECES_FIT.md` before changing architecture. Skills are DataSift-first. Optional vendor APIs are opt-in in `SKILL.md`.
+Read `AGENTS.md` and `guides/HOW_THE_PIECES_FIT.md` before changing architecture. Skills are DataSift-first. Optional vendor APIs are opt-in in `SKILL.md`. A new app follows `guides/HOW_TO_CREATE_AN_APP.md`.
 
 `SiftStack/` is in this repo for students to read. A catalog skill is live only after it is ported into `Skills/`, given `model.primary` by `scripts/ab_test_skill.py --apply`, and installed with `scripts/install_skill.py`. Port one skill at a time. Do not install a chain as a skill. `internal/` is not in this repo.
 

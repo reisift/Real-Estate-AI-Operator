@@ -2,13 +2,15 @@
 
 The address is already a record in DataSift. SiftFTM is what put it there. This app does not add properties.
 
+Build path: [`guides/HOW_TO_CREATE_AN_APP.md`](../../../guides/HOW_TO_CREATE_AN_APP.md). `API.md` is here. This app still needs `clients/siftdeep.py`. Copy that client into the employee repo `clients/` folder before Diggs can call it. Prefer moving this app to its own project folder and adding that folder to the workspace.
+
 1. An agent, or the page, puts one address or a list on the queue.
 2. The worker claims the oldest waiting address. A second claim waits until that one finishes.
 3. It finds that one record.
 4. It runs county documents, then obituaries, then the person on the files, then relatives. Those four reads are still open.
 5. It writes one breakdown. Without `--commit` the breakdown stays on the job. With `--commit` it is posted to the record's message board.
 
-A PDF, when a later stage makes one, can be copied to Dropbox. The same file has to be added to the record. Until a file route is published, the breakdown names the file and stops there.
+A PDF named in the job has no confirmed upload. This app has no attachment call. Use one authorized writer and verify the receipt for the correct record. The employee account client provides `upload-document` when the integration is built. Report a missing attachment separately from the board note.
 
 ## Setup
 

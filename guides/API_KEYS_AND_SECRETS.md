@@ -61,6 +61,8 @@ Optional vendor keys (only when a skill you install asks for them — property f
 
 ## Apps (optional, not wired)
 
+Each app gets its own URL and agent key on the employee `.env`, named `<APP>_URL` and `<APP>_API_KEY`. The skill imports `clients/<app>.py`. Build path: [`HOW_TO_CREATE_AN_APP.md`](HOW_TO_CREATE_AN_APP.md).
+
 `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` are the text integration we show. A person approves every send. County-pull keys (`FIRECRAWL_API_KEY`, `SCRAPFLY_KEY`, `CAPTCHA_API_KEY`) stay blank until a student is pulling their own county site.
 
 Do not add Smarty, Instantly, ZeroBounce, Ancestry, Dropbox, or a Tennessee notice login. Address and property facts are DataSift. Each county's notice source is that operator's scraper app, not a shared subscription.

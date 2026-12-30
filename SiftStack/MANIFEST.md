@@ -10,9 +10,11 @@ A workflow an agent runs. It combines skills and apps. One records-page filter p
 
 | Strategy | Playbook | Where the records come from |
 |---|---|---|
-| First to market | `playbooks/first-to-market.md` | Your county, through the scraper app, or SiftMap auto-add (obituaries are the example) |
-| Bulk SMS | `playbooks/bulk-sms.md` | Records already in the account |
-| Email | `playbooks/email.md` | Records already in the account |
+| First to market | `playbooks/first-to-market.md` (canonical: repo `playbooks/first-to-market.md`) | Your county, through the scraper app, or SiftMap auto-add (obituaries are the example) |
+| Bulk SMS | `playbooks/bulk-sms.md` (canonical: repo `playbooks/bulk-sms.md`) | Records already in the account |
+| Email | `playbooks/email.md` (canonical: repo `playbooks/email.md`) | Records already in the account |
+| Deep prospect | `playbooks/deep-prospect.md` (canonical: repo `playbooks/deep-prospect.md`) | One address already in DataSift |
+| Phone | `playbooks/phone.md` (canonical: repo `playbooks/phone.md`) | Records already in the account |
 
 ## Skills
 
@@ -33,12 +35,14 @@ Skip trace is DataSift's own skip trace on the records in the preset. It is a jo
 
 ## Apps
 
+Build a new app with `guides/HOW_TO_CREATE_AN_APP.md`. Each app ships `API.md` and a Python client. Copy that client into the employee repo `clients/` folder. Prefer a separate project folder, added to the workspace. Index: `apps/START_HERE.md`.
+
 | App | What it is |
 |---|---|
 | `apps/SiftFTM` | SiftFTM. The first-to-market app: the page of runs, its own Supabase project, its own Fly app. County scripts stay in `src/`. Follow `SETUP.md` |
 | `apps/SiftDeep` | SiftDeep. One address at a time, already in DataSift. County file, obituary, person, relatives. The breakdown goes on the record's message board. Own Supabase project for the queue, own Fly app for the page. Follow `SETUP.md` |
 | `apps/SiftSMS` | SiftSMS. Bulk campaigns through Smarter Contact, and one text through Twilio with smrtPhone optional. A person approves every send. Own Fly app and own Supabase project. The folder still runs on a local SQLite file. Follow `START_HERE.md` |
-| `apps/SiftEmail` | SiftEmail. Cold email campaigns through Instantly. One-off email stays Gmail. Not cleaned up yet. Follow `START_HERE.md` |
+| `apps/SiftEmail` | SiftEmail. Cold email campaigns through Instantly. One-off email stays Gmail. Still needs `API.md` and a client. Follow `START_HERE.md` |
 | `apps/SiftPhone` | SiftPhone. After `START_HERE.md`, the AI creates the Supabase project, builds the database, then the Fly app. Follow `SETUP.md`. Click-to-call is Settings, Chrome |
 
 ## Where the files sit
@@ -78,7 +82,7 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 | App | Status | What a student does |
 |---|---|---|
 | `apps/SiftSMS` | Own Fly app, not set up | SiftSMS. Finish `START_HERE.md`. Bulk is Smarter Contact. One text is Twilio, smrtPhone optional. The breakdown posts on the record's message board. Supabase is not built yet |
-| `apps/SiftEmail` | Not cleaned up | SiftEmail. Cold email through Instantly. Finish is later. One-off email stays Gmail |
+| `apps/SiftEmail` | Not cleaned up | SiftEmail. Cold email through Instantly. Needs `API.md` and a client, then DataSift writeback. One-off email stays Gmail |
 | `apps/SiftPhone` | Own repo | Finish `START_HERE.md`, then ask the AI to set it up. Supabase project, then the database, then the Fly app. DataSift key and Twilio key in Connections. Call-coaching skills still wait on recordings |
 | `apps/SiftFTM` | Own Fly app | SiftFTM. Finish `START_HERE.md`, then ask the AI to set it up. Supabase project, then the database, then the page, then the Fly app. The county pull posts each run to that page |
 | `apps/SiftDeep` | Own Fly app | SiftDeep. Follow `SETUP.md`. Supabase holds the queue (`supabase/siftdeep.sql`). Fly holds the page. The worker runs on the machine that can open the county site |
