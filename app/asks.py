@@ -13,7 +13,7 @@ _CUT = "\n\0\n"
 # Has a "no" in it, but isn't one.
 _SOFT = re.compile(
     r"\b(?:(?:don't|do not|never) (?:forget|hesitate|fail) to|(?:why don't|can't|couldn't|won't|wouldn't) (?:you|we)|if you don't mind"
-    r"|(?:don't|do not) worry(?! about)|not (?:only|a problem)|no (?:problem|worries|rush|hurry)|no later than)\b", re.I)
+    r"|(?:don't|do not) worry(?! about)|not (?:only|a problem)|no (?:problem|worries|rush|hurry)|no later than|keep (?:me|us) posted)\b", re.I)
 _NO = re.compile(
     r"\b(?:\w+n't|dont|cant|wont|shouldnt|cannot|not|never|no|nothing|none|neither|nor|without|unless|except|skip|avoid|stop|cancel"
     r"|forget|leave (?:out|off)|hold off|refrain|instead of|rather than)\b", re.I)
@@ -27,7 +27,7 @@ _TURN = re.compile(r"\b(?:but|however)\b|,|\s[-–—]+\s|—|\bjust\b", re.I)
 # A whole clause that takes back what came before it.
 _NEVER_MIND = re.compile(
     r"(?:^|[.!?;,\n\0—–]|\b(?=but\b|actually\b|no wait\b))\s*(?:(?:but|and|or|actually|sorry|please|no|oh|hey|on second thought|you know what)\b[\s,]*)*"
-    r"(?:no|nope|nah|not|don't|dont|do not|not (?:yet|now)|no wait|wait|stop|hold (?:on|off)|never ?mind|scratch that"
+    r"(?:no|nope|nah|not|don't|dont|do not|not (?:yet|now)|no wait|wait|stop|hold (?:on|off|up)|hang on|never ?mind|scratch that"
     r"|(?:cancel|forget|skip) (?:it|that|this|about it))\s*(?=[.!?;,\n\0—–]|$)", re.I)
 
 _ORDER = (r"\b(?:run|rerun|do|redo|pull|get|give|need|want|make|start|build|create|show|send|let me see|finish|check|put together|work up"
@@ -50,7 +50,8 @@ _HERE = (rf"(?:{_ROOM}|(?:right )?here|between (?:us|you and me)|to (?:ourselves
 _IN_CHAT = re.compile(  # Where the answer stays. "Keep me posted in chat" is about them, not the result.
     rf"\b(?:keep|kept|leave|hold) (?:(?!me\b|us\b|you\b|your\b)[\w'-]+ ){{0,5}}?{_HERE}|\bstays? {_HERE}"
     rf"|\b(?:only|just|strictly) (?:(?!you\b)[\w'-]+ ){{0,5}}?(?:{_ROOM}|here)\b|\b(?:chat|here|internal|private)[- ]only\b"
-    r"|\b(?:nowhere|anywhere|nobody|no one) else\b")
+    r"|\b(?:nowhere|anywhere|nobody|no one) else\b"
+    r"|(?:n't|\b(?:dont|do not|not|never|cannot|nothing|without))\b[^.!?;,]{0,20}?\b(?:leav(?:e|es|ing)|outside(?: of)?|out of|beyond) (?:discord|slack|(?:the|this|our|my) (?:chat|channel|thread|room|conversation|discord|slack))\b")
 _KEEP_BACK = re.compile(
     r"\b(?:preview|dry run|just show|only show|show me first|read[- ]only|off the record|(?:keep|kept) (?:it|this|that) (?:private|between us)"
     r"|(?:for )?my eyes only|privately|(?:off|out of) (?:of )?(?:the |my |our )?(?:board|record|crm|datasift)"
@@ -69,7 +70,8 @@ _MUST_BE_FREE = re.compile(
     r"|\b(?:can't|cannot|can not|mustn't|must not|shouldn't|should not|may not|won't|will not|doesn't|does not|not) (?:\w+ )?cost (?:me |us )?"
     r"(?:anything|money|extra|a (?:dime|cent|penny|thing)|(?=[.!?;,]|$))|\bcosts? (?:me |us )?(?:nothing|zero)\b"
     r"|\b(?:no|zero) (?:costs?|charges?)\b(?! (?:to|for) (?:the |my )?(?:seller|buyer|owner))"
-    r"|\b(?:don't|do not|won't|can't|cannot|not|never|without) (?:\w+ ){0,2}?pay(?:ing)? (?:for (?:it|this|that|anything|data)|anything|a (?:dime|cent|penny))\b")
+    r"|\b(?:don't|do not|won't|can't|cannot|not|never|without) (?:\w+ ){0,2}?pay(?:ing)? (?:for (?:it|this|that|anything|data)|anything|a (?:dime|cent|penny))\b"
+    r"|\b(?:i|we) (?:don't|do not|can't|cannot) (?:\w+ ){0,3}?(?:budget|money|credits|funds)\b|(?:^|[,.;:] ?|\b(?:with|on|but|there's|i have|we have|i've got|we've got) )(?:no|zero) (?:budget|money)\b")
 _POST_WORD = re.compile(r"\b(?:post(?:s|ed|ing)?|publish\w*|upload\w*)\b(?!-)")
 _POST_ORDER = re.compile(
     r"(?:(?:^|[.,;:!?\n\0])\s*|\b(?:and|then|also|please|you|(?:want|need|remember|like|sure|you) to)\s+)(?:post|publish|upload)\b"
@@ -80,8 +82,9 @@ _LATER = re.compile(r"\b(?:later|tomorrow|until|unless|if|(?:after|once|when|bef
 _NO_CHANGES = re.compile(  # The numbers can change. Their account can't.
     r"\b(?:no|zero|without|(?:don't|dont|do not|never|not) (?:\w+ )?mak(?:e|ing)|without making) (?:any |other |more )*(?:\w+ )?(?:changes?|edits?|updates?|modifications?|writes?)\b"
     r"(?! (?:to|in|on) (?:the |my |our )?(?:\w+ )?(?:arv|price|prices|numbers?|offer|comps?|estimate|budget|scope|rehab|repairs?|math)\b)"
-    r"|\b(?:don't|dont|do not|never|not|without) (?:\w+ )?(?:touch|chang|modif|updat|alter|edit|add|log)(?:e|y|ing|ying)?\b[^.!?;,]{0,25}"
+    r"|\b(?:don't|dont|do not|never|not|without) (?:\w+ )?(?:touch|chang|modif|updat|alter|edit|add|log|put|putt)(?:e|y|ing|ying)?\b[^.!?;,]{0,25}"
     r"\b(?:anything|datasift|sift|crm|account|cards?|file)\b"
+    r"|(?:n't|\b(?:dont|do not|never|not|without)) (?:\w+ )?(?:log|fil|attach|enter|record|add|sav|put)(?:e|ing|ting)? (?:it|this|that|them|anything)(?= (?:anywhere|yet|for now)\b|\s*(?:[.!?;,]|$))"
     r"|\bnothing (?:\w+ ){0,3}(?:changed|saved|written|added|updated|touched)\b|\bkeep (?:the |my |our )?(?:datasift|crm|account) (?:as is|the same|unchanged)\b")
 _USE_WORD = re.compile(r"\b(?:usage|credits)\b")
 _USE_OK = re.compile(r"\b(?:approve|approved|authorize|authorized|use|spend|ok|okay|fine|go ahead|yes)\b")
@@ -94,6 +97,10 @@ _DECIDE = (r"(?:approv\w*|confirm\w*|ok(?:ay)?(?:ed|'d)?|authoriz\w*|sign(?:ed)?
            r"|(?:say|said) (?:so|yes|go|ok|okay|when|it's)|clear(?:ed)? (?:it|this|that)|(?:give|gave|given|tell|told|let) you)\b")
 _US = r"(?:me|us|(?:my|our) [\w-]+)\b"  # "Check with my partner first" waits the same way.
 _START_OF = r"(?:^|[,;:]\s*|\b(?:and|but|please|just|then|also|always|should|must|you|(?:you|need) to) )"
+# A person by name: "run it by Dana first". Not a time, a place, a thing or a teammate, who can just be asked.
+_NAME = (r"(?!(?:me|us|my|our|the|a|an|it|this|that|these|those|then|now|noon|eod|end|close|next|today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|morning|lunch"
+         r"|zip|county|city|address|hand|name|size|free|comps?|numbers|credits|usage|datasift|crm|" + "|".join(map(re.escape, config.DISCORD_AGENTS or ("roma",))) + r")\b)[a-z][\w'-]*")
+_RUN_BY = rf"(?:run (?:it|this|that) (?:by|past)|clear (?:it|this|that) with) {_NAME}"
 _CHECK = rf"(?:check(?: in| back)?|confirm|clear (?:it|this|that)|run (?:it|this|that)|verify|talk) (?:with|by|past|to) {_US}"
 _GATE = re.compile(
     rf"\b(?:ask|tell|show|send|give|warn|alert|notify|ping|text|message|consult) (?:me|us)\b|\b(?:ask|consult|hear from) {_US}|\blet (?:me|us)\b|\b{_CHECK}"
@@ -108,7 +115,7 @@ _BEFORE = re.compile(
     r"|(?:the |any )?(?:spend|post|run|start|usage|credits|upload|charges?|cost|changes?|write)\b"
     r"|(?!closing|listing|selling|buying|morning|evening|meeting|building|spring|leaving|moving)(?:\w+ly )?\w+ing\b)(?P<held>[^,;]*)")
 _FIRST = re.compile(
-    rf"(?:\b(?:ask {_US}|{_CHECK})|{_START_OF}(?:ask|check|confirm)|\blet (?:me|us) know)(?P<held>(?: (?:about|if|whether|for|on|to)\b[^,;]{{0,50}})?) first\b(?P<more>(?: (?:about|if|whether|for|on)\b[^,;]*)?)"
+    rf"(?:\b(?:ask (?:{_US}|{_NAME})|{_CHECK}|{_RUN_BY}|check(?: in)? with {_NAME})|{_START_OF}(?:ask|check|confirm)|\blet (?:me|us) know)(?P<held>(?: (?:about|if|whether|for|on|to)\b[^,;]{{0,50}})?) first\b(?P<more>(?: (?:about|if|whether|for|on)\b[^,;]*)?)"
     rf"|(?:^|[,;:]\s*|\b(?:and|but|please) )first,? (?:please )?(?:ask {_US}|{_CHECK}|get (?:my|our) {_OK})")
 _LOOK = re.compile(  # Seeing it first holds the post. They can't see it until it's done.
     r"\b(?:let (?:me|us|(?:my|our) [\w-]+)|(?:i|we)(?:'d| would)? (?:want|need|have|like) to) (?:\w+ )?(?:see|review|look|read|check)\b(?P<held>[^,;]*) first\b")
@@ -141,6 +148,8 @@ _UNAPPROVED = re.compile(
     r"|\bunapproved\b(?P<rest>[^,;]*)|\b(?:no|without) approval yet\b")
 _UNDECIDED = re.compile(
     r"\bstill (?:deciding|thinking (?:about|on|over|it)|undecided)\b"
+    r"|(?:\blet (?:me|us)|\b(?:i|we)(?:'ll| will|'d like to|'ve got to| gotta| should|(?: \w+)? (?:need|have|want) to))(?: \w+)? (?:(?:think|sleep|pray|mull)"
+    r"(?: (?:about|on|over)(?: (?:it|this|that))?| (?:it|this|that) (?:over|through))?|decide)(?= (?:first|overnight|some more|a bit)\b|\s*(?:[,;]|$))"
     r"|(?:n't|\bnot)(?: yet)? (?:decided|made up (?:my|our) minds?)(?= (?:yet|if|whether|on (?:it|this|that))\b|\s*(?:[,;]|$))"
     r"|\b(?:i'm|i am|we're|we are) not (?:sure|ready)(?: (?:yet|about (?:it|this|that)|for (?:it|this|that)|to (?:run|start|spend|post|proceed|commit)|(?:if )?(?:i|we) (?:want|should)))[^,;]*")
 _ABOUT_OURS = re.compile(r"\b(?:it|this|that|these|those|any|anything|work|job|request|run|budget|costs?|charges?)\b")
@@ -160,7 +169,7 @@ _NOT_WITHOUT = re.compile(
     r"(?:n't|\b(?:dont|do not|never|no|nothing|not|cannot|nobody))\b(?P<held>[^;]*?)\b(?:(?:without|before)(?: first)? (?:asking|checking|telling|confirming|clearing|running (?:it|this|that) by|consulting|talking|letting me)"
     rf"|without (?:(?:my|our|an?|any|the) )?{_OK}|without me\b|before (?:i|we)\b|before you(?:'ve)? (?:ask|check|clear|confirm|hear|talk))")
 _FOLLOW_UP = re.compile(  # "Check with me", unless that's for afterwards.
-    rf"\b(?:{_CHECK}|ask (?:me|us)(?= (?:about|on|if|whether|for|to)\b))(?P<held>[^,;]*)")
+    rf"\b(?:{_CHECK}|{_RUN_BY}|ask (?:me|us)(?= (?:about|on|if|whether|for|to)\b))(?P<held>[^,;]*)")
 _AFTERWARDS = re.compile(r"\b(?:after|afterwards?|when|once|if|later|then|tomorrow|with|about|on|whether|for|to)\b")
 _NEGATED = re.compile(r"n't\b|\b(?:dont|do not|never|no|nothing|not)\b")
 _THEIR_OWN = re.compile(  # "I won't call until I see it" is their plan, not ours.
@@ -201,7 +210,7 @@ _MAY = re.compile(
 _GO_AHEAD = re.compile(r"\b(?:go ahead|go for it|approved|you have my (?:ok|okay|approval|permission|go-?ahead|blessing)|(?:i|we) (?:approve|authorize)(?: (?:it|this|that))?)\b")
 _ONLY_ASKING = re.compile(  # What's left when a sentence is about nothing but the asking.
     r"(?:\W|\b(?:and|or|both|with|on|for|to|the|a|my|our|me|us|i|we|you|your|it|this|that|do|does|will|be|is|as|please|yes|yeah|yep|sure|ok|okay|so|now|just|then|also|actually"
-    r"|first|before|start|starting|run|running|proceed|spend|spending|post|posting|publish|publishing|use|using|property|usage|credits?|money|anything|everything|things|all|any|each"
+    r"|first|before|start|starting|run|running|proceed|spend|spending|post|posting|publish|publishing|use|using|property|usage|credits?|money|anything|everything|things|all|any|each|go|want"
     r"|thanks|thank|hey|hi|team|everyone|" + "|".join(map(re.escape, config.DISCORD_AGENTS or ("roma",))) + r")\b)*")
 _GO_SPEND = re.compile(r"\b(?:use|spend|approve|authorize|approved)\b[^.!?;]{0,25}\b(?:usage|credits)\b|\b(?:ok|okay|fine|good|free|ahead and) (?:to )?spend\b|\bwith credits\b")
 

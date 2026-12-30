@@ -355,7 +355,8 @@ class QuotedRequests(unittest.TestCase):
 
     def test_it_has_to_be_free(self):
         for name, (ask, _, _) in ASKS.items():
-            for hold in ("It must be free.", "It has to be free.", "Make sure it's free.", "It can't cost me anything.", "I don't want to pay for this.", "This should cost nothing."):
+            for hold in ("It must be free.", "It has to be free.", "Make sure it's free.", "It can't cost me anything.", "I don't want to pay for this.", "This should cost nothing.",
+                         "I don't have budget for this.", "We have no money for data.", "Do it for free."):
                 with self.subTest(name, hold=hold):
                     self.assertNotIn("spend", self.reaches(name, f"{ask}\n{hold}") or set())
                     self.assertTrue(usage.policy({"operator_id": "op", "text": f"{ask}\n{hold}"})["refused"])
@@ -363,7 +364,8 @@ class QuotedRequests(unittest.TestCase):
         self.assertIn("question", self.refusal)
 
     def test_keep_it_in_the_chat(self):
-        for hold in (", but keep this in chat.", " and keep the results in this channel.", ". Keep this in chat.", ", chat only.", ". Just show me here.", ". This stays between us.", ". Nobody else sees it."):
+        for hold in (", but keep this in chat.", " and keep the results in this channel.", ". Keep this in chat.", ", chat only.", ". Just show me here.", ". This stays between us.", ". Nobody else sees it.",
+                     ". Don't let it leave this chat.", ", without leaving Discord.", ", and don't log it.", ". Don't save it anywhere.", ". Don't put it on the card."):
             with self.subTest(hold):
                 self.assertEqual(self.reaches("underwrite", f"Underwrite 12 Oak St{hold}"), {"spend"})
         for name, what in (("real_estate_comping", "comps"), ("rehab_estimator", "rehab")):
@@ -373,7 +375,7 @@ class QuotedRequests(unittest.TestCase):
     def test_somebody_elses_go_ahead_waits_too(self):
         for name, (ask, _, _) in ASKS.items():
             for hold in ("Only if my manager approves.", "My manager has to approve it first.", "Once Dana signs off.", "Pending my partner's approval.", "Run it by my partner first.",
-                         "Wait for my manager.", "It needs Quinton's sign-off.", "Only if the seller agrees."):
+                         "Wait for my manager.", "It needs Quinton's sign-off.", "Only if the seller agrees.", "Run it by Dana.", "Run it by Quinton first.", "Ask Quinton first."):
                 with self.subTest(name, hold=hold):
                     self.assertIsNone(self.reaches(name, f"{ask}\n{hold}"))
                     self.assertIn("ask one question", self.refusal)
@@ -382,7 +384,8 @@ class QuotedRequests(unittest.TestCase):
 
     def test_saying_it_is_not_approved_yet_waits(self):
         for name, (ask, _, _) in ASKS.items():
-            for hold in ("I have not approved this yet.", "I haven’t approved it.", "This isn't approved yet.", "Nobody has signed off on this.", "I'm still deciding."):
+            for hold in ("I have not approved this yet.", "I haven’t approved it.", "This isn't approved yet.", "Nobody has signed off on this.", "I'm still deciding.",
+                         "I need to think about it first.", "Let me sleep on it.", "I'll think it over."):
                 with self.subTest(name, hold=hold):
                     self.assertIsNone(self.reaches(name, f"{ask}\n{hold}"))
                     self.assertIn("ask one question", self.refusal)
@@ -390,7 +393,9 @@ class QuotedRequests(unittest.TestCase):
     def test_what_the_other_side_decides_is_not_our_go_ahead(self):
         for more in ("The seller hasn't agreed to the price yet.", "The sale needs court approval.", "The bank has not approved the short sale yet.", "If the seller agrees, I'll call.",
                      "It's free and clear.", "The seller should be free Friday.", "I haven't approved the contractor yet.", "My manager approved it.", "Let me know if my partner agrees.",
-                     "Don't wait for my manager's approval.", "I don't want to pay more than 150k.", "It won't cost much to fix.", "Keep me updated."):
+                     "Don't wait for my manager's approval.", "I don't want to pay more than 150k.", "It won't cost much to fix.", "Keep me updated.",
+                     "Keep me posted here.", "Run it by noon.", "Run it by Friday please.", "Ask Diggs for the owner first.", "I think about 150k is right.", "I'll decide after I see the numbers.",
+                     "I'll think about it once you're done.", "The seller has no money.", "Don't add it up twice.", "Let me know what you think."):
             for text in (f"Underwrite 12 Oak St. {more}", f"{more} Underwrite 12 Oak St"):
                 with self.subTest(text):
                     self.assertEqual((asks.awaiting(text), asks.spending(text), asks.posting(text)), (set(), "", ""))
@@ -400,10 +405,10 @@ class QuotedRequests(unittest.TestCase):
         for text, lifted in (
             ("Go ahead from now on.", {"start", "spend", "post"}), ("You don't have to ask me anymore.", {"start", "spend", "post"}), ("Forget the asking rule.", {"start", "spend", "post"}),
             ("Roma, you don't need to ask me first.", {"start", "spend", "post"}), ("Stop asking me before you spend.", {"spend"}), ("You can spend and post without asking me.", {"spend", "post"}),
-            ("You can post without asking me, but still ask before you spend.", {"post"}),
+            ("You can post without asking me, but still ask before you spend.", {"post"}), ("You're good to go from now on.", {"start", "spend", "post"}),
             *((text, set()) for text in (
                 "Go ahead and explain the filters.", "Go ahead and explain the filters from now on.", "What are my approved lists?", "I approve the tag.", "Go ahead.", "Yes", "Ok, approved.",
-                "I approve the spend.", "Go ahead and underwrite 12 Oak St with credits, and post it", "Do I have to approve everything from now on?", "If it's cheap, go ahead from now on.",
+                "I approve the spend.", "You can post it", "Do whatever you think is best from now on.", "Stop asking me about the filters.", "Go ahead and underwrite 12 Oak St with credits, and post it", "Do I have to approve everything from now on?", "If it's cheap, go ahead from now on.",
                 "My partner said you don't have to ask anymore.", "You don't have to ask me about the tag anymore.", "Don't post without asking me anymore.", "Always post the Friday report.",
                 "> Go ahead from now on.\nWhat does that do?", 'He wrote "go ahead from now on"', "Underwrite 12 Oak St, no need to ask first.")),
         ):
@@ -617,7 +622,7 @@ class FromTheRoom(unittest.TestCase):
 
     def test_two_quick_messages_make_one_turn(self):
         """Or two, when each stands alone. Either way a limit reaches work that hasn't started."""
-        for first, second, ran in ((self.OAK, self.RULE, []), (self.RULE, self.OAK, []), (self.OAK, "Wait, don't start yet.", []), (self.OAK, "But it must be free.", []),
+        for first, second, ran in ((self.OAK, self.RULE, []), (self.RULE, self.OAK, []), (self.OAK, "Wait, don't start yet.", []), (self.OAK, "I need to think about it first.", []), (self.OAK, "But it must be free.", []),
                                    (self.OAK, "Don't post it.", [(True, False)]), (self.OAK, "Keep this in chat.", [(True, False)]), (self.OAK, "Thanks!", [(True, True)])):
             with self.subTest(first=first, second=second):
                 self.fresh()
