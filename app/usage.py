@@ -19,9 +19,26 @@ if _CLIENTS not in sys.path:
 from datasift_account import Account  # noqa: E402
 from throttle import account_id  # noqa: E402
 
-# Paying us for this work: "don't bill me", "don't bill my account", "don't invoice our card".
-# Qualifiers between the possessive and the target noun still name our billing ("my DataSift account").
-# A seller's utility bill, a bill of sale, or "don't bill the seller" is not a refusal to spend on our lookup.
+# Paying us for this work. A billing or fee clause is about us unless it names a deal-side bill.
+# Target nouns are not listed. Unclear billing talk is not a yes to spend.
+_BILLING = re.compile(r"\b(?:bill(?:s|ed|ing)?|invoic(?:e|es|ed|ing)|fees?|billable)\b", re.I)
+_DEAL_BILL = re.compile(
+    r"\b(?:sellers?|buyers?|(?:home)?owners?|tenants?|heirs?|executors?|"
+    r"utility|utilities|electric(?:ity)?|water|gas|sewer|hoa|tax(?:es)?|mortgage|insurance|"
+    r"bill of sale|closing|assignment|wholesale)\b",
+    re.I,
+)
+_NO_BILL = re.compile(
+    r"\b(?:don't|dont|do not|no|without|never|avoid|zero|not)\b[^.!?;]{0,48}"
+    r"\b(?:bill(?:s|ed|ing)?|invoic(?:e|es|ed|ing)|fees?|billable)\b",
+    re.I,
+)
+_BILL_OK = re.compile(
+    r"\b(?:bill me|bill us|you can bill|billing is (?:fine|ok|okay|approved)|"
+    r"(?:use|spend|approve|authorize)\b[^.!?;]{0,25}\b(?:usage|credits))\b",
+    re.I,
+)
+# Kept for callers that still match the older, narrower billing phrases.
 _OUR_BILL = (
     r"(?:me|us|(?:my|our)(?:\s+[\w'-]+){0,4}\s+(?:accounts?|cards?|company|invoices?|usage|credits?|plan)"
     r"|(?:this|that)(?:\s+[\w'-]+){0,3}\s+(?:accounts?|cards?))"
@@ -49,8 +66,26 @@ def _words(text: str) -> str:
     return " ".join(str(text or "").replace("’", "'").split())
 
 
+def _clauses(text: str) -> list[str]:
+    return [part.strip() for part in re.split(r"[.!?;\n]+", _words(text)) if part.strip()]
+
+
+def our_billing(text: str) -> bool:
+    """True when a clause talks about billing or fees for our work, not a deal-side bill."""
+    return any(_BILLING.search(clause) and not _DEAL_BILL.search(clause) for clause in _clauses(text))
+
+
 def refuses(text: str) -> bool:
-    return bool(REFUSE.search(_words(text)))
+    words = _words(text)
+    if REFUSE.search(words):
+        return True
+    return any(_NO_BILL.search(clause) and not _DEAL_BILL.search(clause) for clause in _clauses(words))
+
+
+def billing_open(text: str) -> bool:
+    """They brought up our billing without authorizing it and without refusing it. Ask first."""
+    words = _words(text)
+    return our_billing(words) and not refuses(words) and not _BILL_OK.search(words)
 
 
 def moved(saved: dict) -> bool:
@@ -72,7 +107,7 @@ def policy(payload: dict) -> dict:
         said = [str(part) for part in (payload.get("text"), payload.get("asked"), *(payload.get("additions") or [])) if part]
         if any(refuses(part) for part in said):
             refused, reason = True, "the operator said not to spend property usage or credits"
-        elif any(asks.holds_spending(part) for part in said):
+        elif any(asks.holds_spending(part) or asks.spending(part) for part in said):
             refused, reason = True, "the operator wants to approve property usage first, or free data only"
         elif {"start", "spend"} & set(jobs.held_back(payload, payload.get("args"), str(payload.get("tool") or ""))):
             refused, reason = True, ASK_FIRST

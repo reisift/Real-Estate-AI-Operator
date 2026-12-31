@@ -1558,8 +1558,9 @@ def _answers_last(heard: str, prior: str) -> bool:
 
 def detail_asked(heard: str, prior: str = "", standing: list | None = None) -> bool:
     """True when this turn, or a continue after a prior open, asks to spend a detail pull."""
-    if _NO_USAGE.search(heard or "") or asks.holds_spending(heard) or {"start", "spend"} & set(jobs.held_back(
-            {"text": heard, "standing": _standing({"standing": standing}, heard, prior)}, {"action": "map-detail"}, "datasift_account")):
+    held = {"text": heard, "standing": _standing({"standing": standing}, heard, prior)}
+    if (usage.refuses(heard or "") or usage.billing_open(heard or "") or _NO_USAGE.search(heard or "")
+            or asks.holds_spending(heard) or {"start", "spend"} & set(jobs.held_back(held, {"action": "map-detail"}, "datasift_account"))):
         return False
     if any(_DETAIL_ASK.search(part) for part in asks.said(heard, asks.named)):
         return True

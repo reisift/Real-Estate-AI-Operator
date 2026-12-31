@@ -253,7 +253,7 @@ _LIMITS_SPEND = re.compile(
     r"|\b" + usage.BILLED_US + r"\b")
 _LIMITS_POST = re.compile(r"\b(?:post|publish|upload|writ|sav|send|add|log)\w*(?: (?:anything|things|stuff|notes?|tags?|files?|results|reports))? (?:to|in|into|on) (?:the |my |our )?(?:datasift|sift|crm|records?|boards?|message boards?)\b")
 _ONE_THING = re.compile(  # "on the buyer search", "to find buyers", "the PDF": about one piece of work, not a rule.
-    r"\b(?:for|on|to|with|about|at|from) (?!(?:(?:the|my|our|any) )?(?:datasift|sift|crm|siftmap|account|boards?|records?|property (?:usage|details?)|usage|credits?|data|properties|message boards?|spend|post|use|me|us|now)\b)\w"
+    r"\b(?:for|on|to|with|about|at|from) (?!(?:be|get)\b|(?:(?:the|my|our|any) )?(?:datasift|sift|crm|siftmap|account|boards?|records?|property (?:usage|details?)|usage|credits?|data|properties|message boards?|spend|post|use|me|us|now)\b)\w"
     r"|\b(?:the|that|his|her|their) (?!(?:datasift|sift|crm|siftmap|account|boards?|records?|message|credits?|usage)\b)\w")
 
 
@@ -481,7 +481,8 @@ def _whole_limit(line: str) -> bool:
     """"Don't spend credits." is about all of it. "Don't post it" and "no credits on the buyer search" are about one job."""
     if _THIS_ONE.search(line) or _ONE_THING.search(line):
         return False
-    return any(words.search(line) for words in (_LIMITS_SPEND, _LIMITS_POST, _POST_WORD, _IN_CHAT, _NO_CHANGES)) or _free_only(line)
+    return (any(words.search(line) for words in (_LIMITS_SPEND, _LIMITS_POST, _POST_WORD, _IN_CHAT, _NO_CHANGES))
+            or _free_only(line) or (usage.our_billing(line) and usage.refuses(line)))
 
 
 def _lifts(text: str | None, requests) -> set[str]:
@@ -741,7 +742,7 @@ def spending(text: str | None) -> str:
         return "no"
     unclear = any(_USE_WORD.search(line) and not _USE_OK.search(line) or _USE_WORD.search(line) and asks
                   for part in said(text) for line, asks in _lines(part))
-    return "ask" if unclear or "spend" in awaiting(text) else ""
+    return "ask" if unclear or usage.billing_open(folded) or "spend" in awaiting(text) else ""
 
 
 def posting(text: str | None, address: str = "") -> str:

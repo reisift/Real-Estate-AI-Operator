@@ -166,13 +166,21 @@ class UsagePolicy(unittest.TestCase):
                      "Do not bill my DataSift account", "Don't bill my CRM card",
                      "Don't invoice my account", "Don't invoice us", "Don't bill this account",
                      "Do not bill my DataSift account. Underwrite 12 Oak St.",
-                     "Underwrite 12 Oak St. Do not bill my DataSift account."):
+                     "Underwrite 12 Oak St. Do not bill my DataSift account.",
+                     "Don't bill the account.", "I don't want to be billed.", "No fees.",
+                     "Don't bill my team.", "Don't bill the account. Underwrite 12 Oak St.",
+                     "Underwrite 12 Oak St. I don't want to be billed.",
+                     "No fees. Underwrite 12 Oak St.", "Underwrite 12 Oak St. Don't bill my team."):
             self.assertTrue(usage.refuses(text), text)
         for text in ("spend the usage, that's fine", "how many credits do I have", "show my price book",
                      "The seller's utility bill is high", "Don't bill the seller", "the bill of sale is signed",
                      "the utility bill on my account is high", "Don't invoice the seller",
-                     "Don't bill the seller. Underwrite 12 Oak St."):
+                     "Don't bill the seller. Underwrite 12 Oak St.",
+                     "The seller has a high utility bill. Underwrite 12 Oak St."):
             self.assertFalse(usage.refuses(text), text)
+        self.assertTrue(usage.billing_open("What about billing? Underwrite 12 Oak St."))
+        self.assertFalse(usage.billing_open("Underwrite 12 Oak St."))
+        self.assertEqual(usage.policy({"operator_id": "op", "text": "What about billing? Underwrite 12 Oak St."})["refused"], True)
 
 
 class DemandCoverage(unittest.TestCase):

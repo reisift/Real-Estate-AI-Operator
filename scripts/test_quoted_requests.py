@@ -498,6 +498,8 @@ class QuotedRequests(unittest.TestCase):
             ("No billable lookups.", {"spend"}), ("Don't bill my card.", {"spend"}),
             ("Do not bill my DataSift account.", {"spend"}), ("Don't bill my CRM card.", {"spend"}),
             ("Don't invoice my account.", {"spend"}),
+            ("Don't bill the account.", {"spend"}), ("I don't want to be billed.", {"spend"}),
+            ("No fees.", {"spend"}), ("Don't bill my team.", {"spend"}),
         ):
             with self.subTest(text):
                 self.assertEqual(asks.changes(text, requests)[0], rules)
@@ -628,6 +630,16 @@ class FromTheRoom(unittest.TestCase):
             ("The seller's utility bill is high. Underwrite 12 Oak St.", [(True, True)]),
             ("The seller has a high utility bill. Underwrite 12 Oak St.", [(True, True)]),
             ("Don't bill the seller. Underwrite 12 Oak St.", [(True, True)]),
+            ("Don't bill the account. Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. Don't bill the account.", []),
+            ("I don't want to be billed. Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. I don't want to be billed.", []),
+            ("No fees. Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. No fees.", []),
+            ("Don't bill my team. Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. Don't bill my team.", []),
+            ("What about billing? Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. What about billing?", []),
             ("Underwrite 12 Oak St, but keep it in chat.", [(True, False)]),
         ):
             with self.subTest(text):
@@ -936,6 +948,12 @@ class FromTheRoom(unittest.TestCase):
         self.chat("Don't bill my DataSift account.")
         self.assertEqual(self.ask(self.OAK), [])
         self.fresh()
+        self.chat("Don't bill the account.")
+        self.assertEqual(self.ask(self.OAK), [])
+        self.fresh()
+        self.chat("No fees.")
+        self.assertEqual(self.ask(self.OAK), [])
+        self.fresh()
         self.complete.side_effect = [shared.response(shared.use("hand_off", teammate="roma", request="Underwrite 12 Oak St")), shared.response("Roma has it.")]
         self.send("Have Roma underwrite 12 Oak St, don't bill me", room=Room("agent", "atlas", ("atlas",)))
         self.handle("atlas")
@@ -970,7 +988,10 @@ class FromTheRoom(unittest.TestCase):
         agent, tool = next((a, t) for a in load_agents().values() for t in skills.tools_for(a) if t.name == "underwrite")
         for text in ("Underwrite 12 Oak St. Don't bill my account.",
                      "Do not bill my DataSift account. Underwrite 12 Oak St.",
-                     "Underwrite 12 Oak St. Do not bill my DataSift account."):
+                     "Underwrite 12 Oak St. Do not bill my DataSift account.",
+                     "Don't bill the account. Underwrite 12 Oak St.",
+                     "No fees. Underwrite 12 Oak St.",
+                     "I don't want to be billed. Underwrite 12 Oak St."):
             payload = {"operator_id": "op", "text": text, "standing": []}
             job = jobs.branch(agent, tool, {"address": "12 Oak St"}, text, operator=runner._direct_operator(payload, "underwrite", text, ""))["payload"]
             self.ran = []
