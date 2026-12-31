@@ -502,6 +502,42 @@ def _titles(args: dict, parsed: Any = None) -> list[str]:
 _TIERS = {"lipstick": "lipstick", "medium": "medium", "full_gut": "full gut"}
 
 
+def _item_label(key: object) -> str:
+    return str(key or "").replace("_", " ")
+
+
+def _tier_ask(name: str, row: dict, *, reset: bool) -> str:
+    """The rate and the recipe. An unchanged $/sqft is not the change when the items moved."""
+    old_rate = row.get("old_price", row.get("old_per_sqft"))
+    new_rate = row.get("new_price", row.get("new_per_sqft"))
+    old_items = [str(k) for k in (row.get("old_items") or [])]
+    new_items = [str(k) for k in (row.get("new_items") or row.get("items") or [])]
+    parts = []
+    if old_rate != new_rate:
+        joiner = " back to " if reset else " to "
+        parts.append(f"{name} {_rate(old_rate)}{joiner}{_rate(new_rate)}")
+    if old_items != new_items and (old_items or new_items):
+        added = [_item_label(k) for k in new_items if k not in old_items]
+        removed = [_item_label(k) for k in old_items if k not in new_items]
+        bits = []
+        if added:
+            bits.append("add " + _listed(added))
+        if removed:
+            bits.append("remove " + _listed(removed))
+        recipe = f"{name} recipe"
+        if reset:
+            recipe += " back to starter"
+        if bits:
+            recipe += ": " + ", ".join(bits)
+        elif new_items:
+            recipe += " to " + _listed([_item_label(k) for k in new_items])
+        parts.append(recipe)
+    if not parts:
+        joiner = " back to " if reset else " to "
+        parts.append(f"{name} {_rate(old_rate)}{joiner}{_rate(new_rate)}")
+    return " and ".join(parts)
+
+
 def _rate(value: Any) -> str:
     try:
         number = float(value)
@@ -538,11 +574,13 @@ def _price_entries(args: dict, parsed: Any = None) -> list | None:
             if not isinstance(row, dict):
                 continue
             spec = asked.get(key) if isinstance(asked.get(key), dict) else {}
-            moved = row.get("old_per_sqft") != row.get("new_per_sqft") or "items" in spec
+            old_items, new_items = row.get("old_items"), row.get("new_items") or row.get("items")
+            items_moved = isinstance(old_items, list) and isinstance(new_items, list) and list(old_items) != list(new_items)
+            moved = row.get("old_per_sqft") != row.get("new_per_sqft") or items_moved or "items" in spec
             if not moved:
                 continue
             name = _TIERS.get(key, key.replace("_", " "))
-            entries.append({"title": name, "ask": f"{name} {_rate(row.get('old_per_sqft'))} to {_rate(row.get('new_per_sqft'))}"})
+            entries.append({"title": name, "ask": _tier_ask(name, row, reset=False)})
         return entries
     if action == "set" and isinstance(change, list):
         for row in change:
@@ -564,7 +602,12 @@ def _price_entries(args: dict, parsed: Any = None) -> list | None:
                 if not isinstance(row, dict):
                     continue
                 name = str(row.get("key") or "price").replace("_", " ")
-                entries.append({"title": name, "ask": f"{name} {_rate(row.get('old_price'))} back to {_rate(row.get('new_price'))}"})
+                if row.get("ask"):
+                    entries.append({"title": name, "ask": str(row["ask"])})
+                elif row.get("old_items") is not None or row.get("new_items") is not None:
+                    entries.append({"title": name, "ask": _tier_ask(name, row, reset=True)})
+                else:
+                    entries.append({"title": name, "ask": f"{name} {_rate(row.get('old_price'))} back to {_rate(row.get('new_price'))}"})
             return entries
         reset = change.get("reset") if isinstance(change, dict) else change
         if reset == "all":

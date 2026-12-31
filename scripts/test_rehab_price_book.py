@@ -729,6 +729,43 @@ class PriceCounts(SharedApproval):
         self.assertTrue(saved["committed"], saved)
         self.assertEqual(self.book({"action": "show"})["items"]["door_knobs"]["price_source"], "default")
 
+        self.assertTrue(self.save("set_tiers", tier_updates={"lipstick": {"per_sqft": 18}})["committed"])
+        tool, args, question = self.preview({"action": "reset", "keys": "all"}, task="one")
+        self.assertEqual(question["text"], "Save 1 price change: lipstick $18 back to $15?")
+        denied, saved = self.answer(tool, args, question, "Yes, save 1 price.", task="one-yes")
+        self.assertFalse(denied, denied)
+        self.assertTrue(saved["committed"], saved)
+        self.assertEqual(self.book({"action": "show"})["tiers"]["lipstick"]["per_sqft"], 15.0)
+
+        self.assertTrue(self.save("set_tiers", tier_updates={
+            "lipstick": {"per_sqft": 18}, "medium": {"items": ["door_knobs"], "per_sqft": 25}})["committed"])
+        before = self.book({"action": "show"})["tiers"]
+        self.assertEqual(before["medium"]["items"], ["door_knobs"])
+        tool, args, question = self.preview({"action": "reset", "keys": "all"}, task="mix")
+        self.assertGreater(int(question["text"].split()[1]), 1, question["text"])
+        self.assertIn("lipstick $18 back to $15", question["text"])
+        self.assertRegex(question["text"].lower(), r"recipe|item|door knobs")
+        denied, saved = self.answer(tool, args, question, "Yes, save 1 price.", task="mix-no")
+        self.assertTrue(denied)
+        self.assertIsNone(saved)
+        self.assertEqual(self.book({"action": "show"})["tiers"]["medium"]["items"], ["door_knobs"])
+        self.assertEqual(self.book({"action": "show"})["tiers"]["lipstick"]["per_sqft"], 18.0)
+        tool, args, question = self.preview({"action": "reset", "keys": "all"}, task="mix-again")
+        denied, saved = self.answer(tool, args, question, "yes", task="mix-yes")
+        self.assertFalse(denied, denied)
+        self.assertTrue(saved["committed"], saved)
+        after = self.book({"action": "show"})["tiers"]
+        self.assertEqual(after["lipstick"]["per_sqft"], 15.0)
+        self.assertEqual(len(after["medium"]["items"]), 12)
+
+        self.assertTrue(self.save("set_tiers", tier_updates={"medium": {"items": ["door_knobs"], "per_sqft": 25}})["committed"])
+        tool, args, question = self.preview({"action": "reset", "keys": ["medium"]}, task="part")
+        self.assertRegex(question["text"].lower(), r"recipe|item|door knobs")
+        self.assertNotIn("$25 back to $25", question["text"])
+        denied, saved = self.answer(tool, args, question, "yes", task="part-yes")
+        self.assertFalse(denied, denied)
+        self.assertEqual(len(self.book({"action": "show"})["tiers"]["medium"]["items"]), 12)
+
         self.save("set", updates=[{"key": "door_knobs", "price": 20}, {"key": "lvp", "price": 4.5}])
         tool, args, question = self.preview({"action": "reset", "keys": "all"}, task="t7")
         self.assertRegex(question["text"], r"^Save \d+ price changes?: ")
@@ -747,6 +784,26 @@ class PriceCounts(SharedApproval):
         if not runner._permission(tool, args | {"commit": True}, again, "yes", ""):
             self.assertEqual(self.commit(tool, args | {"commit": True}, again), saved)
         self.assertEqual(self.book({"action": "show"})["revision"], revision)
+
+        recipe = {"action": "set_tiers", "tier_updates": {"medium": {"items": ["door_knobs"], "per_sqft": 25}}}
+        tool, args, question = self.preview(recipe, task="recipe")
+        self.assertRegex(question["text"].lower(), r"item|recipe|inclusion|door[ _]knob|scope of work", question["text"])
+        self.assertNotIn("$25 to $25", question["text"])
+        denied, saved = self.answer(tool, args, question, "yes", task="recipe-yes")
+        self.assertFalse(denied, denied)
+        self.assertEqual(self.book({"action": "show"})["tiers"]["medium"]["items"], ["door_knobs"])
+
+        self.assertTrue(self.save("complete_interview")["committed"])
+        self.assertTrue(self.save("set_tiers", tier_updates={"lipstick": {"per_sqft": 18}})["committed"])
+        tool, args, question = self.preview({"action": "reset", "keys": "all"}, task="interview")
+        self.assertIn("interview", question["text"].lower())
+        self.assertGreater(int(question["text"].split()[1]), 1, question["text"])
+        denied, saved = self.answer(tool, args, question, "Yes, save 1 price.", task="interview-no")
+        self.assertTrue(denied)
+        self.assertIsNone(saved)
+        shown = self.book({"action": "show"})
+        self.assertEqual(shown["tiers"]["lipstick"]["per_sqft"], 18.0)
+        self.assertTrue(shown.get("interview_completed") or shown.get("interview_needed") is False, shown)
 
         state._mem.clear()
         tool, args, question = self.preview(edit)

@@ -736,18 +736,27 @@ def _price_change(pb: ModuleType, action: str, plan: dict, overrides: dict | Non
             spec = asked.get(key) if isinstance(asked.get(key), dict) else None
             if spec is None:
                 continue
-            if row.get("old_per_sqft") != row.get("new_per_sqft") or before["tiers"][key]["items"] != row.get("items"):
-                changed[key] = row
+            old_items = list(before["tiers"][key]["items"])
+            new_items = list(row.get("items") or [])
+            if row.get("old_per_sqft") != row.get("new_per_sqft") or old_items != new_items:
+                changed[key] = {**row, "old_items": old_items, "new_items": new_items}
         return changed
     if action == "reset":
         book, starter = pb.merge_price_book(overrides), pb.merge_price_book(None)
         keys = plan["reset"]
-        if keys == "all" or (isinstance(keys, list) and "all" in keys):
+        whole = keys == "all" or (isinstance(keys, list) and "all" in keys)
+        if whole:
             keys = [*(book.get("items") or {}), *(book.get("deal_defaults") or {}), "lipstick", "medium", "full_gut"]
-            keys = [key for key in keys if _saved_price(book, key) != _saved_price(starter, key)]
+            keys = [key for key in keys if _row_differs(book, starter, key)]
         changes = []
         for key in keys if isinstance(keys, list) else []:
-            changes.append({"key": key, "old_price": _saved_price(book, key), "new_price": _saved_price(starter, key)})
+            row = {"key": key, "old_price": _saved_price(book, key), "new_price": _saved_price(starter, key)}
+            if key in (book.get("tiers") or {}):
+                row["old_items"] = list(book["tiers"][key].get("items") or [])
+                row["new_items"] = list(starter["tiers"][key].get("items") or [])
+            changes.append(row)
+        if whole:
+            changes.extend(_reset_extras(overrides, starter))
         return {"reset": plan["reset"], "changes": changes}
     return plan["changes"]
 
@@ -760,6 +769,28 @@ def _saved_price(book: dict, key: str) -> float | None:
         if isinstance(row, dict):
             return row.get("price")
     return None
+
+
+def _row_differs(book: dict, starter: dict, key: str) -> bool:
+    if key in (book.get("tiers") or {}):
+        now, base = book["tiers"][key], starter["tiers"][key]
+        return now.get("per_sqft") != base.get("per_sqft") or list(now.get("items") or []) != list(base.get("items") or [])
+    return _saved_price(book, key) != _saved_price(starter, key)
+
+
+def _reset_extras(overrides: dict | None, starter: dict) -> list[dict]:
+    """Non-price settings a full reset clears. Disclose them so a one-price yes cannot wipe them."""
+    ov = overrides if isinstance(overrides, dict) else {}
+    extras = []
+    if ov.get("interview_completed") or ov.get("interview_skipped"):
+        extras.append({"key": "interview", "ask": "interview back to needed"})
+    ref, base = ov.get("reference_house"), starter.get("reference_house") or {}
+    if isinstance(ref, dict) and any(ref.get(k) is not None and ref.get(k) != base.get(k) for k in ("beds", "baths", "sqft")):
+        extras.append({"key": "reference house", "ask": "reference house back to starter"})
+    custom = ov.get("custom_items") if isinstance(ov.get("custom_items"), dict) else {}
+    for key in custom:
+        extras.append({"key": key, "ask": f"{str(key).replace('_', ' ')} removed"})
+    return extras
 
 
 def _rehab_price_book(agent: Agent) -> Tool:
