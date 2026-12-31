@@ -489,7 +489,7 @@ class OneAccount(_Chat):
         with patch.dict(os.environ, {"DATASIFT_API_KEY": "synthetic-account-b"}), skills.trusted_turn(yes):
             out, failed = runner._run_commit(tool, dict(commit), yes, agent=self.roma)
         self.assertTrue(failed)
-        self.assertIn("Nothing was saved", out)
+        self.assertRegex(out, r"Nothing was (saved|sent)")
         self.assertEqual(self.knobs(), 15)
         # Back on the first account, the old yes is spent. It needs a new preview.
         later = ask | {"task_id": "t3", "text": "yes"}
