@@ -25,9 +25,9 @@ def fields_name(county: str) -> str:
 
 
 def output_dir(county: Path) -> Path:
-    """SiftStack/output/<state>/<county> for a folder at states/<state>/<county>."""
+    """SiftFTM/output/<state>/<county> for a folder at states/<state>/<county>."""
     state, name = county.parent.name, county.name
-    return county.parents[4] / "output" / state / name
+    return county.parents[2] / "output" / state / name
 
 
 def clear_downloads(*folders: Path) -> None:

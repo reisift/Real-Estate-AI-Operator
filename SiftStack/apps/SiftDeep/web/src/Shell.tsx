@@ -1,40 +1,53 @@
 import type { ReactNode } from "react";
+import "./core.css";
 
-export function Shell({
-  title,
-  active,
-  children,
-}: {
+type Layout = {
   title: string;
-  active: "queue" | "settings";
+  primary: string;
+  settings: boolean;
   children: ReactNode;
-}) {
+  actions?: ReactNode;
+  brandAction?: ReactNode;
+  footer?: ReactNode;
+  banner?: ReactNode;
+  bodyClass?: string;
+  disabled?: boolean;
+  onNavigate?: (settings: boolean) => void;
+};
+
+export function Shell({ title, primary, settings, children, actions, brandAction, footer, banner,
+                        bodyClass = "", disabled = false, onNavigate }: Layout) {
+  function item(isSettings: boolean) {
+    const active = settings === isSettings;
+    const props = {
+      className: active ? "nav-item active" : "nav-item",
+      "aria-current": active ? "page" as const : undefined,
+    };
+    const label = <>
+      <img src={isSettings ? "/assets/icon-settings-nav.svg" : "/assets/icon-records-nav.svg"} alt="" width={24} height={24} />
+      <span>{isSettings ? "Settings" : primary}</span>
+    </>;
+    return onNavigate
+      ? <button {...props} type="button" disabled={!isSettings && disabled} onClick={() => onNavigate(isSettings)}>{label}</button>
+      : <a {...props} href={isSettings ? "/settings" : "/"}>{label}</a>;
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <div className="sidebar-brand">
           <img src="/assets/datasift-logo.svg" alt="DataSift" className="brand-logo" />
+          {brandAction}
         </div>
-        <nav className="sidebar-nav-primary" aria-label="Primary">
-          <a className={active === "queue" ? "nav-item active" : "nav-item"} href="/" aria-current={active === "queue" ? "page" : undefined}>
-            <img src="/assets/icon-records-nav.svg" alt="" width={24} height={24} />
-            <span>Queue</span>
-          </a>
-          <a
-            className={active === "settings" ? "nav-item active" : "nav-item"}
-            href="/settings"
-            aria-current={active === "settings" ? "page" : undefined}
-          >
-            <img src="/assets/icon-settings-nav.svg" alt="" width={24} height={24} />
-            <span>Settings</span>
-          </a>
-        </nav>
+        <nav className="sidebar-nav-primary" aria-label="Primary">{item(false)}{item(true)}</nav>
+        {footer}
       </aside>
       <div className="content">
-        <header className="page-header">
-          <h1>{title}</h1>
-        </header>
-        <div className={active === "settings" ? "page-body page-body-settings" : "page-body"}>{children}</div>
+        {banner}
+        <header className="page-header"><h1>{title}</h1>{actions}</header>
+        <div className={["page-body", settings && "page-body-settings", bodyClass].filter(Boolean).join(" ")}>
+          {children}
+        </div>
       </div>
     </div>
   );

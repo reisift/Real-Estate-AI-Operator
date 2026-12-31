@@ -2,7 +2,7 @@
 
 This app runs on Fly. Supabase stores the runs. The address an agent calls is the Fly app, and it changes with the name you gave that app: `https://<your-app>.fly.dev`. That host serves the page and every path below. `http://localhost:5174` and `http://localhost:8788` exist only while `npm run dev` is running on this computer. A `supabase.co` URL is not this API.
 
-A county scraper does not use an agent key. It posts a finished upload to `POST /api/runs`. An agent that calls this app uses the key from Settings. Copy [`skill/`](skill/) onto that agent. The steps are in [`skill/SKILL.md`](skill/SKILL.md).
+A county scraper does not use an agent key. It posts a finished upload to `POST /api/runs`. An agent that calls this app uses the key from Settings. See [the optional inbox helper](skill/SKILL.md) and [the current SiftOS integration status](SIFTOS.md).
 
 ## Auth
 

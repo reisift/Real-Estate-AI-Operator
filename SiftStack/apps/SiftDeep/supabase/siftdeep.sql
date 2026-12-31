@@ -16,3 +16,5 @@ create table if not exists public.jobs (
 );
 
 alter table public.jobs enable row level security;
+
+create unique index if not exists one_running_job on public.jobs (status) where status = 'running';

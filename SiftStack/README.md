@@ -19,12 +19,13 @@ Three shelves. `playbooks/` is the strategy. `skills/` is the repository. `apps/
 | Playbook | A workflow an agent runs by combining skills and apps. First to market, bulk SMS, email. One filter preset holds the records |
 | Skill | One job the agent calls. Market research, skip trace, build the preset, add a row |
 | `apps/SiftFTM` | SiftFTM. The first-to-market page. Follow `apps/SiftFTM/SETUP.md`. Its own Supabase project and its own Fly app |
-| `apps/SiftDeep` | SiftDeep. Deep prospect, one address at a time, back onto the DataSift record. Follow `apps/SiftDeep/START_HERE.md` |
-| `apps/SiftSMS` | SiftSMS. Bulk texts and one text. A person approves every send. Follow `apps/SiftSMS/START_HERE.md` |
+| `apps/SiftDeep` | FastAPI dashboard and job queue. Research adapters pending. Results return to Operator. See `START_HERE.md` |
+| `apps/SiftSMS` | FastAPI SMS simulation only. No live sends. See `START_HERE.md` |
+| `apps/SiftEmail` | FastAPI email simulation. See `apps/SiftEmail/START_HERE.md` |
 | `apps/SiftPhone` | The phone. Copy it out and follow `apps/SiftPhone/SETUP.md`. It gets its own Supabase project and its own Fly app |
 
 A skill's scripts live in that skill's `scripts/` folder. The county bot's example pull lives in `apps/SiftFTM/src/`. The texting machine lives in `apps/SiftSMS/`. `src/` is what is left of the old operator runtime (the Slack agent package and helpers a skill has not taken). It is not the class path.
 
 ## Deep prospecting
 
-`skills/research/deep-prospecting` is the research writeup (SmartSkip, Tracerfy, Trestle, obituaries). The machine is `apps/SiftDeep`: a queue of addresses, one at a time, and the breakdown on the record's message board. `first-market-county-data` finds where a county keeps distress lists. The repeating download belongs to `apps/SiftFTM`.
+The research skill is a catalog reference. SiftDeep owns its queue and report assets. SiftFTM owns recurring county collections.

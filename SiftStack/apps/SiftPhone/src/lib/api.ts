@@ -191,7 +191,7 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  presets: () => request<unknown>("/api/sift/presets"),
+  presets: (offset = 0, limit = 25) => request<{results: import("../types").FilterPreset[]; more: boolean}>(`/api/sift/presets?offset=${offset}&limit=${limit}`),
 
   statuses: () => request<unknown>("/api/sift/statuses"),
 

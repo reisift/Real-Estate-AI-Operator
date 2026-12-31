@@ -1,6 +1,6 @@
 # Bulk SMS
 
-**Planned and unassigned.** Reed currently supports research for practice and drafting in chat. The app client and sending skill are missing. Until they are connected and tested, stop at the draft. Never claim a campaign launched.
+**Planned and unassigned.** Reed currently supports research for practice and drafting in chat. The app-local client supports simulations only. No employee has a sending skill or live client. Until they are connected and tested, stop at the draft. Never claim a campaign launched.
 
 Follow the [shared marketing workflow](README.md#marketing-across-apps). Use this playbook for outreach to existing DataSift records. Fresh county filings may use a different preset with the same tools. A reply in a current conversation is a separate action.
 

@@ -8,7 +8,7 @@ export default defineConfig({
     port: 5175,
     proxy: {
       "/api": {
-        target: "http://localhost:8789",
+        target: "http://127.0.0.1:8789",
         timeout: 120_000,
         proxyTimeout: 120_000,
       },

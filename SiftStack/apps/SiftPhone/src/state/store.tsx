@@ -74,7 +74,7 @@ type Store = {
   presets: FilterPreset[];
   pinnedIds: string[];
   togglePin: (uuid: string) => void;
-  loadPresets: () => Promise<void>;
+  loadPresets: (offset?: number, limit?: number) => Promise<{results: FilterPreset[]; more: boolean}>;
   properties: SiftProperty[];
   propertiesTotal: number;
   propertiesError: string | null;
@@ -388,10 +388,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     applySession(s);
   }, [applySession]);
 
-  const loadPresets = useCallback(async () => {
-    const data = await api.presets();
-    setPresets(unwrapList<FilterPreset>(data).filter((p) => p.uuid));
-  }, []);
+  const currentConnection = useRef("");
+  const connection = JSON.stringify([session?.sessionId, session?.siftUser?.uuid, session?.demoMode]);
+  currentConnection.current = connection;
+  const loadPresets = useCallback(async (offset = 0, limit = 25) => {
+    const page = await api.presets(offset, limit);
+    if (connection !== currentConnection.current) throw new Error("Connection changed. Reopen filters.");
+    setPresets(previous => {
+      const byId = new Map(previous.map(p => [p.uuid, p]));
+      for (const preset of page.results) byId.set(preset.uuid, preset);
+      return Array.from(byId.values());
+    });
+    return page;
+  }, [connection]);
 
   const loadPhoneTags = useCallback(async () => {
     const data = await api.phoneTags();

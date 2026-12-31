@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 const SIFT_BASE = "https://apiv2.reisift.io";
 
 export class SiftError extends Error {
   status: number;
   body: string;
-  constructor(status: number, message: string, body = "") {
+  constructor(status: number, message: string, body = "", public retryAfter = 60) {
     super(message);
     this.status = status;
     this.body = body;
@@ -37,6 +38,7 @@ export async function siftFetch<T = unknown>(
       res.status,
       `DataSift ${init.method ?? "GET"} ${path.split("?")[0]} → ${res.status}${snippet ? `: ${snippet}` : ""}`,
       text.slice(0, 600),
+      Math.max(1, Number(res.headers.get("Retry-After")) || 60),
     );
   }
   if (!text) return {} as T;
@@ -51,92 +53,66 @@ export async function validateUser(apiKey: string) {
   return siftFetch<Record<string, unknown>>(apiKey, "/api/internal/user/");
 }
 
-export async function listPresets(apiKey: string) {
-  return siftFetch<unknown>(apiKey, "/api/internal/filter-preset/");
-}
+type RawRow = Record<string, unknown>;
+type Page = { count?: number; next?: string | null; results?: RawRow[] };
 
-export async function listFilterFolders(apiKey: string) {
-  return siftFetch<{ results?: Array<{ uuid: string; title?: string }> }>(
-    apiKey,
-    "/api/internal/filter-preset-folder/?offset=0&limit=999&ordering=title&type=properties",
-  );
-}
-
-export async function listPresetsInFolder(apiKey: string, folderUuid: string) {
-  return siftFetch<{ results?: Array<Record<string, unknown>> }>(
-    apiKey,
-    `/api/internal/filter-preset-folder/${folderUuid}/filter-preset/?offset=0&limit=999&ordering=title&type=properties`,
-  );
-}
-
-/** Folders + presets (Records-page shape). Falls back to flat preset list. */
-export async function listPresetsForSoftPhone(apiKey: string) {
-  try {
-    const foldersResp = await listFilterFolders(apiKey);
-    const folders = foldersResp.results ?? [];
-    const out: Array<{
-      uuid: string;
-      title: string;
-      folderUuid: string | null;
-      folderTitle: string | null;
-      count: number | null;
-    }> = [];
-
-    for (const folder of folders) {
-      const presetsResp = await listPresetsInFolder(apiKey, folder.uuid);
-      const presets = presetsResp.results ?? [];
-      for (const p of presets) {
-        const uuid = String(p.uuid ?? "");
-        if (!uuid) continue;
-        const rawCount = p.count ?? p.properties_count ?? p.total;
-        const count =
-          typeof rawCount === "number"
-            ? rawCount
-            : rawCount != null && Number.isFinite(Number(rawCount))
-              ? Number(rawCount)
-              : null;
-        out.push({
-          uuid,
-          title: String(p.title ?? p.name ?? "Untitled"),
-          folderUuid: folder.uuid,
-          folderTitle: folder.title ?? null,
-          count,
-        });
-      }
-    }
-
-    if (out.length) {
-      return { count: out.length, results: out, source: "folders" as const };
-    }
-  } catch {
-    /* fall through to flat list */
-  }
-
-  const flat = await listPresets(apiKey);
-  const rows = Array.isArray(flat)
-    ? flat
-    : ((flat as { results?: unknown[] }).results ?? []);
+export function presetPage(data: RawRow[] | Page, offset: number, limit: number) {
+  const rows = Array.isArray(data) ? data.slice(offset, offset + limit) : data.results;
+  const total = Array.isArray(data) ? data.length : data.count;
+  const end = offset + (rows?.length ?? 0);
+  const more = (total != null && total > end) || (!Array.isArray(data) && !!data.next);
+  if (!rows || rows.length > limit || (!rows.length && more)) throw new Error("Invalid preset page.");
   return {
-    count: rows.length,
-    results: rows.map((p) => {
-      const row = p as Record<string, unknown>;
+    count: total ?? end,
+    more,
+    results: rows.map((row) => {
+      if (!row.uuid) throw new Error("Missing preset ID.");
+      const folder = row.folder as RawRow | string | null;
+      const id = typeof folder === "string" ? folder : folder?.uuid;
+      const name = typeof folder === "object" ? folder?.title : undefined;
       const rawCount = row.count ?? row.properties_count ?? row.total;
-      const count =
-        typeof rawCount === "number"
-          ? rawCount
-          : rawCount != null && Number.isFinite(Number(rawCount))
-            ? Number(rawCount)
-            : null;
       return {
-        uuid: String(row.uuid ?? ""),
+        uuid: String(row.uuid),
         title: String(row.title ?? row.name ?? "Untitled"),
-        folderUuid: null,
-        folderTitle: null,
-        count,
+        folderUuid: id ? String(id) : null,
+        folderTitle: String(name ?? row.folder_title ?? (id ? "Folder " + id : "Default")),
+        count: rawCount != null && Number.isFinite(Number(rawCount)) ? Number(rawCount) : null,
       };
     }),
-    source: "flat" as const,
   };
+}
+
+const pageRequests = new Map<string, Promise<ReturnType<typeof presetPage>>>();
+const nextRead = new Map<string, number>();
+
+export async function listPresetsForSoftPhone(apiKey: string, offset = 0, limit = 25) {
+  // Coalesce simultaneous drawer opens. Never share a response across keys.
+  const account = createHash("sha256").update(apiKey).digest("hex");
+  const key = account + ":" + offset + ":" + limit;
+  const existing = pageRequests.get(key);
+  if (existing) return existing;
+  const pending = (async () => {
+    const now = Date.now();
+    for (const [id, until] of nextRead) if (until <= now) nextRead.delete(id);
+    const delay = (nextRead.get(account) ?? 0) - now;
+    if (delay > 800) throw new SiftError(429, "Preset requests paused. Try again in " + Math.ceil(delay / 1000) + " seconds.");
+    nextRead.set(account, now + Math.max(delay, 0) + 800);
+    if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+    const query = new URLSearchParams({offset: String(offset), limit: String(limit), type: "properties", ordering: "title"});
+    try {
+      const data = await siftFetch<RawRow[] | Page>(apiKey, "/api/internal/filter-preset/?" + query);
+      return presetPage(data, offset, limit);
+    } catch (error) {
+      if (error instanceof SiftError && error.status === 429) {
+        nextRead.set(account, Date.now() + error.retryAfter * 1000);
+        throw new SiftError(429, "Preset requests paused. Try again in " + error.retryAfter + " seconds.", "", error.retryAfter);
+      }
+      throw error;
+    }
+  })();
+  pageRequests.set(key, pending);
+  try { return await pending; }
+  finally { pageRequests.delete(key); }
 }
 
 export async function listPhoneTags(apiKey: string) {

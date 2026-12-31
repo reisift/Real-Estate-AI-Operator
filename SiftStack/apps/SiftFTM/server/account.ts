@@ -31,11 +31,24 @@ function personName(row: { first_name?: unknown; last_name?: unknown }): string 
   return name || "Unnamed";
 }
 
+let nextRead = 0;
+let pausedUntil = 0;
 async function getJson(url: string, key: string): Promise<unknown> {
+  const now = Date.now();
+  const start = Math.max(nextRead, now);
+  if (pausedUntil > now || start - now > 5000) throw new Error("DataSift reads paused. Retry later.");
+  nextRead = start + 800;
+  if (start > now) await new Promise(resolve => setTimeout(resolve, start - now));
+  if (pausedUntil > Date.now()) throw new Error("DataSift reads paused. Retry later.");
   const res = await fetch(url, {
     headers: { Authorization: `Api-Key ${key}`, Accept: "application/json" },
   });
   if (!res.ok) {
+    if (res.status === 429) {
+      const delay = Math.max(1, Number(res.headers.get("Retry-After")) || 60);
+      pausedUntil = Date.now() + delay * 1000;
+      throw new Error("DataSift rate limit. Retry in " + delay + " seconds.");
+    }
     const path = new URL(url).pathname;
     throw new Error(`DataSift answered ${res.status} on ${path}`);
   }
@@ -49,8 +62,13 @@ async function pages(start: string, key: string): Promise<unknown[]> {
     const body = (await getJson(url, key)) as Page;
     if (Array.isArray(body.results)) rows.push(...body.results);
     const next = typeof body.next === "string" ? body.next : "";
-    url = next.startsWith(BASE) ? next : null;
+    const following: URL | null = next ? new URL(next, BASE) : null;
+    if (following && (following.origin !== BASE || following.pathname !== new URL(start).pathname)) {
+      throw new Error("Invalid DataSift page. Reload the account.");
+    }
+    url = following?.href ?? null;
   }
+  if (url) throw new Error("DataSift returned more than 20 pages. Settings did not load a partial list.");
   return rows;
 }
 

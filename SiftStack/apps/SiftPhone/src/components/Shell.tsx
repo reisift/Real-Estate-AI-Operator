@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Shell as AppShell } from "../Shell";
 import { loadBlurPii, saveBlurPii } from "../lib/storage";
 import { useStore } from "../state/store";
 import { useTeam } from "../state/team";
@@ -30,16 +31,17 @@ export function Shell({ children }: { children: ReactNode }) {
   const title =
     view === "focus" ? "Records · Focus" : onSettings ? "Settings" : "Records";
 
+
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="sidebar-brand">
-          <img
-            src="/assets/datasift-logo.svg"
-            alt="DataSift"
-            className="brand-logo"
-          />
-          <button
+    <AppShell
+      title={title}
+      primary="Records"
+      settings={onSettings}
+      disabled={!canBrowse}
+      onNavigate={(settings) => setView(settings ? "settings" : view === "focus" ? "focus" : "records")}
+      bodyClass={view === "focus" ? "page-body-focus" : onRecords ? "page-body-records" : ""}
+      brandAction={
+        <button
             type="button"
             className="sidebar-collapse"
             aria-label="Collapse sidebar"
@@ -47,24 +49,8 @@ export function Shell({ children }: { children: ReactNode }) {
           >
             <img src="/assets/icon-collapse.svg" alt="" width={24} height={24} />
           </button>
-        </div>
-
-        <nav className="sidebar-nav-primary" aria-label="Primary">
-          <NavItem
-            icon="/assets/icon-records-nav.svg"
-            label="Records"
-            active={onRecords}
-            disabled={!canBrowse}
-            onClick={() => setView(view === "focus" ? "focus" : "records")}
-          />
-          <NavItem
-            icon="/assets/icon-settings-nav.svg"
-            label="Settings"
-            active={onSettings}
-            onClick={() => setView("settings")}
-          />
-        </nav>
-
+      }
+      footer={
         <div className="sidebar-footer">
           {config.configured ? (
             <button
@@ -77,9 +63,8 @@ export function Shell({ children }: { children: ReactNode }) {
             </button>
           ) : null}
         </div>
-      </aside>
-
-      <div className="content">
+      }
+      banner={
         <p className="temporary-banner">
           Temporary. SiftPhone is for dispositions until this phone is inside
           DataSift. Cheaper than renting a dialer. When it ships in the
@@ -87,9 +72,9 @@ export function Shell({ children }: { children: ReactNode }) {
           apart from the AI employees. An agent may use it later. It is not
           part of the platform yet.
         </p>
-        <header className="page-header">
-          <h1>{title}</h1>
-          <div className="header-actions">
+      }
+      actions={
+        <div className="header-actions">
             <div className="header-pii">
               <span>Blur PII</span>
               <button
@@ -114,46 +99,9 @@ export function Shell({ children }: { children: ReactNode }) {
               </button>
             ) : null}
           </div>
-        </header>
-        <div
-          className={[
-            "page-body",
-            onSettings ? "page-body-settings" : "",
-            onRecords && view !== "focus" ? "page-body-records" : "",
-            view === "focus" ? "page-body-focus" : "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
-        >
-          {children}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function NavItem({
-  icon,
-  label,
-  active,
-  disabled,
-  onClick,
-}: {
-  icon: string;
-  label: string;
-  active?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`nav-item ${active ? "active" : ""}`}
-      disabled={disabled}
-      onClick={onClick}
+      }
     >
-      <img src={icon} alt="" width={24} height={24} />
-      <span>{label}</span>
-    </button>
+      {children}
+    </AppShell>
   );
 }

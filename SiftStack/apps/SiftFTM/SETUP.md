@@ -1,5 +1,9 @@
 # Set up SiftFTM
 
+Collect current county filings and bring verified records into DataSift, where they can match a saved preset.
+
+[How SiftFTM fits into SiftOS (AI Operator)](SIFTOS.md) covers the workflow, responsibilities and a first test.
+
 How the app works is [`START_HERE.md`](START_HERE.md). This page is the order.
 
 The app is its own Fly app and its own Supabase project. It is not a process on the employee app. The county script stays on the machine that can open the county site. Fly serves the page. It does not scrape.
@@ -64,4 +68,4 @@ Nothing else is required for a county script to land rows in DataSift.
 
 A webhook, if you want an agent told when an upload finishes, is on Settings. The POST carries the list, how many records, and how many were added. The agent then checks the DataSift account.
 
-Dropbox photos, if a county has no site, are also on Settings. Create the folders, create the key, and copy [`skill/`](skill/) onto the agent. [`skill/SKILL.md`](skill/SKILL.md).
+Dropbox photos, if a county has no site, are also on Settings. Create the folders and key, then review the [optional inbox helper](skill/SKILL.md). Operator has no assigned inbox client yet.

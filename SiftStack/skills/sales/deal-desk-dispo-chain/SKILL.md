@@ -389,9 +389,9 @@ python dispo-deal-blast/scripts/cohort.py output/deal-desk-dispo-chain/<slug>/co
   real first name, no figure but the asking price, no link, no ZIP, no dash, at most one question,
   under 320 characters, and it names a city that buyer has bought in.
 - Load the cohort into your texting tool as a held or scheduled batch. A person releases it.
-- If you run SiftStack's own texting app with a dispo number pool, it stages from the same deal
-  sheet: `python apps/SiftSMS/sms_agent/dispo_campaign.py --deal deals/<id>.json` (dry), add `--queue` to
-  stage it held, and `python apps/SiftSMS/sms_agent/cli.py release --touch 1` sends it.
+- The previous SiftSMS scripts are archived under `archive/pre-api/SiftSMS/` and are not a live
+  send path. Current SiftSMS is a simulation. Load the cohort into your texting tool as a held
+  batch and wait for a person to release it.
 - Output: `output/deal-desk-dispo-chain/<slug>/messages.csv` (buyer, number, message).
 
 You MUST NOT put the contract price or a lockbox code in the deal sheet, because what never enters

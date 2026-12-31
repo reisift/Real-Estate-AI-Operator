@@ -88,29 +88,9 @@ The repeating county download is `apps/SiftFTM`. Every operator's notice site is
 
 ### 1. Map the county's sources
 
-Start from what the County List Playbook already found. It names the office, link, phone, records-request address,
-access and update cadence for every record type in every U.S. county (6 to 23 sources a county); about half were
-confirmed on a live page and the rest are marked verify locally. A copy for every county ships in the SiftStack
-folder. The account setup chain's step 2 saves it; if that has not run for this county:
+Follow [Add a county](../../../apps/SiftFTM/ADD_COUNTY.md). Use the current official county office for each notice type. Verify the portal, contact details, cost, access requirements, cadence and newest filing dates. Keep the source, verification date and evidence in the county note. Flag any missing or uncertain source.
 
-```bash
-python apps/SiftFTM/src/county_playbook.py save --county "<County>, <ST>"     # four files, no key, works offline
-python apps/SiftFTM/src/county_playbook.py check --county "<County>, <ST>"    # opens each source link once
-```
-
-Then work `ftm_research.md` from that folder top to bottom with the `first-market-county-data` skill: confirm each
-verify-locally source, find a way in where no link was found, spot-check the confirmed ones, and research the
-record types with no source yet. For each source settle the access (open, account, paid subscription, in person,
-records request), how often it changes, the cost, and the intake path step 2 will use, and write them into the
-sheet's research columns.
-
-- Output: `output/county_playbook/<fips>-<County>-<ST>/ftm_sources.csv`, the source sheet. It carries the columns
-  record_type, office, url, access, cadence, cost, intake_path and last_checked, plus the playbook's phone,
-  records-request and notes columns and the research columns (verified, link_check, research_status,
-  research_notes). Saving the county again refreshes the playbook's columns and keeps the research.
-- You SHOULD start with the Priority A types (foreclosure, tax sale, tax delinquent, probate) in one county, then
-  add types, then counties. `ftm_research.md` lists first the record types no provider sells in the county: there
-  the county pull is the only way in.
+- Start with one county and a single notice type. Test it before expanding.
 - You MUST NOT mark a source confirmed because its link opened. A link that answers is a start; a source is
   confirmed when you have read a recent record from it.
 - You MUST compare each source's newest record with real filing dates. A portal can keep serving an old file that

@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { RecordFilters } from "./RecordFilters";
 import { Shell } from "./Shell";
 
 type Job = {
@@ -20,18 +21,24 @@ export default function App() {
   const [error, setError] = useState("");
   const [key, setKey] = useState<KeyState>({ set: false, hint: "", fresh: "" });
 
+  const [active, setActive] = useState(false);
+  const [warning, setWarning] = useState("");
+  const visible = active ? jobs.filter(j => ["running", "waiting"].includes(j.status)) : jobs;
+
   async function load() {
     const [jobsRes, keyRes] = await Promise.all([fetch("/api/jobs"), fetch("/api/agent-key")]);
+    if (!jobsRes.ok || !keyRes.ok) throw new Error("Queue unavailable. Displayed results may be stale.");
     const jobsBody = await jobsRes.json();
     const keyBody = await keyRes.json();
+    setWarning("");
     setJobs(jobsBody.jobs || []);
-    setKey((current) => ({ set: Boolean(keyBody.set), hint: keyBody.hint || "", fresh: current.fresh }));
+    setKey((current) => ({ set: Boolean(keyBody.set), hint: keyBody.hint || "", fresh: current.hint === keyBody.hint ? current.fresh : "" }));
   }
 
   useEffect(() => {
-    load().catch((err: Error) => setError(err.message));
+    load().catch(() => setWarning("Queue unavailable. Check your login and storage."));
     const timer = window.setInterval(() => {
-      load().catch(() => undefined);
+      load().catch(() => setWarning("Queue unavailable. Displayed results may be stale."));
     }, 4000);
     return () => window.clearInterval(timer);
   }, []);
@@ -42,12 +49,12 @@ export default function App() {
     const rows = addresses.split("\n").map((row) => row.trim()).filter(Boolean);
     const res = await fetch("/api/jobs", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "x-siftdeep-dashboard": "1", "content-type": "application/json" },
       body: JSON.stringify({ addresses: rows }),
     });
     const body = await res.json();
     if (!res.ok) {
-      setError(body.error || "Could not add those addresses.");
+      setError(typeof body.detail === "string" ? body.detail : "Could not add those addresses.");
       return;
     }
     setAddresses("");
@@ -56,10 +63,11 @@ export default function App() {
 
   async function createKey() {
     setError("");
-    const res = await fetch("/api/agent-key", { method: "POST" });
+    if (key.set && !window.confirm("Disconnect clients using the old key?")) return;
+    const res = await fetch("/api/agent-key", { method: "POST", headers: { "x-siftdeep-dashboard": "1" } });
     const body = await res.json();
     if (!res.ok) {
-      setError(body.error || "Could not create a key.");
+      setError(typeof body.detail === "string" ? body.detail : "Could not create a key.");
       return;
     }
     setKey({ set: true, hint: body.hint, fresh: body.key });
@@ -71,8 +79,8 @@ export default function App() {
 
   if (settings) {
     return (
-      <Shell title="Settings" active="settings">
-        <div className="settings-stack">
+      <Shell title="Settings" primary="Queue" settings={true}>
+        <div className="settings-stack">{warning && <p role="alert">{warning}</p>}
           <section className="card">
             <div className="card-head">
               <h2>Agent key</h2>
@@ -80,13 +88,12 @@ export default function App() {
             </div>
             <p className="detail">
               An agent sends one address, or a list, to <code>POST /api/agent/jobs</code> with{" "}
-              <code>Authorization: Bearer</code>. The worker uses the same key. The page is{" "}
-              <code>https://&lt;your-app&gt;.fly.dev</code>. <code>localhost:5175</code> is only while this
-              computer is running the app. That is not the Supabase URL.
+              <code>Authorization: Bearer</code>. The worker uses a separate key. Use the backend address
+              (this page is at <code>{window.location.origin}</code>). Keep the key private.
             </p>
             {key.fresh ? <p className="key-reveal">{key.fresh}</p> : null}
             <div className="webhook-form">
-              <button type="button" onClick={createKey}>
+              <button type="button" onClick={() => createKey().catch(() => setError("Check the key status before trying again."))}>
                 {key.set ? "Replace key" : "Create key"}
               </button>
             </div>
@@ -98,10 +105,10 @@ export default function App() {
   }
 
   return (
-    <Shell title="Queue" active="queue">
+    <Shell title="Queue" primary="Queue" settings={false}>
       <p className="intro">
-        One address at a time. The worker reads the county file, obituaries, the person, then relatives. The
-        breakdown goes on that DataSift record's message board.
+        One address at a time. The queue refreshes every four seconds. Research providers are pending.
+        Operator can retrieve results by job ID.
       </p>
       <div className="stat-row">
         <span>
@@ -111,11 +118,15 @@ export default function App() {
           <strong>{running}</strong> running
         </span>
         <span>
+          <strong>{jobs.filter(j => j.status === "failed").length}</strong> failed
+        </span>
+        <span>
           <strong>{jobs.length}</strong> total
         </span>
       </div>
 
-      <form className="card costs" onSubmit={add}>
+      <RecordFilters />
+      <form className="card costs" onSubmit={event => add(event).catch(() => setError("Refresh and check the queue before retrying."))}>
         <div className="card-head">
           <h2>Add addresses</h2>
         </div>
@@ -136,6 +147,8 @@ export default function App() {
         </div>
       </form>
 
+      {warning && <p role="alert" className="status-failed">{warning}</p>}
+      <label><input type="checkbox" checked={active} onChange={e => setActive(e.target.checked)} /> Active jobs only</label>
       <div className="table-wrap">
         <table>
           <thead>
@@ -147,22 +160,24 @@ export default function App() {
             </tr>
           </thead>
           <tbody>
-            {jobs.length === 0 ? (
+            {visible.length === 0 ? (
               <tr>
-                <td colSpan={4}>Nothing in the queue.</td>
+                <td colSpan={4}>No matching jobs.</td>
               </tr>
             ) : (
-              jobs.map((job) => (
+              visible.map((job) => (
                 <tr key={job.id}>
                   <td>
                     {job.address}
+                    <div className="note">{job.id} · {new Date(job.created).toLocaleString()}</div>
+                    {job.note && <details><summary>Findings</summary><p style={{whiteSpace: "pre-wrap"}}>{job.note}</p></details>}
                     {job.detail ? <div className="note">{job.detail}</div> : null}
                   </td>
                   <td>
                     <span className={`status status-${job.status}`}>{job.status}</span>
                   </td>
                   <td>{job.stage}</td>
-                  <td>{job.record || "—"}</td>
+                  <td>{job.record || "Unlinked"}</td>
                 </tr>
               ))
             )}

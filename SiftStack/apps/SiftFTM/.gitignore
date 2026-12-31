@@ -7,3 +7,4 @@ dist/
 server-data/
 .vite/
 src/__pycache__/
+output/

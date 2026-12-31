@@ -76,7 +76,7 @@ can leak into a message.
 - Disclosing the address is a per-deal choice: set `"disclose_address": true` and add
   `"address": "123 Example Rd, <City>, <ST> <ZIP>"` (a house number and a ZIP are then required).
 
-SiftStack's own texting app reads this same shape (`apps/SiftSMS/sms_agent/dispo_campaign.py --deal`).
+The archived SiftSMS scripts under `archive/pre-api/SiftSMS/` used this same deal-sheet shape. Current SiftSMS is a simulation and does not launch a dispo campaign.
 
 ## The cohort input (`cohort_input.json`)
 

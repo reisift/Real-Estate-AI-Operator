@@ -1,5 +1,9 @@
 # How SiftFTM works
 
+Collect current county filings and bring verified records into DataSift, where they can match a saved preset.
+
+[How SiftFTM fits into SiftOS (AI Operator)](SIFTOS.md) covers the workflow, responsibilities and a first test.
+
 Build path: [`guides/HOW_TO_CREATE_AN_APP.md`](../../../guides/HOW_TO_CREATE_AN_APP.md). `API.md` is here. This app still needs `clients/siftftm.py`. Copy that client into the employee repo `clients/` folder before an employee skill calls this app. Prefer a separate project folder, added to the workspace.
 
 The core is one path.
@@ -20,6 +24,8 @@ Until Supabase is connected, runs sit in `server-data/` on the machine and the p
 
 ## A county script
 
+Start with [Add a county](ADD_COUNTY.md) and its offline test. Downloads now stay under this app in output/<state>/<county>. Older downloads outside this app are left untouched.
+
 ```text
 states/<state>/<county>/<county>_county.md
 states/<state>/<county>/<county>_fields.md
@@ -28,7 +34,7 @@ states/<state>/<county>/<county>_<list>.py
 
 One list, one script, one call to `save_rows` in `src/account_save.py`. Liens breaking does not stop probate. Downloads are deleted by `states/keep.py`. The Python files and the two markdown files stay.
 
-`knox_ftm_pull.py` is the old Knox join. It reads every niche's scratch and writes them together. Leave it until those niche scripts each call `save_rows` themselves. Do not add a list to it. Okaloosa probate is already one script: `states/florida/okaloosa/okaloosa_probates.py`. A new county does not start by copying Knox.
+`knox_ftm_pull.py` is the old Knox join. It reads every niche's scratch and writes them together. Leave it until those niche scripts each call `save_rows` themselves. Do not add a list to it. Okaloosa probate demonstrates collection only. Add the shared save step separately for your own county. See `states/florida/okaloosa/okaloosa_probates.py`. A new county does not start by copying Knox.
 
 ## What setup looks like
 
@@ -53,7 +59,7 @@ Some counties block a browser. Someone builds the rows in a spreadsheet, or down
 
 On Settings, add the county and the list. **Create folders** makes the Dropbox folder. Nothing checks it on a timer. **Create key** makes an API key, shown once.
 
-Copy [`skill/`](skill/) onto any agent, including desktop Claude. In that copy, set `SIFTFTM_URL` to the Fly app and `SIFTFTM_API_KEY` to the key. Tell that agent the file is in, and which county and list. It asks this app to look once.
+For a separate desktop integration, review the [inbox helper](skill/SKILL.md). In its private environment, set `SIFTFTM_URL` to the Fly app and `SIFTFTM_API_KEY` to the key. Tell that agent the file is in, and which county and list. It asks this app to look once.
 
 A csv, tsv, or xlsx is then saved from this folder:
 
@@ -70,7 +76,7 @@ A site login, such as Tennessee public notice, is two lines in `.env` (`TNPN_EMA
 
 Skip trace starts on a record that is already in DataSift. The FCRE skip-trace agent is the shape: DataSift's own skip, then SmartSkip, then DirectSkip, then Trestle tiers. That is a skill an agent runs. It is not a county script.
 
-Deep prospect is [`../SiftDeep`](../SiftDeep). An agent sends it an address that is already in DataSift. It works one address at a time. The breakdown goes back on that record's message board.
+Deep prospect is [`../SiftDeep`](../SiftDeep). An agent sends it an address that is already in DataSift. It works one address at a time. When verified research is available, Operator can request approval to post it to that record.
 
 A playbook names the DataSift setup, the agents, and the apps. An agent runs the playbook. It assigns work and calls the apps. The old first-to-market chain that cleaned a CSV before upload is not the start. The start is the row already in the account.
 
