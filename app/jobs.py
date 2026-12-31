@@ -631,6 +631,11 @@ def _price_preview(parsed: Any) -> Any:
     return writes[0].get("change")
 
 
+def _tier_change(row: dict) -> bool:
+    """A tier row carries a recipe. The key name alone does not make a custom item a tier."""
+    return row.get("old_items") is not None or row.get("new_items") is not None or row.get("items") is not None
+
+
 def _price_entries(args: dict, parsed: Any = None) -> list | None:
     """The price-book rows this preview actually changes. None when the call isn't a price-book preview."""
     change = _price_preview(parsed)
@@ -656,7 +661,7 @@ def _price_entries(args: dict, parsed: Any = None) -> list | None:
             if not isinstance(row, dict):
                 continue
             name = str(row.get("key") or "price").replace("_", " ")
-            if row.get("key") in _TIERS or row.get("old_items") is not None or row.get("new_items") is not None:
+            if _tier_change(row):
                 entries.append({"title": name, "ask": _tier_ask(_TIERS.get(row.get("key"), name), row, reset=False)})
             else:
                 entries.append({"title": name, "ask": _item_ask(name, row, reset=False)})
@@ -670,7 +675,7 @@ def _price_entries(args: dict, parsed: Any = None) -> list | None:
                 name = str(row.get("key") or "price").replace("_", " ")
                 if row.get("ask"):
                     entries.append({"title": name, "ask": str(row["ask"])})
-                elif row.get("key") in _TIERS or row.get("old_items") is not None or row.get("new_items") is not None:
+                elif _tier_change(row):
                     entries.append({"title": name, "ask": _tier_ask(name, row, reset=True)})
                 else:
                     entries.append({"title": name, "ask": _item_ask(name, row, reset=True)})

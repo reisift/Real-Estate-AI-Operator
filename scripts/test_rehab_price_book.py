@@ -897,6 +897,32 @@ class PriceCounts(SharedApproval):
         self.assertFalse(denied, denied)
         self.assertNotIn("smart_thermostat", (state.get(skills._rehab_price_book_key()) or {}).get("custom_items") or {})
 
+    def test_a_custom_item_is_not_described_as_a_tier_because_of_its_key(self):
+        for key in ("medium", "full_gut", "lipstick", "smart_thermostat"):
+            shown = []
+            for qty in (1, 40):
+                state._mem.clear()
+                edit = {"action": "set", "updates": [{
+                    "key": key, "add_custom": True, "label": "Custom tile",
+                    "category": "hvac", "unit": "per_unit", "price": 275, "ref_qty": qty,
+                    "includes_labor": True}]}
+                tool, args, question = self.preview(edit, task=f"{key}-{qty}")
+                self.assertNotIn("None", question["text"])
+                self.assertIn("275", question["text"])
+                self.assertRegex(question["text"].lower(), rf"quantity {qty}\b")
+                self.assertIn("per unit", question["text"].lower())
+                self.assertIn("labor", question["text"].lower())
+                shown.append(question["text"])
+                denied, saved = self.answer(tool, args, question, "Yes, save 1 price.", task=f"{key}-yes-{qty}")
+                self.assertFalse(denied, denied)
+                self.assertTrue(saved["committed"])
+                self.assertEqual(float(self.stored_item(key)["ref_qty"]), float(qty))
+            self.assertNotEqual(*shown)
+
+        tool, args, question = self.preview({"action": "set_tiers", "tier_updates": {"medium": {"per_sqft": 30}}}, task="tier")
+        self.assertEqual(question["text"], "Save 1 price change: medium $25 to $30?")
+        self.assertNotIn("quantity", question["text"].lower())
+
     def test_a_duplicate_yes_and_a_stale_preview_save_nothing_extra(self):
         edit = {"action": "set_tiers", "tier_updates": {"medium": {"per_sqft": 30}}}
         tool, args, question = self.preview(edit)
