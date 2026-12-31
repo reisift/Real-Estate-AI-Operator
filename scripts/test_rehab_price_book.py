@@ -228,6 +228,8 @@ class SharedApproval(_Chat):
         for edit in self.EDITS:
             with self.subTest(action=edit["action"]):
                 state._mem.clear()
+                if edit["action"] == "reset":
+                    self.assertTrue(self.save("set", updates=[{"key": "door_knobs", "price": 20}])["committed"])
                 base = self.book({"action": "show"})["revision"]
                 args = edit | {"base_revision": base}
                 ask = self.turn(f"Change my price book: {edit['action']}", "t1")
@@ -237,7 +239,7 @@ class SharedApproval(_Chat):
                 self.assertFalse(error)
                 jobs.record_preview(ask, tool.name, args, out)
                 question = asked(ask)
-                self.assertRegex(question["text"], r"^Save 1 price change: .+\?$")
+                self.assertRegex(question["text"], r"^Save \d+ price changes?: .+\?$")
                 self.assertNotIn("DataSift", question["text"])
                 commit = args | {"commit": True}
                 same_turn = runner._permission(tool, dict(commit), ask, "yes", "")
@@ -358,7 +360,8 @@ class SavedPrices(_Chat):
                 # The custom scope already prices the pool, so nothing more is added to it.
                 self.assertEqual((extras["add_on_total"], extras["add_to_custom_total"]), (pool, 0))
                 self.assertIn("count it once", rehab._digest(out))
-            self.save("set", updates=[{"key": "lvp", "price": 7}, {"key": "extra_pool", "price": 12000}])
+            if lvp == 385:
+                self.save("set", updates=[{"key": "lvp", "price": 7}, {"key": "extra_pool", "price": 12000}])
 
     def test_a_price_per_foot_or_each_becomes_the_whole_line_it_stands_for(self):
         default = rehab._line("light_fixtures", 1, book=pb.merge_price_book(None))
@@ -707,7 +710,7 @@ class PriceCounts(SharedApproval):
     def test_item_edits_and_resets_count_the_rows_that_change(self):
         items = {"action": "set", "updates": [{"key": "door_knobs", "price": 20}, {"key": "lvp", "price": 4.5}]}
         tool, args, question = self.preview(items)
-        self.assertTrue(question["text"].startswith("Save 2 price changes:"), question["text"])
+        self.assertGreater(int(question["text"].split()[1]), 2, question["text"])
         self.assertIn("door knobs $15 to $20", question["text"])
         self.assertIn("lvp $", question["text"])
         denied, _ = self.answer(tool, args, question, "Yes, save 1 price.")
@@ -719,7 +722,7 @@ class PriceCounts(SharedApproval):
 
         reset = {"action": "reset", "keys": ["door_knobs", "lvp"]}
         tool, args, question = self.preview(reset, task="t4")
-        self.assertTrue(question["text"].startswith("Save 2 price changes:"), question["text"])
+        self.assertGreater(int(question["text"].split()[1]), 2, question["text"])
         self.assertIn("door knobs $20 back to $15", question["text"])
         denied, _ = self.answer(tool, args, question, "Yes, save 1 price.", task="t5")
         self.assertTrue(denied)
@@ -773,6 +776,65 @@ class PriceCounts(SharedApproval):
         denied, _ = self.answer(tool, args, question, "Yes, save 1 price.", task="t8")
         self.assertTrue(denied)
         self.assertEqual(self.book({"action": "show"})["items"]["door_knobs"]["price"], 20.0)
+
+    def qty(self) -> float:
+        saved = state.get(skills._rehab_price_book_key()) or {}
+        return float((saved.get("items") or {}).get("door_knobs", {}).get("ref_qty") or 10)
+
+    def test_quantity_and_other_inputs_count_even_when_the_dollars_stay_flat(self):
+        mixed = {"action": "set", "updates": [{"key": "door_knobs", "price": 15, "ref_qty": 40}, {"key": "lvp", "price": 4.5}]}
+        tool, args, question = self.preview(mixed)
+        self.assertGreater(int(question["text"].split()[1]), 1, question["text"])
+        self.assertIn("lvp $", question["text"])
+        self.assertRegex(question["text"].lower(), r"quantity|40")
+        self.assertIn("per unit", question["text"].lower())
+        denied, saved = self.answer(tool, args, question, "Yes, save 1 price.")
+        self.assertTrue(denied)
+        self.assertIsNone(saved)
+        self.assertEqual(self.qty(), 10)
+        self.assertEqual(self.book({"action": "show"})["items"]["lvp"]["price"], 3.5)
+        denied, saved = self.answer(tool, args, question, "yes", task="mix-yes")
+        self.assertFalse(denied, denied)
+        self.assertTrue(saved["committed"], saved)
+        self.assertEqual(self.qty(), 40)
+        self.assertEqual(self.book({"action": "show"})["items"]["lvp"]["price"], 4.5)
+        revision = saved["revision"]
+        again = self.turn("yes", "mix-again")
+        if not runner._permission(tool, args | {"commit": True}, again, "yes", ""):
+            self.assertEqual(self.commit(tool, args | {"commit": True}, again), saved)
+        self.assertEqual(self.book({"action": "show"})["revision"], revision)
+
+        tool, args, question = self.preview({"action": "reset", "keys": "all"}, task="reset")
+        self.assertGreater(int(question["text"].split()[1]), 1, question["text"])
+        self.assertRegex(question["text"].lower(), r"quantity|40")
+        denied, saved = self.answer(tool, args, question, "Yes, save 1 price.", task="reset-no")
+        self.assertTrue(denied)
+        self.assertEqual(self.qty(), 40)
+        denied, saved = self.answer(tool, args, question, "yes", task="reset-yes")
+        self.assertFalse(denied, denied)
+        self.assertEqual(self.qty(), 10)
+
+        state._mem.clear()
+        qty_only = {"action": "set", "updates": [{"key": "door_knobs", "price": 15, "ref_qty": 40}]}
+        tool, args, question = self.preview(qty_only, task="qty")
+        self.assertNotIn("$15 to $15", question["text"])
+        self.assertRegex(question["text"].lower(), r"quantity 10 .* 40")
+        denied, saved = self.answer(tool, args, question, "yes", task="qty-yes")
+        self.assertFalse(denied, denied)
+        self.assertEqual(self.qty(), 40)
+
+        same = self.book({"action": "show"})
+        noop = self.book({"action": "set", "base_revision": same["revision"],
+                          "updates": [{"key": "door_knobs", "price": 15, "ref_qty": 40}]})
+        self.assertFalse(noop.get("ok"), noop)
+        self.assertEqual(self.book({"action": "show"})["revision"], same["revision"])
+
+        tool, args, question = self.preview({"action": "set", "updates": [{"key": "lvp", "price": 4.5}]}, task="stale")
+        self.save("set", updates=[{"key": "wholesale_fee", "price": 25000}])
+        denied, stale = self.answer(tool, args, question, "yes", task="stale-yes")
+        self.assertFalse(denied, denied)
+        self.assertFalse(stale["ok"], stale)
+        self.assertEqual(self.qty(), 40)
 
     def test_a_duplicate_yes_and_a_stale_preview_save_nothing_extra(self):
         edit = {"action": "set_tiers", "tier_updates": {"medium": {"per_sqft": 30}}}

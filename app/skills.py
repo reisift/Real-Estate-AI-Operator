@@ -723,59 +723,128 @@ def _price_plan(pb: ModuleType, action: str, overrides: dict | None, args: dict,
     return {"ok": True, "next_overrides": {**(overrides or {}), flag: True}, "changes": [{"key": flag, "new": True}]}
 
 
+_ITEM_FIELDS = ("price", "material", "labor", "includes_labor", "unit", "ref_qty", "label", "category")
+_DEAL_FIELDS = ("price",)
+
+
 def _price_change(pb: ModuleType, action: str, plan: dict, overrides: dict | None, args: dict) -> object:
-    """What the operator approves. No timestamps, so the same change previews identically when rechecked."""
+    """What the operator approves: effective before and after, ignoring bookkeeping and true no-ops."""
+    before = pb.merge_price_book(overrides)
+    after = pb.merge_price_book(plan.get("next_overrides"))
     if action == "set":
-        return [{k: c[k] for k in ("key", "old_price", "new_price", "unit", "ref_qty") if k in c} for c in plan["changes"]]
+        return _book_rows(before, after)
     if action == "set_tiers":
         asked = args.get("tier_updates") or {}
         asked = asked if isinstance(asked, dict) else {}
-        before = pb.merge_price_book(overrides)
         changed = {}
-        for key, row in (plan.get("preview") or {}).items():
-            spec = asked.get(key) if isinstance(asked.get(key), dict) else None
-            if spec is None:
+        for key in ("lipstick", "medium", "full_gut"):
+            if not isinstance(asked.get(key), dict):
                 continue
-            old_items = list(before["tiers"][key]["items"])
-            new_items = list(row.get("items") or [])
-            if row.get("old_per_sqft") != row.get("new_per_sqft") or old_items != new_items:
-                changed[key] = {**row, "old_items": old_items, "new_items": new_items}
+            row = _tier_row(key, before["tiers"][key], after["tiers"][key])
+            if row:
+                changed[key] = row
+        for row in _book_rows(before, after):
+            if row["key"] not in changed and row["key"] in after.get("tiers", {}):
+                changed[row["key"]] = {
+                    "old_per_sqft": row.get("old_price"), "new_per_sqft": row.get("new_price"),
+                    "old_items": row.get("old_items"), "new_items": row.get("new_items"),
+                    "items": row.get("new_items"),
+                }
         return changed
     if action == "reset":
-        book, starter = pb.merge_price_book(overrides), pb.merge_price_book(None)
         keys = plan["reset"]
         whole = keys == "all" or (isinstance(keys, list) and "all" in keys)
+        changes = _book_rows(before, after)
+        if not whole and isinstance(keys, list):
+            wanted = {str(key).strip().lower() for key in keys}
+            # A keyed reset can also move derived tier rates. Keep those, plus the named rows.
+            changes = [row for row in changes if row["key"] in wanted or row["key"] in (after.get("tiers") or {})]
         if whole:
-            keys = [*(book.get("items") or {}), *(book.get("deal_defaults") or {}), "lipstick", "medium", "full_gut"]
-            keys = [key for key in keys if _row_differs(book, starter, key)]
-        changes = []
-        for key in keys if isinstance(keys, list) else []:
-            row = {"key": key, "old_price": _saved_price(book, key), "new_price": _saved_price(starter, key)}
-            if key in (book.get("tiers") or {}):
-                row["old_items"] = list(book["tiers"][key].get("items") or [])
-                row["new_items"] = list(starter["tiers"][key].get("items") or [])
-            changes.append(row)
-        if whole:
-            changes.extend(_reset_extras(overrides, starter))
+            custom = {str(key) for key in ((overrides or {}).get("custom_items") or {})}
+            changes = [row for row in changes if row["key"] not in custom]
+            changes.extend(_reset_extras(overrides, after))
         return {"reset": plan["reset"], "changes": changes}
     return plan["changes"]
 
 
-def _saved_price(book: dict, key: str) -> float | None:
-    if key in (book.get("tiers") or {}):
-        return book["tiers"][key].get("per_sqft")
-    for bucket in ("items", "deal_defaults"):
-        row = (book.get(bucket) or {}).get(key)
-        if isinstance(row, dict):
-            return row.get("price")
-    return None
+def _price_moved(action: str, change: object) -> bool:
+    if action == "reset":
+        return bool(isinstance(change, dict) and change.get("changes"))
+    return bool(change)
 
 
-def _row_differs(book: dict, starter: dict, key: str) -> bool:
-    if key in (book.get("tiers") or {}):
-        now, base = book["tiers"][key], starter["tiers"][key]
-        return now.get("per_sqft") != base.get("per_sqft") or list(now.get("items") or []) != list(base.get("items") or [])
-    return _saved_price(book, key) != _saved_price(starter, key)
+def _same(left: object, right: object) -> bool:
+    if left is None or right is None or isinstance(left, bool) or isinstance(right, bool):
+        return left == right
+    if isinstance(left, (int, float)) or isinstance(right, (int, float)):
+        try:
+            return float(left) == float(right)
+        except (TypeError, ValueError):
+            return left == right
+    return left == right
+
+
+def _fields_differ(old: dict, new: dict, fields: tuple[str, ...]) -> bool:
+    return any(not _same(old.get(field), new.get(field)) for field in fields)
+
+
+def _item_row(key: str, old: dict, new: dict) -> dict | None:
+    if not isinstance(old, dict) or not isinstance(new, dict) or not _fields_differ(old, new, _ITEM_FIELDS):
+        return None
+    row = {"key": key, "old_price": old.get("price"), "new_price": new.get("price"),
+           "unit": new.get("unit") or old.get("unit")}
+    for field, before_key, after_key in (
+        ("unit", "old_unit", "new_unit"), ("ref_qty", "old_ref_qty", "new_ref_qty"),
+        ("includes_labor", "old_includes_labor", "new_includes_labor"),
+        ("material", "old_material", "new_material"), ("labor", "old_labor", "new_labor"),
+        ("label", "old_label", "new_label"), ("category", "old_category", "new_category"),
+    ):
+        if not _same(old.get(field), new.get(field)):
+            row[before_key], row[after_key] = old.get(field), new.get(field)
+    return row
+
+
+def _tier_row(key: str, old: dict, new: dict) -> dict | None:
+    old_items, new_items = list(old.get("items") or []), list(new.get("items") or [])
+    if _same(old.get("per_sqft"), new.get("per_sqft")) and old_items == new_items:
+        return None
+    return {"key": key, "old_price": old.get("per_sqft"), "new_price": new.get("per_sqft"),
+            "old_per_sqft": old.get("per_sqft"), "new_per_sqft": new.get("per_sqft"),
+            "old_items": old_items, "new_items": new_items, "items": new_items}
+
+
+def _book_rows(before: dict, after: dict) -> list[dict]:
+    """Every estimate row that actually changes, including quantity and derived tier rates."""
+    rows = []
+    keys = [*(before.get("items") or {}), *(after.get("items") or {})]
+    seen = set()
+    for key in keys:
+        if key in seen:
+            continue
+        seen.add(key)
+        old, new = (before.get("items") or {}).get(key), (after.get("items") or {}).get(key)
+        if not isinstance(old, dict) and isinstance(new, dict):
+            old = {}
+        if isinstance(old, dict) and not isinstance(new, dict):
+            rows.append({"key": key, "ask": f"{str(key).replace('_', ' ')} removed",
+                         "old_price": old.get("price"), "new_price": None})
+            continue
+        row = _item_row(key, old or {}, new or {})
+        if row:
+            rows.append(row)
+    for key in [*(before.get("deal_defaults") or {}), *(after.get("deal_defaults") or {})]:
+        if key in seen:
+            continue
+        seen.add(key)
+        old, new = (before.get("deal_defaults") or {}).get(key) or {}, (after.get("deal_defaults") or {}).get(key) or {}
+        if _fields_differ(old, new, _DEAL_FIELDS):
+            rows.append({"key": key, "old_price": old.get("price"), "new_price": new.get("price"),
+                         "unit": new.get("unit") or old.get("unit")})
+    for key in ("lipstick", "medium", "full_gut"):
+        row = _tier_row(key, (before.get("tiers") or {}).get(key) or {}, (after.get("tiers") or {}).get(key) or {})
+        if row:
+            rows.append(row)
+    return rows
 
 
 def _reset_extras(overrides: dict | None, starter: dict) -> list[dict]:
@@ -831,11 +900,13 @@ def _rehab_price_book(agent: Agent) -> Tool:
         plan = _price_plan(pb, action, overrides, args, reviewer)
         if not plan.get("ok"):
             return plan
+        change = _price_change(pb, action, plan, overrides, args)
+        if action in ("set", "set_tiers", "reset") and not _price_moved(action, change):
+            return {"ok": False, "error": "Nothing in the price book would change. Showing prices is still fine."}
         if args.get("commit") is not True:
             return {
                 "ok": True, "commit": False, "risk": "low", "revision": current, "action": action,
-                "writes": [{"target": "rehab price book for this DataSift account",
-                            "change": _price_change(pb, action, plan, overrides, args)}],
+                "writes": [{"target": "rehab price book for this DataSift account", "change": change}],
             }
 
         def decide(old: dict | None) -> tuple[dict | None, dict]:
