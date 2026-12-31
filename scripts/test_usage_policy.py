@@ -160,10 +160,13 @@ class UsagePolicy(unittest.TestCase):
         for text in ("Do not spend credits", "don't use any property usage", "free data only",
                      "without opening paid details", "no paid opens please", "never charge us",
                      "don't bill me", "do not bill us for this", "without billing me", "No billing for this request",
-                     "Don't bill us", "Don't bill me for any requests from now on"):
+                     "Don't bill us", "Don't bill me for any requests from now on",
+                     "Don't bill my account", "Don't bill our account", "Do not bill my card",
+                     "Don't bill my card", "No billable lookups", "Don't bill our company"):
             self.assertTrue(usage.refuses(text), text)
         for text in ("spend the usage, that's fine", "how many credits do I have", "show my price book",
-                     "The seller's utility bill is high", "Don't bill the seller", "the bill of sale is signed"):
+                     "The seller's utility bill is high", "Don't bill the seller", "the bill of sale is signed",
+                     "the utility bill on my account is high"):
             self.assertFalse(usage.refuses(text), text)
 
 
