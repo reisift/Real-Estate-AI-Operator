@@ -135,6 +135,20 @@ def cancel(tx=None, *, conversation_id: str, agent: str = "") -> list[dict]:
         return _run(own_tx)
 
 
+def waiting(tx, conversation_id: str) -> list[dict]:
+    """This conversation's deferred entries, read under the queue lock."""
+    if not conversation_id:
+        return []
+    return [i for i in _read_items(tx) if i.get("conversation_id") == conversation_id]
+
+
+def change(tx, entry_id: str, payload: dict | None) -> None:
+    """Replace one deferred entry's payload, or drop the entry when `payload` is None."""
+    items = _read_items(tx)
+    tx.put(QUEUE_KEY, [({**i, "payload": payload} if i.get("id") == entry_id else i) for i in items
+                       if payload is not None or i.get("id") != entry_id])
+
+
 def drain(now: datetime | None = None, *, budget=None) -> list[dict]:
     """Re-enqueue any queued tasks whose DataSift bucket now has enough hourly headroom."""
     tracker = budget or DEFAULT_RATE_BUDGET
@@ -149,7 +163,11 @@ def drain(now: datetime | None = None, *, budget=None) -> list[dict]:
             group = item.get("group") or "api"
             needed = max(1, int(item.get("calls_needed") or 1))
             info = tracker.status(group, now=ts)
-            if info["remaining_hour"] >= needed:
+            from . import lookups
+
+            if lookups.holding(item.get("payload") if isinstance(item.get("payload"), dict) else None):
+                remaining.append(item)
+            elif info["remaining_hour"] >= needed:
                 item_payload = item.get("payload") or {"text": item.get("ask", "")}
                 reply_target = item.get("slack_thread")
                 if reply_target in (None, "") and isinstance(item_payload, dict):
@@ -196,14 +214,16 @@ def hourly_update(now: datetime | None = None, *, tz_name: str = DEFAULT_TZ, bud
 
     posted: list[dict] = []
     for channel_id, group_items in by_channel.items():
-        agent = group_items[0].get("agent") or "atlas"
+        from . import channels, registry
+
+        agent = next((i["agent"] for i in group_items if i.get("agent")), "") or next(iter(channels.team_members()), "")
         lines = [
             f"Hourly DataSift queue update ({len(group_items)} waiting):",
         ]
         for idx, item in enumerate(group_items, 1):
             short_ask = (item.get("ask") or "queued DataSift task").replace("\n", " ")[:100]
             lines.append(
-                f"{idx}. **{item.get('agent', 'agent').title()}** — \"{short_ask}\" "
+                f"{idx}. **{registry.label(item.get('agent') or 'agent')}** — \"{short_ask}\" "
                 f"(needs ~{item.get('calls_needed', 1)} {item.get('group', 'api')} calls)"
             )
         lines.append(

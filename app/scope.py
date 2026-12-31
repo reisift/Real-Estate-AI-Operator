@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from . import registry
+
 STATE_NAMES = {
     "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
     "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "FL": "Florida", "GA": "Georgia",
@@ -34,7 +36,6 @@ _DOMAIN = re.compile(
     r"datasift|rei\s?sift|sift\s*map|siftline|sift\s*stack|"
     r"market\s*finder|sold\s+propert\w*|doors?\s+to\s+deal|"
     r"skip\s*trace|phonebook|open\s+api|"
-    r"atlas|diggs|reed|roma|quinn|"
     r"propert\w*|house|houses|deal|deals|lead|leads|seller|sellers|buyer|buyers|"
     r"count(?:y|ies)|market|markets|zip|zips|city|cities|metro|suburb|"
     r"comp(?:s|ing)?|arv|rehab|equity|mortgage|tax|delinquen\w*|probate|foreclos\w*|"
@@ -74,7 +75,7 @@ _NO_LOOKUP = re.compile(
     r"what (?:if|do you think)|should (?:i|we)|explain)\b", re.I,
 )
 
-# Housing-market weather is the Atlas skill. Outdoor weather stays out.
+# Housing-market weather is a skill. Outdoor weather stays out.
 _MARKET_WEATHER = re.compile(
     r"\b(?:"
     r"market(?:[\s-]+finder)?[\s-]+weather|"
@@ -139,7 +140,7 @@ def _words(text: str) -> list[str]:
 
 
 def in_scope(text: str) -> bool:
-    return bool(_DOMAIN.search(text or "") or _GEOGRAPHY.search(text or ""))
+    return bool(_DOMAIN.search(text or "") or _GEOGRAPHY.search(text or "") or registry.mentioned(text or ""))
 
 
 def neighborhood_search(text: str) -> bool:

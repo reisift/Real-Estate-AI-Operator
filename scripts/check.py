@@ -27,7 +27,7 @@ from skill_paths import find_skill_dir, iter_skill_dirs  # noqa: E402
 APP_MODULES = [
     "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.privacy", "app.brain", "app.skills", "app.runner",
     "app.scheduler", "app.dispatcher", "app.hello", "app.spend", "app.main", "app.channels", "app.chat", "app.inbox",
-    "app.gateway", "app.discord_api", "app.discord_gateway", "app.slack_api", "app.slack_gateway",
+    "app.gateway", "app.discord_api", "app.discord_gateway", "app.slack_api", "app.slack_gateway", "app.lookups", "app.late_limits", "app.delegable",
     "app.supervisor", "app.discord_audio", "app.listening", "app.rooms", "app.conversation", "app.work", "app.jobs",
     "app.objectives", "app.datasets", "app.calculations", "app.quotes",
 ]
@@ -175,16 +175,41 @@ def check_schedules(agents: dict) -> None:
 
 
 def check_team(agents: dict) -> None:
-    from app import hello
+    from app import hello, registry
 
     for agent in agents.values():
         if agent.cwd.name != agent.name:
             problem(f"agents/{agent.cwd.name}/agent.yaml says name: {agent.name}. The folder and the name must match")
         if agent.next_teammate and agent.next_teammate not in agents:
             problem(f"agents/{agent.name}/agent.yaml: next_teammate '{agent.next_teammate}' isn't an agent")
-    for name in hello.CHAIN:
-        if name not in agents:
-            problem(f"app/hello.py CHAIN lists '{name}', but there's no agents/{name}/agent.yaml")
+        if agent.practice not in registry.PRACTICES:
+            problem(f"agents/{agent.name}/agent.yaml: practice '{agent.practice}' isn't known (use seller, or leave it out)")
+    registry.forget()
+    if agents and sorted(hello.order_for()) != sorted(agents):
+        problem("app/hello.py: the introductions should include every agent once")
+    seen: dict[str, str] = {}
+    for agent in agents.values():
+        for alias in sorted(registry.aliases(agent)):
+            if seen.setdefault(alias, agent.name) != agent.name:
+                problem(f"agents/{agent.name} and agents/{seen[alias]} both answer to '{alias}'. Give one another display_name")
+
+
+def check_lanes(agents: dict) -> None:
+    """On the installed team: every lane page and playbook exists, and whoever holds one of these
+    skills carries the page that explains it."""
+    from app import brain
+    from app.registry import missing_playbooks
+
+    for agent in agents.values():
+        where = f"agents/{agent.name}/agent.yaml"
+        for page in brain.missing_lane_pages(agent.brain):
+            problem(f"{where}: brain page {page!r} does not exist")
+        for book in missing_playbooks(agent):
+            problem(f"{where}: playbook {book!r} is not in playbooks/")
+        for skill, page in (("real-estate-comping", "datasift/methodology-comps"),
+                            ("market-analysis", "datasift/methodology-market-analysis")):
+            if agent.assigned(skill) and f"## {page}.md" not in brain.render_lane(agent.brain):
+                problem(f"{where}: add {page} under brain:, since {agent.label} runs {skill}")
 
 
 def check_channels(agents: dict) -> None:
@@ -275,12 +300,6 @@ def check_routing() -> None:
             problem(f"agents/{_agent.name}/agent.yaml: playbook {_book!r} is not in playbooks/")
     if "COPY playbooks/" not in (REPO / "Dockerfile").read_text(encoding="utf-8"):
         problem("Dockerfile must copy playbooks/; agents carry their playbooks in the prompt")
-    _roma = _load_agents().get("roma")
-    if _roma and "## datasift/methodology-comps.md" not in brain.render_lane(_roma.brain):
-        problem("Roma's lane should carry datasift/methodology-comps.md; she runs comps")
-    _atlas = _load_agents().get("atlas")
-    if _atlas and "## datasift/methodology-market-analysis.md" not in brain.render_lane(_atlas.brain):
-        problem("Atlas's lane should carry datasift/methodology-market-analysis.md; he runs market analysis")
     if "## datasift/glossary.md" in brain.opened_note("what does the glossary say", skip=brain.loaded()):
         problem("a page already in the prompt should not be opened a second time")
     for question, page in (
@@ -987,7 +1006,7 @@ def check_voice() -> None:
     if "finish the thought" not in _SPOKEN_FLOW:
         problem("app/runner.py: spoken turns should not tell him to finish the thought")
     _agents = _load()
-    _practice = "reed" if "reed" in _agents else next(iter(_agents))
+    _practice = next((n for n, a in _agents.items() if a.practice == "seller"), next(iter(_agents)))
     for _name, _mode in (*((n, "operator") for n in _agents), (_practice, "training"), (_practice, "seller")):
         _system, _ = voice_messages(_agents[_name], "what do you think about that", "1", mode=_mode)
         if _SPOKEN_FLOW not in _system:
@@ -1275,6 +1294,7 @@ def check_replays() -> None:
         "test_live_team",
         "test_custom_team",
         "test_new_agent",
+        "test_team_core",
         "test_usage_policy",
         "test_property_resolver",
         "test_skill_dependencies",
@@ -1382,16 +1402,21 @@ def main() -> int:
     check_templates()
     check_schedules(agents)
     check_team(agents)
+    check_lanes(agents)
     check_channels(agents)
-    check_routing()
+    import starter_team
+
+    # These fixtures name the starter team, so they run on a copy of it whatever team is installed.
+    with starter_team.pointed_at(starter_team.build(starter_team.scratch())):
+        check_routing()
+        check_spend()
+        check_voice()
     check_no_secrets_tracked()
     check_one_datasift_key()
     check_privacy()
     check_image()
     check_account_helpers()
-    check_spend()
     check_discord_split()
-    check_voice()
     check_replays()
 
     if problems:

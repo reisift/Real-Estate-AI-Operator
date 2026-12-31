@@ -9,9 +9,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import bus, chat, llm
+from . import bus, chat, llm, registry
 from .channels import Room, named_members
-from .registry import load_agents
 
 ET = ZoneInfo("America/New_York")
 
@@ -101,19 +100,19 @@ def attempts(outcome: llm.LLMResponse | llm.LLMError, agent: str, skill: str = "
     return billable(calls)
 
 
-def _words(text: str) -> list[str]:
+def _tokens(text: str) -> list[str]:
     # Treat "Sonnet 5.5" and the version in its API ID as the same single qualifier.
     return re.findall(r"\d+[.-]\d+|[a-z0-9']+", (text or "").lower().replace("’", "'"))
 
 
+def _words(text: str) -> list[str]:
+    """The words, with each agent's name folded into that agent's one id."""
+    return registry.fold(_tokens(text), _tokens)
+
+
 def _agents() -> dict[str, str]:
-    """Lowercased name or display name → agent id."""
-    found: dict[str, str] = {}
-    for agent in load_agents().values():
-        found[agent.name.lower()] = agent.name
-        if agent.display_name:
-            found[agent.display_name.lower()] = agent.name
-    return found
+    """Agent id → agent id. _words() has already folded every other way of naming them."""
+    return {name: name for name in registry.roster()}
 
 
 def _period(words: list[str], now: datetime | None = None) -> tuple[str, datetime | None]:
@@ -256,7 +255,7 @@ def _skill_report(
         if matched:
             hits.append((finished, who, cost))
     title = _SKILL_LABEL.get(kind, "run")
-    who = scope[0].title() if len(scope) == 1 else ""
+    who = registry.label(scope[0]) if len(scope) == 1 else ""
     subject = f"{who}'s {title}" if who else title
     if not hits:
         return f"Nothing recorded yet for {subject}. A run from here on keeps its own cost."
@@ -371,7 +370,7 @@ def report(rows: list[dict], text: str, now: datetime | None = None, speaker: st
         for agent, amount in sorted(by_agent.items(), key=lambda item: -item[1]):
             tasks = len(agent_tasks.get(agent) or ())
             task_word = "task" if tasks == 1 else "tasks"
-            lines.append(f"{agent.title()} — {_money(amount)} across {tasks} {task_word}")
+            lines.append(f"{registry.label(agent)} — {_money(amount)} across {tasks} {task_word}")
     if show_models:
         if show_agents:
             lines.append("")
@@ -386,7 +385,7 @@ def report(rows: list[dict], text: str, now: datetime | None = None, speaker: st
 
 
 def _subject(named: list[str], needles: list[str], unknown: list[str]) -> str:
-    parts = [name.title() for name in named]
+    parts = [registry.label(name) for name in named]
     shown = " ".join(needles).replace(":", "") if needles else (unknown[0] if unknown else "")
     if shown:
         parts.append(shown.title())
@@ -406,7 +405,7 @@ def note(text: str, speaker: str = "") -> str:
         body = "I couldn't read the spend ledger."
     return (
         "Spend ledger. This is model cost, by agent, by model, and by skill run. "
-        "Every agent tracks it, not only Atlas. "
+        "Every agent tracks it. "
         "A comps, rehab, KPI, doors, or lookup question is that skill's cost. "
         "'That' means the latest run. Answer from these figures. "
         "Never say you don't have cost tracking.\n"
@@ -431,7 +430,7 @@ def tool(speaker: str = ""):
         schema={
             "name": "spend",
             "description": (
-                "Read the model-cost ledger. Every agent has this, not only Atlas. "
+                "Read the model-cost ledger. Every agent has this. "
                 "Use it when asked what you, a teammate, a model, or a skill run has cost: "
                 "comps, rehab, KPI, doors to deal, a record lookup, or the last run. "
                 "You do track it. Answer from the ledger text. Never say you don't."

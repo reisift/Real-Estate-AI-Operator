@@ -11,7 +11,7 @@ import time
 import uuid
 from dataclasses import replace
 
-from . import batch, bus, config, datasets, jobs, objectives, privacy, quotes, rate_queue, rooms
+from . import batch, bus, datasets, jobs, late_limits, lookups, objectives, privacy, quotes, rate_queue, registry, rooms
 from .channels import named_members
 from .scope import neighborhood_search
 from .talk import conversation_mode
@@ -41,7 +41,7 @@ _CANCEL_TASK = re.compile(
     r"(?:tasks?|jobs?|runs?|pulls?|assignments?|work)\b"
 )
 _REPLAY = re.compile(r"^(?:please )?(?:say (?:that|it) again|repeat(?: that| it| your answer)?|what did you (?:just )?say)$")
-_ADD = re.compile(r"^(?:(?:and|also|please|then|can you|could you) )*(?:have|ask|get|let|delegate to) (\w+)\b")
+_ADD = r"^(?:(?:and|also|please|then|can you|could you) )*(?:have|ask|get|let|consult|check with|delegate to) "
 _CORRECT = re.compile(r"^(?:(?:no|wait) )?(?:actually|i meant|use|make (?:it|that)|change (?:that|it) to|instead|not)\b")
 _FEEDBACK = re.compile(
     r"\b(?:feedback|i prefer|i d prefer|pronounce|pronunciation|say (?:the |those )?(?:zips?|numbers?)|"
@@ -164,8 +164,25 @@ def words(text: str, target: str = "") -> str:
     line = " ".join(re.findall(r"[^\W_]+", text.casefold()))
     line = re.sub(r"^(?:(?:please|hey|okay|ok|uh|um) )+", "", line)
     if target:
-        line = line.removeprefix(f"{target.casefold()} ")
+        called = max((n for n in map(registry.spoken, registry.aliases(target)) if n and line.startswith(f"{n} ")),
+                     key=len, default="")
+        if called:
+            line = line[len(called) + 1:]
     return re.sub(r"^(?:(?:can|could|would) you )?(?:please |tell me |remind me )*", "", line).removesuffix(" please")
+
+
+def _adds_helper(line: str) -> bool:
+    """'Also have <teammate> ...' adds a branch to the work in progress."""
+    lead = re.match(_ADD, line)
+    if not lead:
+        return False
+    rest = line[lead.end():] + " "
+    return any(rest.startswith(f"{name} ") for name in {registry.spoken(n) for n in registry.team()} - {""})
+
+
+def _folded(line: str) -> str:
+    """The line with each multi-word agent name as one word, for patterns that expect one."""
+    return " ".join(w.replace("-", "").replace("_", "") for w in registry.fold(line.split(), lambda n: registry.spoken(n).split()))
 
 
 def intent(text: str, target: str = "") -> str:
@@ -176,7 +193,7 @@ def intent(text: str, target: str = "") -> str:
     # Preserve amounts, dates, negations and all filter values, including punctuation.
     normalized = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text.casefold().strip())
     if target:
-        normalized = re.sub(rf"^(?:(?:hey|hi|please)[,\s]+)*@?{re.escape(target.casefold())}\b[,\s:]*", "", normalized)
+        normalized = re.sub(rf"^(?:(?:hey|hi|please)[,\s]+)*@?{registry.pattern([target])}(?![\w-])[,\s:]*", "", normalized)
     normalized = re.sub(r"^(?:(?:can|could|would) you )?(?:please |tell me |remind me )*", "", normalized)
     exact = bool(re.search(r"[\d<>+=$#%/-]", normalized))
     if exact:
@@ -213,14 +230,14 @@ def _request(data):
     for extra in data.get("additions", []):
         if extra not in data["text"].splitlines():
             parts.append(extra)
-    return "\n".join(parts)
+    return quotes.joined(parts[0], *parts[1:]) if len(parts) > 1 else parts[0]
 
 
 def operator_words(data) -> str:
     """Everything the operator said about this work. A teammate's note is never the operator's word."""
     if data.get("asked"):
         return data["asked"]
-    return "\n".join(str(part) for part in (data.get("original"), _request({"text": "", **data}), *data.get("feedback", [])) if part)
+    return quotes.joined(data.get("original"), _request({"text": "", **data}), *data.get("feedback", []))
 
 
 def _resolve(candidates, line, ref):
@@ -284,7 +301,7 @@ def _link_replies(data, payload):
 
 def _join(data, payload):
     """Another message becomes part of this turn. Keep when it was sent and what it replied to."""
-    data["text"] = quotes.closed(data["text"]) + "\n" + payload["text"]
+    data["text"] = quotes.sealed(quotes.closed(data["text"])) + "\n" + payload["text"]
     data.setdefault("joined", []).append({k: payload.get(k) for k in ("first_message_id", "reply_ref", "arrived")})
 
 
@@ -327,9 +344,9 @@ def _revise(tx, row, payload, fingerprint):
     """A scope change fences the old controller, not independent verified work."""
     data = row["payload"]
     correction = payload["text"]
-    original = (data.get("original", "") + "\n" + _request(data)).strip()
+    original = quotes.joined(data.get("original", ""), _request(data)).strip()
     previous = data["objective"]
-    goal = objectives.contract(original + "\nCorrection: " + correction)
+    goal = objectives.contract(quotes.sealed(original) + "\nCorrection: " + correction)
     if not goal["required_data"]:
         goal.update(required_data=previous["required_data"], operations=previous.get("operations", []))
     # Full board data has no market/date filter. A time or county correction
@@ -382,7 +399,7 @@ def _extend(tx, row, payload, fingerprint, *, question):
         bus.insert_child(tx, row, {
             "target_agent": row["target_agent"], "task_type": "assignment_add",
             "retry_key": str(uuid.uuid5(uuid.NAMESPACE_URL, fingerprint)),
-            "payload": {"text": payload["text"], "original": (data.get("original", "") + "\n" + data["text"]).strip(),
+            "payload": {"text": payload["text"], "original": quotes.joined(data.get("original", ""), data["text"]).strip(),
                         "safe_retry": True, "delegated": True},
         })
         if row["status"] in ("pending", "ready"):
@@ -444,7 +461,16 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
         active = [r for r in opened if r["payload"].get("assignment") and r["target_agent"] in room.members
                   and r["status"] != "sending" and not (r.get("result") or {}).get("sent")]
         ref = str(payload.get("reply_ref") or "")
-        if (recent and recent["status"] == "done" and recent["payload"].get("clarify")
+        settled = None
+        if task_type == "operator_message" and (settled := late_limits.answer(tx, scope, opened, room.members, text, ref)):
+            reply, fresh = settled
+            if fresh:
+                text = said = payload["text"] = fresh
+                line = words(text, target)
+                payload[lookups.FIELD] = True
+            else:
+                payload["direct_reply"] = reply
+        if (not settled and recent and recent["status"] == "done" and recent["payload"].get("clarify")
                 and (not (called or voice) or target == recent["target_agent"]) and "?" not in text
                 and not _ACTION.search(text) and not _CORRECT.search(line)):
             choices = [r for r in active if str(r["id"]) in recent["payload"]["clarify"]]
@@ -455,17 +481,23 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                 target = chosen["target_agent"]
                 text = said = payload["text"] = recent["payload"]["text"]
                 line = words(text, target)
-        helper = _ADD.search(line)
-        add = bool(helper and helper[1] in config.DISCORD_AGENTS)
-        feedback = bool(active and _FEEDBACK.search(line) and not re.search(r"\b(?:search|pull|run|rank|retrieve)\b", line))
+        mine = objectives.own_words(said)
+        add = _adds_helper(line if mine == said else words(mine, target))
+        feedback = bool(active and _FEEDBACK.search(line) and not re.search(r"\b(?:search|pull|run|rank|retrieve)\b", line)
+                        and not objectives.consulted(said, target))
         replay, rerun = bool(_REPLAY.fullmatch(line)), bool(_AGAIN.fullmatch(line))
-        status = not replay and bool(_WINDOW.fullmatch(line) or _STATUS.fullmatch(line) or active and _PROGRESS.search(line))
-        correction = not (feedback or status) and bool(_CORRECT.search(line) or line.endswith(" instead"))
+        status = not replay and bool(_WINDOW.fullmatch(line) or _STATUS.fullmatch(line)
+                                     or active and _PROGRESS.search(_folded(line)))
+        own = line if mine == said else words(mine, target)
+        correction = not (feedback or status) and bool(_CORRECT.search(own) or own.endswith(" instead"))
         question = bool(_QUESTION.search(line) or said.endswith("?") or status)
         goal = objectives.contract(said)
         action = (bool(_ACTION.search(said)) or neighborhood_search(said) or bool(goal["required_data"])) and not (
             _DISCUSS.search(said) or status or feedback or objectives.held(said)
         )
+        # Telling one agent to consult teammates is work for that agent, however the question is worded.
+        consults = len(called) < 2 and not (status or feedback) and bool(objectives.consulted(said, target))
+        action = action or consults
         # A guest keeps the thread they were handed. New work in the channel is still its owner's.
         visiting = bool(recent and recent["target_agent"] not in home)
         if not called and not payload.get("speaker") and recent and (
@@ -490,10 +522,11 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
         selection = _pick_search(picker, line) if picker else None
         if selection:
             payload.update(map_selection=selection, original=picker["payload"]["text"])
+            lookups.stamp(payload, picker["payload"])
             action, correction = True, False
         possible = [r for r in active if r["target_agent"] == target]
         assignment = possible[0] if len(possible) == 1 else _resolve(possible, line, ref)
-        needs_result = not status and bool(_NEEDS_RESULT.fullmatch(line))
+        needs_result = not status and bool(_NEEDS_RESULT.fullmatch(_folded(line)))
         fingerprint = intent(text, target)
 
         def record(row):
@@ -505,12 +538,16 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             assignment = None
             possible = []
             replay = rerun = correction = add = needs_result = status = False
-        if not rerun and not replay:
+        limited = task_type == "operator_message" and not settled and lookups.limits(text)
+        if not rerun and not replay and not settled:
             for row in _unanswered(tx, scope, voice, opened, history, payload.get("practice_id")):
                 if row["target_agent"] != target or fingerprint not in row["payload"].get("intents", []):
                     continue
                 if payload.get("answering"):
                     continue  # The same words, but this time they answer a question we've posted.
+                if limited and row["payload"].get("direct_reply") and any(
+                        r["payload"].get("assignment") and not lookups.off(r["payload"]) for r in active):
+                    continue  # The same limit, for work asked for since.
                 if (assignment and (row["payload"].get("assignment_ref") or add or needs_result)
                         and str(row["thread_id"]) != str(assignment["thread_id"])):
                     continue
@@ -543,8 +580,37 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                                correction=True, resume=True, carry_sources=sorted(keep))
                 if previous["payload"].get("feedback"):
                     payload["feedback"] = list(previous["payload"]["feedback"])
+                lookups.stamp(payload, previous["payload"])
 
-        if task_type == "operator_message" and _CANCEL_TASK.search(line) and not action and not add:
+        # A consultation in progress takes a plain "never mind", and a change of who's asked.
+        earlier = operator_words(assignment["payload"]) if assignment else ""
+        advising = bool(assignment and (objectives.advice_only(earlier) or lookups.off(assignment["payload"])
+                                        and objectives.consulted(earlier)))
+        called_off = advising and not consults and objectives.calls_off(said)
+        if advising and not called_off and not (status or feedback or replay or rerun) and objectives.repicks(said):
+            correction, add = True, False
+        elif (assignment and not called_off and not (status or feedback or replay or rerun)
+              and objectives.consulted(earlier) and objectives.repicks(said) and not _unsafe(tx, assignment)):
+            correction, add = True, False
+        cancels = bool(_CANCEL_TASK.search(own) or called_off)
+        answered = settled[0] if settled and not settled[1] else ""
+        if limited:
+            follows = assignment if (correction or add or needs_result or feedback or rerun) else None
+            late = late_limits.intake(tx, scope, opened, history, room.members, text, ref=ref, called=called,
+                                      follows=follows, cancels=cancels and not add)
+            if late and late["reply"]:
+                answered = late["reply"]
+                if len(late["rows"]) == 1 and not called and not voice and late["rows"][0]["target_agent"] in room.members:
+                    target = late["rows"][0]["target_agent"]
+            elif late and late.get("attached"):
+                # "Actually, make it March and no lookups" still corrects the work it limited, when that's safe.
+                if not (late["more"] and correction and len(own.split()) >= 2 and not _unsafe(tx, assignment)):
+                    answered = late["done"]
+        if answered:
+            correction = add = action = rerun = replay = feedback = status = needs_result = cancels = False
+            payload["direct_reply"] = answered
+            possible, assignment = [], None
+        if task_type == "operator_message" and cancels and not action and not add:
             for row in possible:
                 _cancel(tx, row)
             long_jobs = batch.cancel(tx, agent=target, channel=channel)
@@ -582,7 +648,8 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             else:
                 _cancel(tx, assignment)
                 previous = assignment["payload"]
-                payload["original"] = (previous.get("original", "") + "\n" + _request(previous)).strip()
+                lookups.stamp(payload, previous)
+                payload["original"] = quotes.joined(previous.get("original", ""), _request(previous)).strip()
                 payload["correction"] = True
                 action = True
         elif assignment and (add or needs_result):
@@ -607,10 +674,12 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                 if previous.get("map_selection"):
                     payload.update(original=previous["original"], map_selection=previous["map_selection"])
                 payload["rerun"] = True
+                lookups.stamp(payload, previous)
                 action = True
             else:
                 payload["direct_reply"] = "What should I run again? I need a fresh approval for any charge or write."
-        elif room.kind == "team" and len(called) != 1 and not payload.get("voice") and task_type == "operator_message":
+        elif (room.kind == "team" and len(called) != 1 and not payload.get("voice") and task_type == "operator_message"
+              and not answered):
             if not action and not add and (not recent or _DISCUSS.search(text) or len(called) > 1):
                 task_type = "team_chat"
                 payload["present"] = called or list(room.members)
@@ -623,10 +692,12 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             if (last["status"] == "pending" and last["target_agent"] == target
                     and last["task_type"] == task_type == "operator_message" and not last["payload"].get("resume")
                     and not bus.is_available(last["available_at"]) and not payload.get("direct_reply")
+                    and not last["payload"].get(lookups.HOLD) and not settled
                     and not payload.get("answering")  # An answer is its own turn, and so is a message that isn't part of it.
                     and not (last["payload"].get("answering") and (
                         ref or jobs.sent_before(message_id, last["payload"].get("first_message_id"))))):
                 _join(last["payload"], payload)
+                lookups.stamp(last["payload"], payload)
                 if last["payload"].get("assignment"):
                     last["payload"]["objective"] = objectives.contract(last["payload"]["text"])
                 last["payload"]["intents"].append(fingerprint)
@@ -639,9 +710,11 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                        safe_retry=task_type == "operator_message", origin=source)
         if target not in home:
             payload["guest_of"] = home[0]
+        if task_type == "operator_message":
+            lookups.stamp(payload)
         if owner_work:
             if not continuation and (payload.get("original") or payload["text"] != text):
-                goal = objectives.contract((payload.get("original", "") + "\n" + payload["text"]).strip())
+                goal = objectives.contract(quotes.joined(payload.get("original", ""), payload["text"]).strip())
             payload["objective"] = goal
         if question and not correction and not add and not rerun:
             payload["question"] = True

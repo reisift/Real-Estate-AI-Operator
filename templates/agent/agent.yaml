@@ -9,6 +9,10 @@ job_for_operator: >
   what its installed skills can do today.
 introduction: >
   Example. One or two sentences in its own voice, naming only what it can do today.
+# Who speaks after this employee in "hello world". Optional: anyone unlinked goes last.
+next_teammate: null
+# Training mode practices this employee's own job. Set `practice: seller` to practice seller calls.
+# practice: seller
 model: claude-sonnet-5-5
 # Lane pages always in this employee's prompt, on top of the core. Leave empty until it needs one.
 brain: []

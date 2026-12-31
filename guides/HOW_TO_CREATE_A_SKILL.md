@@ -111,6 +111,10 @@ _ADAPTERS = {..., "my-skill": _my_skill}
 
 The schema is the contract. The manifest reads its inputs from it, and a schedule can only pass inputs it names. A tool that writes takes `commit` (and `confirm` for deletes) in its schema; the runtime holds both until the operator approves. Paid property detail goes through `Account.detail_budget(agent.detail_opens_per_pull)`, which is already this employee's ceiling for this skill.
 
+Once it's installed, the operator can run it by asking that employee directly. Teammates **can't** run it with `delegate` yet.
+
+To allow delegation, someone reviews one function in the skill's `scripts/` folder and confirms it only reads. Then add an entry for it in `app/delegable.py`: the script, the function, the fingerprint of the reviewed `scripts/` folder, and every input it accepts with a safe default. Use `fixed` for any flag that must stay one way. Delegated runs call that function directly, skip the adapter, refuse any other input, and can't change the account or spend. Nothing in `SKILL.md`, `config.json` or the adapter can grant this. Editing the scripts closes the entry until it's reviewed again.
+
 Extras a tool result can carry (see `_lead_kpi_qa`):
 
 - `_attach_text`: posted **verbatim** under the agent's reply (dashboards, tables).

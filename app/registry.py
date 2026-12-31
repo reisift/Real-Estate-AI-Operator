@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import re
+import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -32,6 +35,8 @@ class Agent:
     # False when `assignments:` in agent.yaml isn't a mapping: nobody can tell what was meant, so
     # every skill stays off until it's fixed.
     assignments_valid: bool = True
+    # What training mode practices: "seller" (the sales conversation pages) or "" (this agent's own job).
+    practice: str = ""
 
     def assignment(self, skill: str) -> dict:
         if not self.assignments_valid:
@@ -155,6 +160,7 @@ def _load_one(folder: Path) -> Agent | None:
         playbooks=[str(name) for name in data.get("playbooks") or []],
         assignments=_assignments(data["name"], data.get("assignments")),
         assignments_valid=data.get("assignments") is None or isinstance(data["assignments"], dict),
+        practice=str(data.get("practice") or "").strip().lower(),
     )
 
 
@@ -178,3 +184,161 @@ def load_agents() -> dict[str, Agent]:
                 agents[a.name] = a
     return agents
 
+
+PRACTICES = ("", "seller")
+
+
+# ── Who's on the team, and what people call them ──────────────────────────────
+# Every name the core matches or prints comes from agents/*/agent.yaml through here.
+
+_FRESH_SECONDS = 2.0
+_roster: dict = {}
+
+
+def roster() -> dict[str, Agent]:
+    """load_agents(), kept for a moment so matching names on every message doesn't reread the folder."""
+    where = (str(config.REPO_ROOT / config.AGENTS_DIR), load_agents)
+    now = time.monotonic()
+    if _roster.get("where") != where or now - _roster.get("at", 0) > _FRESH_SECONDS:
+        try:
+            agents = load_agents()
+        except (OSError, KeyError, TypeError, AttributeError, yaml.YAMLError):
+            agents = {}  # An unreadable file is reported where agents are loaded to run.
+        _roster.update(where=where, at=now, agents=agents)
+    return _roster["agents"]
+
+
+def forget() -> None:
+    """Drop the kept roster, so the next name lookup reads the folder again."""
+    _roster.clear()
+
+
+def in_words(members=None) -> dict[str, str]:
+    """names() keyed the way spoken() writes them."""
+    out: dict[str, str] = {}
+    for alias, name in names(members).items():
+        if key := spoken(alias):
+            out.setdefault(key, name)
+    return dict(sorted(out.items(), key=lambda item: (-len(item[0]), item[0])))
+
+
+def team() -> dict[str, str]:
+    """names(), plus any agent folder known when the process started."""
+    known = names()
+    extra = {f.casefold(): f for f in config.DISCORD_AGENTS if f.casefold() not in known}
+    return {**known, **extra} if extra else known
+
+
+def fold(words: list[str], tokenize, known: dict[str, str] | None = None) -> list[str]:
+    """The same words with each agent's name, however many words long, replaced by its id."""
+    table = {}
+    for alias, name in (names() if known is None else known).items():
+        if key := tuple(tokenize(alias)):
+            table.setdefault(key, name)
+    longest = max(map(len, table), default=0)
+    out, i = [], 0
+    while i < len(words):
+        for size in range(min(longest, len(words) - i), 0, -1):
+            if name := table.get(tuple(words[i:i + size])):
+                out.append(name)
+                i += size
+                break
+        else:
+            out.append(words[i])
+            i += 1
+    return out
+
+
+def label(name: str) -> str:
+    """What to call this agent in front of the operator."""
+    agent = roster().get(name)
+    return agent.label if agent else str(name or "").title()
+
+
+_remembered: dict[str, str] = {}
+
+
+def remembered() -> dict[str, str]:
+    """names() as last remembered, without touching the disk. For the voice path, which can't wait on it."""
+    return _remembered
+
+
+def remember() -> None:
+    _remembered.clear()
+    _remembered.update(names())
+
+
+def spoken(text: str) -> str:
+    """Lowercase words only: how a name looks once punctuation is gone."""
+    return " ".join(re.findall(r"[^\W_]+", str(text or "").casefold()))
+
+
+def aliases(agent: Agent | str) -> set[str]:
+    """Every way the operator may write this agent's name."""
+    if isinstance(agent, str):
+        found = roster().get(agent)
+        if found is None:
+            return {agent.casefold()} - {""}
+        agent = found
+    names = {" ".join(str(n or "").casefold().replace("’", "'").split()) for n in (agent.name, agent.display_name)}
+    names |= {n.replace("-", " ").replace("_", " ") for n in names}
+    return names - {""}
+
+
+def names(members=None) -> dict[str, str]:
+    """Alias -> agent name, longest alias first. An agent's own id always wins over another's display name."""
+    team = roster()
+    chosen = list(team) if members is None else list(members)
+    out: dict[str, str] = {}
+    for name in chosen:
+        for alias in aliases(team.get(name, name)):
+            out.setdefault(alias, name)
+    for name in chosen:
+        out[name.casefold()] = name
+    return dict(sorted(out.items(), key=lambda item: (-len(item[0]), item[0])))
+
+
+def resolve(said: str, members=None) -> str:
+    """The agent this whole string names, or ''."""
+    key = " ".join(str(said or "").strip().lstrip("@").casefold().replace("’", "'").split())
+    return names(members).get(key, "")
+
+
+@lru_cache(maxsize=256)
+def _pattern(keys: tuple[str, ...]) -> str:
+    if not keys:
+        return r"(?!)"  # nobody on the team matches nothing
+    return "(?:" + "|".join(r"\s+".join(map(re.escape, k.split())) for k in keys) + ")"
+
+
+def pattern(members=None) -> str:
+    r"""A regex for any of these agents' names. Use it between (?<!\w) and (?!\w)."""
+    return _pattern(tuple(names(members)))
+
+
+def mentioned(text: str, members=None) -> list[str]:
+    """Agents named anywhere in the text, in the order they appear."""
+    known = names(members)
+    found = re.finditer(rf"(?<![\w-]){_pattern(tuple(known))}(?![\w-])", str(text or "").replace("’", "'"), re.I)
+    return list(dict.fromkeys(known[k] for m in found if (k := " ".join(m[0].casefold().split())) in known))
+
+
+def in_order(members=None, first: str = "") -> list[str]:
+    """Every member once, following each agent's next_teammate. Linked runs go first, starting with
+    `first` when it's on the team; anyone nobody links to comes after them."""
+    team = roster()
+    chosen = list(dict.fromkeys(team if members is None else members))
+    after = {n: team[n].next_teammate for n in chosen if n in team and team[n].next_teammate in chosen
+             and team[n].next_teammate != n}
+    pointed = set(after.values())
+    starts = [n for n in chosen if n in after and n not in pointed]
+    starts += [n for n in chosen if n in after]  # a loop has no start of its own
+    starts += chosen
+    if first in chosen:
+        starts.insert(0, first)
+    out: list[str] = []
+    for name in starts:
+        while name and name not in out:
+            out.append(name)
+            name = after.get(name)
+    return out
