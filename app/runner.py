@@ -1536,7 +1536,7 @@ _WHEN_A_SKILL = (
 _BOARD_NOTE_TOOLS = frozenset({"real_estate_comping", "rehab_estimator"})
 _NO_USAGE = re.compile(
     r"\b(?:no|not|don['’]?t|never|without|avoid)\b[^.!?;\n]{0,48}"
-    r"\b(?:spend\w*|charg\w*|credits?|usage|paid|open\w* (?:the )?details?)\b"
+    r"\b(?:spend\w*|charg\w*|credits?|usage|paid|open\w* (?:the )?details?|" + usage.BILLED_US + r")\b"
     r"|\bfree (?:searches?|lookups?|reads?) only\b",
     re.I,
 )

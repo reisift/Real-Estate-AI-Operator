@@ -158,9 +158,12 @@ class UsagePolicy(unittest.TestCase):
 
     def test_the_refusal_wording_is_recognized(self):
         for text in ("Do not spend credits", "don't use any property usage", "free data only",
-                     "without opening paid details", "no paid opens please", "never charge us"):
+                     "without opening paid details", "no paid opens please", "never charge us",
+                     "don't bill me", "do not bill us for this", "without billing me", "No billing for this request",
+                     "Don't bill us", "Don't bill me for any requests from now on"):
             self.assertTrue(usage.refuses(text), text)
-        for text in ("spend the usage, that's fine", "how many credits do I have", "show my price book"):
+        for text in ("spend the usage, that's fine", "how many credits do I have", "show my price book",
+                     "The seller's utility bill is high", "Don't bill the seller", "the bill of sale is signed"):
             self.assertFalse(usage.refuses(text), text)
 
 

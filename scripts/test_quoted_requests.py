@@ -491,7 +491,9 @@ class QuotedRequests(unittest.TestCase):
             # About one job, about something else, or only for now.
             *((text, set()) for text in ("Don't post it.", "Don't spend credits on the buyer search.", "Don't use credits to find buyers.", "Don't spend credits on 12 Oak St.", "Don't post the PDF.",
                                          "Don't tag Diggs.", "Don't add him to the board.", "Pull the quitclaim deed.", "Don't worry about credits.", "Don't spend too much time on it", "Don't post on Facebook", "Don't charge the seller.",
+                                         "Don't bill the seller.", "The seller's utility bill is high.",
                                          "Don't spend credits for now.", "Underwrite 12 Oak St. Don't spend credits.", "My rehab budget is zero.")),
+            ("Don't bill me.", {"spend"}), ("No billing.", {"spend"}),
         ):
             with self.subTest(text):
                 self.assertEqual(asks.changes(text, requests)[0], rules)
@@ -606,6 +608,11 @@ class FromTheRoom(unittest.TestCase):
             ("Underwrite 12 Oak St", [(True, True)]), ("Underwrite 12 Oak St without posting it.", [(True, False)]), ("Underwrite 12 Oak St but ask me before you post it.", [(True, False)]),
             ("Underwrite 12 Oak St but ask me before spending anything.", []), ("Wait for my approval before you underwrite 12 Oak St.", []),
             ("Underwrite 12 Oak St but only if it's free.", []), ("Don't underwrite 12 Oak St.", []), ("> Underwrite 12 Oak St", []),
+            ("Underwrite 12 Oak St, don't bill me.", []), ("Underwrite 12 Oak St without billing me.", []),
+            ("Underwrite 12 Oak St. No billing for this request.", []), ("Underwrite 12 Oak St. Don't bill us.", []),
+            ("Underwrite 12 Oak St, ask before billing me.", []),
+            ("The seller's utility bill is high. Underwrite 12 Oak St.", [(True, True)]),
+            ("Underwrite 12 Oak St, but keep it in chat.", [(True, False)]),
         ):
             with self.subTest(text):
                 bus._mem_tasks.clear()
@@ -893,6 +900,23 @@ class FromTheRoom(unittest.TestCase):
             self.assertEqual((passed["account"], usage.policy(passed)["refused"]), (sent, False))
             account["DATASIFT_API_KEY"] = "synthetic-account-b"
             self.assertEqual(usage.policy(passed), {"refused": True, "cap": 0, "reason": usage.MOVED})
+
+    def test_a_billing_refusal_holds_later_turns_and_handoffs(self):
+        self.chat("Don't bill me for any requests from now on.")
+        self.assertEqual(self.ask(self.OAK), [])
+        self.fresh()
+        self.chat(self.OAK + ", don't bill me.")
+        self.assertEqual(self.ask(self.OAK), [(True, True)], "a refusal on one request is not a standing rule")
+        self.fresh()
+        self.complete.side_effect = [shared.response(shared.use("hand_off", teammate="roma", request="Underwrite 12 Oak St")), shared.response("Roma has it.")]
+        self.send("Have Roma underwrite 12 Oak St, don't bill me", room=Room("agent", "atlas", ("atlas",)))
+        self.handle("atlas")
+        self.deliver()
+        passed, = [r["payload"] for r in bus._mem_tasks if r["target_agent"] == "roma"]
+        self.assertTrue(usage.policy(passed)["refused"])
+        self.complete.side_effect = [shared.response(shared.use("underwrite", address="12 Oak St", spend_usage=True, post=True)), *(shared.response("Okay.") for _ in range(4))]
+        self.handle("roma")
+        self.assertFalse([(a.get("spend_usage"), a.get("post")) for name, a in self.ran if name == "underwrite"])
 
     def test_the_same_message_twice_runs_once(self):
         self.assertEqual(self.ask("Underwrite 12 Oak St", uid="same"), [(True, True)])

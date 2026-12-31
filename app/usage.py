@@ -19,11 +19,18 @@ if _CLIENTS not in sys.path:
 from datasift_account import Account  # noqa: E402
 from throttle import account_id  # noqa: E402
 
+# Paying us for this work: "don't bill me", "no billing", "without billing us". A seller's utility bill,
+# a bill of sale, or "don't bill the seller" is not a refusal to spend on our lookup.
+BILLED_US = (
+    r"(?:bill(?:ing|ed)?\s+(?:me|us)\b|(?:no|zero)\s+billing\b"
+    r"|bill(?:ing)?\s+for (?:this|the)(?:\s+(?:request|job|run|lookup))?)"
+)
 REFUSE = re.compile(
     r"\b(?:don't|dont|do not|no|without|never|avoid|zero)\b[^.!?;]{0,40}"
-    r"\b(?:spend\w*|usage|credits?|paid|charg\w*|cost(?:s|ing)? (?:me|us|anything))\b"
+    r"\b(?:spend\w*|usage|credits?|paid|charg\w*|cost(?:s|ing)? (?:me|us|anything)|" + BILLED_US + r")\b"
     r"|\b(?:without|don't|dont|do not|never|avoid) open(?:ing)? (?:any |a |the )?(?:paid |property |siftmap )*details?\b"
     r"|\bspend(?:ing)? (?:nothing|zero|none|\$?0\b)"
+    r"|\b(?:no|without|never|avoid) billing\b"
     r"|\bfree (?:records?|opens?|reads?|data) only\b|\bonly (?:use )?free (?:data|reads?|records?)\b",
     re.I,
 )

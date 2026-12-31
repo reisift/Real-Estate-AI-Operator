@@ -44,8 +44,9 @@ _DOES_IT = re.compile(r"(?:underwrite|find|analyze) (?:me )?(?:it|this|that|thes
 _FILED = r"(?:post(?:s|ed|ing)?|publish\w*|tag|upload\w*|pdf|board|record|writ\w*|save)"
 _WRITE = (r"(?:post(?:s|ed|ing)?|publish\w*|upload\w*|shar(?:e|ed|ing)|send|sent|sending|tag(?:s|ged|ging)?|pdfs?|board|records?"
           r"|writ\w*|sav(?:e|ed|ing)|notes?|attach\w*)")
-_PAID = r"(?:spend\w*|usage|credits?|paid|charg\w*)"
-_SPEND = r"(?:spend(?:s|ing)?(?! \$?\d)|usage|credits|paid (?:opens?|pulls?|reads?|data|details?|usage|anything))"
+_PAID = r"(?:spend\w*|usage|credits?|paid|charg\w*|" + usage.BILLED_US + r")"
+_SPEND = (r"(?:spend(?:s|ing)?(?! \$?\d)|usage|credits|paid (?:opens?|pulls?|reads?|data|details?|usage|anything)|"
+          + usage.BILLED_US + r")")
 _ROOM = r"(?:in|to|on|within) (?:(?:the|this|our|my) )?(?:chat|channel|thread|room|conversation|discord|slack|dms?)"
 _HERE = (rf"(?:{_ROOM}|(?:right )?here|between (?:us|you and me)|to (?:ourselves|yourself|us|me)|(?:in )?private|in-?house"
          r"|confidential|internal|secret|quiet)\b")
@@ -248,7 +249,8 @@ _HOUSE_MONEY = re.compile(
 # A limit said in words that can only be about spending or posting, so it needs no "any" or "from now on".
 _LIMITS_SPEND = re.compile(
     r"\b(?:spend(?:ing)?|us(?:e|ing)|burn(?:ing)?|touch(?:ing)?|charg(?:e|ing)|pay(?:ing)?|buy(?:ing)?)\b[^.!?;,]{0,20}\b(?:credits?|usage|money|paid)\b"
-    r"|\bspend(?:ing)?\b(?!(?: \w+){0,4} (?:time|long|hours?|days?|minutes?|energy)\b)|\bno (?:more |paid |property )*(?:credits?|usage|charges?|opens|pulls|data)\b")
+    r"|\bspend(?:ing)?\b(?!(?: \w+){0,4} (?:time|long|hours?|days?|minutes?|energy)\b)|\bno (?:more |paid |property )*(?:credits?|usage|charges?|opens|pulls|data)\b"
+    r"|\b" + usage.BILLED_US + r"\b")
 _LIMITS_POST = re.compile(r"\b(?:post|publish|upload|writ|sav|send|add|log)\w*(?: (?:anything|things|stuff|notes?|tags?|files?|results|reports))? (?:to|in|into|on) (?:the |my |our )?(?:datasift|sift|crm|records?|boards?|message boards?)\b")
 _ONE_THING = re.compile(  # "on the buyer search", "to find buyers", "the PDF": about one piece of work, not a rule.
     r"\b(?:for|on|to|with|about|at|from) (?!(?:(?:the|my|our|any) )?(?:datasift|sift|crm|siftmap|account|boards?|records?|property (?:usage|details?)|usage|credits?|data|properties|message boards?|spend|post|use|me|us|now)\b)\w"
