@@ -1,23 +1,31 @@
-# SiftSMS
+# SiftSMS · isolated simulation
 
-SiftSMS carries approved texts to the provider and returns delivery events and replies. Atlas supplies market criteria, Quinn uses the existing Records preset skill, and Reed follows the message structure in his assigned skill. See the [bulk SMS playbook](../../../playbooks/bulk-sms.md).
+Track a reviewed text batch from preview to replies. The dashboard uses simulated contacts and sends no texts.
 
-Build path: [`guides/HOW_TO_CREATE_AN_APP.md`](../../../guides/HOW_TO_CREATE_AN_APP.md). This app still needs `API.md` and `clients/siftsms.py`. Copy that client into the employee repo `clients/` folder before Reed can call it. Prefer moving this app to its own project folder and adding that folder to the workspace.
+[How SiftSMS fits into SiftOS (AI Operator)](SIFTOS.md) covers the workflow, responsibilities and a first test.
 
-It is its own Fly app and its own Supabase project, the same shape as SiftFTM. That is not how this folder runs today. The agent keeps a SQLite file at `output/sms_agent` and a smrtPhone session file on the machine that starts it. Vendor hosts (`phone.smrt.studio`, `api.smartercontact.com`, `apiv2.reisift.io`) are already remote. The app's own address is not.
+Run from this folder with Python 3.14 in a fresh virtual environment and Node 22 or newer. Use synthetic records only. Nothing is sent. The optional preset browser is read-only. It cannot enroll records, update the CRM, schedule a follow-up or call another app. The agent's playbook supplies the selected audience and finished content.
 
-Two jobs:
+```powershell
+python -m pip install -r requirements.txt
+npm ci
+npm run build
+python -m unittest test_api -v
+$env:SIFTSMS_ACCOUNT = 'demo'
+$env:SIFTSMS_API_KEY = python -c "import secrets; print(secrets.token_hex(32))"
+$env:SIFTSMS_REVIEW_KEY = python -c "import secrets; print(secrets.token_hex(32))"
+$env:SIFTSMS_DASHBOARD_PASSWORD = python -c "import secrets; print(secrets.token_hex(32))"
+python -m uvicorn api:app --port 8790 --workers 1
+```
 
-| Job | Who sends | Where the code is |
-|---|---|---|
-| Bulk campaign | Smarter Contact. The catalog loader contains campaign creation and start calls. Verify support for the connected account before relying on them. Keep the manual launch path available. Report provider acceptance and actual delivery separately. | `sms_agent/sc_load.py`, `smarter_contact_*.py`, `smarter-contact-setup.md` |
-| One text | Twilio first. smrtPhone is optional, and that path is already here (`SMS_AGENT_TRANSPORT`: api, session, or auto). Twilio is not wired in this folder. | `sms_agent/` for the thread, reply, and gates. `mms_sender.py` is the smrtPhone picture send. |
+Open [the campaign dashboard](http://127.0.0.1:8790/) as **operator**. Use the separate dashboard password you generated. To copy it on Windows, run `$env:SIFTSMS_DASHBOARD_PASSWORD | Set-Clipboard` in the same shell before starting the server. Keep the API key and reviewer key private.
 
-A finished text is posted on the DataSift record's message board. `sms_agent/crm.py` `post_note` does that. `smarter_contact_land.py` posts the land deal card the same way.
+On the demo account, select **Open example batch** to create a single synthetic Knoxville preview. Reopening it returns the same batch. Expand a preset to inspect recipients and messages. Search by preset, batch ID or sender. The dashboard refreshes every five seconds. Counts show each contact's current state, so a reply replaces the prior delivery status. Settings shows the account and service configuration. No dashboard action approves a send.
 
-These stay outside this folder. They call the app. They are not the app.
+Open [interactive documentation](http://127.0.0.1:8790/docs) or [the contract](API.md). Set environment variables directly. The sample file lists names only. Use a different pair of keys per install. Keep the review key out of agents, prompts and logs.
 
-- `src/agents/autopilot/textlane.py` stages a batch for Smarter Contact. It never sends.
-- The dialer is SiftPhone. SiftSMS does not ship one.
+One process, one demo account. State disappears on restart. No provider, durable outbox, real approval verification or authenticated webhook exists yet. Do not deploy this simulation for customer traffic. Previous scripts are historical references under [the archive](../../archive/pre-api/README.md).
 
-Run a script from the SiftStack folder, for example `python apps/SiftSMS/smarter_contact_templates.py --check`.
+## Preview a saved filter
+
+Choose **Browse saved presets**, select the folder and preset, then **Preview records**. The default sample is offline. [Connection settings](API.md#saved-record-filters) enable optional read-only DataSift previews. Records stay separate from jobs until Operator prepares and authorizes a selection.

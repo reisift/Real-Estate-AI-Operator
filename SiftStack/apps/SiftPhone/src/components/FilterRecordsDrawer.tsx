@@ -10,7 +10,6 @@ type Props = {
 export function FilterRecordsDrawer({ open, onClose }: Props) {
   const {
     session,
-    presets,
     loadPresets,
     activePresetId,
     loadProperties,
@@ -22,15 +21,35 @@ export function FilterRecordsDrawer({ open, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
+  const [presets, setPage] = useState<FilterPreset[]>([]);
+  const [history, setHistory] = useState<number[]>([]);
+  const [more, setMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const offset = history[history.length - 1] ?? 0;
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) { setHistory([]); return; }
     setDraftId(activePresetId);
+    setCollapsed({});
+  }, [open, activePresetId, loadPresets]);
+
+  useEffect(() => {
+    if (!open || (!session?.siftConnected && !session?.demoMode)) return;
+    let disposed = false;
     setError(null);
-    if (!session?.siftConnected && !session?.demoMode) return;
-    void loadPresets().catch((err) => {
-      setError(err instanceof Error ? err.message : "Failed to load presets");
-    });
-  }, [open, activePresetId, session?.siftConnected, session?.demoMode, session?.siftUser?.uuid, loadPresets]);
+    setLoading(true);
+    setPage([]);
+    setMore(false);
+    void loadPresets(offset, session.demoMode ? 5 : 25).then(page => {
+      if (!disposed) {
+        setPage(page.results);
+        setMore(page.more);
+      }
+    }).catch((err) => {
+      if (!disposed) setError(err instanceof Error ? err.message : "Failed to load presets");
+    }).finally(() => { if (!disposed) setLoading(false); });
+    return () => { disposed = true; };
+  }, [open, offset, session?.siftConnected, session?.demoMode, loadPresets]);
 
   const folders = useMemo(() => groupByFolder(presets), [presets]);
 
@@ -76,6 +95,13 @@ export function FilterRecordsDrawer({ open, onClose }: Props) {
         </header>
 
         <div className="filter-drawer-body">
+          <div className="preset-pager">
+            <button type="button" className="btn btn-secondary" disabled={loading || !history.length}
+              onClick={() => {setDraftId(null); setHistory(history.slice(0, -1));}}>Previous presets</button>
+            <span aria-live="polite">{loading ? "Loading…" : presets.length ? (offset+1) + "–" + (offset+presets.length) : "No results"}</span>
+            <button type="button" className="btn btn-secondary" disabled={loading || !more}
+              onClick={() => {setDraftId(null); setHistory([...history, offset + presets.length]);}}>Next presets</button>
+          </div>
           {error || propertiesError ? (
             <p className="banner error" role="alert">
               {error || propertiesError}
@@ -84,7 +110,7 @@ export function FilterRecordsDrawer({ open, onClose }: Props) {
 
           {!session?.siftConnected && !session?.demoMode ? (
             <p className="muted">Connect DataSift to load filter presets.</p>
-          ) : folders.length === 0 ? (
+          ) : loading || error ? null : folders.length === 0 ? (
             <p className="muted">No filter presets found for this account.</p>
           ) : (
             folders.map((folder) => {
@@ -140,7 +166,7 @@ export function FilterRecordsDrawer({ open, onClose }: Props) {
           <button
             type="button"
             className="btn btn-primary filter-apply"
-            disabled={!draftId || applying}
+            disabled={!draftId || applying || loading || !presets.some(p => p.uuid === draftId)}
             onClick={() => void apply()}
           >
             <span>{applying ? "Applying…" : "Apply Filters"}</span>

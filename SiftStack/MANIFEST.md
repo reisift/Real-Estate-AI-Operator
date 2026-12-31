@@ -40,9 +40,9 @@ Build a new app with `guides/HOW_TO_CREATE_AN_APP.md`. Each app ships `API.md` a
 | App | What it is |
 |---|---|
 | `apps/SiftFTM` | SiftFTM. The first-to-market app: the page of runs, its own Supabase project, its own Fly app. County scripts stay in `src/`. Follow `SETUP.md` |
-| `apps/SiftDeep` | SiftDeep. One address at a time, already in DataSift. County file, obituary, person, relatives. The breakdown goes on the record's message board. Own Supabase project for the queue, own Fly app for the page. Follow `SETUP.md` |
-| `apps/SiftSMS` | SiftSMS. Bulk campaigns through Smarter Contact, and one text through Twilio with smrtPhone optional. A person approves every send. Own Fly app and own Supabase project. The folder still runs on a local SQLite file. Follow `START_HERE.md` |
-| `apps/SiftEmail` | SiftEmail. Cold email campaigns through Instantly. One-off email stays Gmail. Still needs `API.md` and a client. Follow `START_HERE.md` |
+| `apps/SiftDeep` | FastAPI dashboard and job queue. Research adapters pending. Results return to Operator. See `START_HERE.md` |
+| `apps/SiftSMS` | FastAPI SMS simulation only. No live sends. See `START_HERE.md` |
+| `apps/SiftEmail` | FastAPI email simulation only. No list building or live sends. See `START_HERE.md` |
 | `apps/SiftPhone` | SiftPhone. After `START_HERE.md`, the AI creates the Supabase project, builds the database, then the Fly app. Follow `SETUP.md`. Click-to-call is Settings, Chrome |
 
 ## Where the files sit
@@ -66,7 +66,7 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 | `closer-coach` | `skills/sales` | Roma | skill | Grades closing calls. SiftPhone does not record calls yet |
 | `contractor-call-sheet` | `skills/sales` | Roma | skill | One-page call sheet from a vendor directory |
 | `buyer-prospector` | `skills/research` | Diggs | skill | Buyer list for a county. The nationwide CSV was left out |
-| `deep-prospecting` | `skills/research` | Diggs | skill | Heir research. SmartSkip, obituary pass, Tracerfy, Trestle. The queue and the writeback are `apps/SiftDeep` |
+| `deep-prospecting` | `skills/research` | Diggs | skill | Heir research. SmartSkip, obituary pass, Tracerfy, Trestle. The independent queue is `apps/SiftDeep`. Operator owns writeback |
 | `probate-property-finder` | `skills/research` | Diggs | skill | Parcel for a named decedent. A browser step waits on the scraper app |
 | `estates-heirs-chain` | `skills/research` | Diggs | chain | Deceased owner through property, heirs, and contacts |
 | `phone-validator` | `skills/research` | Diggs | skill | Trestle phone scores, then DataSift phone tags |
@@ -81,11 +81,11 @@ The rest of the catalog, still in the old folders. Start from the playbook and t
 
 | App | Status | What a student does |
 |---|---|---|
-| `apps/SiftSMS` | Own Fly app, not set up | SiftSMS. Finish `START_HERE.md`. Bulk is Smarter Contact. One text is Twilio, smrtPhone optional. The breakdown posts on the record's message board. Supabase is not built yet |
-| `apps/SiftEmail` | Not cleaned up | SiftEmail. Cold email through Instantly. Needs `API.md` and a client, then DataSift writeback. One-off email stays Gmail |
+| `apps/SiftSMS` | Standalone | FastAPI SMS simulation only. No live sends. See `START_HERE.md` |
+| `apps/SiftEmail` | Standalone | FastAPI email simulation only. No list building or live sends. See `START_HERE.md` |
 | `apps/SiftPhone` | Own repo | Finish `START_HERE.md`, then ask the AI to set it up. Supabase project, then the database, then the Fly app. DataSift key and Twilio key in Connections. Call-coaching skills still wait on recordings |
 | `apps/SiftFTM` | Own Fly app | SiftFTM. Finish `START_HERE.md`, then ask the AI to set it up. Supabase project, then the database, then the page, then the Fly app. The county pull posts each run to that page |
-| `apps/SiftDeep` | Own Fly app | SiftDeep. Follow `SETUP.md`. Supabase holds the queue (`supabase/siftdeep.sql`). Fly holds the page. The worker runs on the machine that can open the county site |
+| `apps/SiftDeep` | Standalone | FastAPI dashboard and job queue. Research adapters pending. Results return to Operator. See `START_HERE.md` |
 
 ## Keys
 

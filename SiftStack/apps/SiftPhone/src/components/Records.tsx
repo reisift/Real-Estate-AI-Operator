@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   mailingAddress,
   ownerName,
@@ -64,16 +64,10 @@ export function Records() {
     loadProperties,
     setPropertiesPageSize,
     openSoftphone,
-    loadPresets,
   } = useStore();
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
-
-  useEffect(() => {
-    if (!session?.siftConnected && !session?.demoMode) return;
-    void loadPresets().catch(() => undefined);
-  }, [session?.siftConnected, session?.demoMode, session?.siftUser?.uuid, loadPresets]);
 
   const activePreset = presets.find((p) => p.uuid === activePresetId);
   const presetLabel = activePreset?.title || activePreset?.name || "Filter";

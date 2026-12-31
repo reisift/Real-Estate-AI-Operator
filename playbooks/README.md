@@ -1,5 +1,7 @@
 # Playbooks (AI Operator)
 
+For a customer using several strategies, see the [business setup worksheet](../templates/business-playbook.md). It is an unassigned planning template. Operator chains playbooks using verified results. Apps never invoke one another.
+
 A **playbook** is a workflow an agent runs by calling skills (and optional apps) in order. The schedule lives on the agent. Skills do the work; the playbook decides which ones and what gets posted to the record.
 
 | Playbook | Owner | What it chains |

@@ -408,6 +408,29 @@ function userLabel(user: UserOption): string {
   return `${user.name} · named on a preset`;
 }
 
+function TaskPresets({ options, value, change }: {
+  options: {id: string; label: string}[];
+  value: string;
+  change: (value: string) => void;
+}) {
+  const [page, setPage] = useState(() => Math.max(0, Math.floor(options.findIndex(o => o.id === value) / 25)));
+  const start = Math.min(page, Math.floor((options.length - 1) / 25)) * 25;
+  const rows = options.slice(start, start + 25);
+  return <>
+    <select aria-label="Task preset" value={value} onChange={event => change(event.target.value)}>
+      <option value="">Choose</option>
+      {value && !rows.some(o => o.id === value) &&
+        <option value={value}>{options.find(o => o.id === value)?.label || "Unavailable preset"} (selected)</option>}
+      {rows.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}
+    </select>
+    {options.length > 25 && <div style={{display:"flex", flexWrap:"wrap", gap:8, alignItems:"center"}}>
+      <button type="button" disabled={!start} onClick={() => setPage(start / 25 - 1)}>Previous presets</button>
+      <span>{start+1}–{start+rows.length} of {options.length}</span>
+      <button type="button" disabled={start+25 >= options.length} onClick={() => setPage(start / 25 + 1)}>Next presets</button>
+    </div>}
+  </>;
+}
+
 function AccountPairs() {
   const [account, setAccount] = useState<AccountOptions | null>(null);
   const [whens, setWhens] = useState<WhenOption[]>([]);
@@ -527,7 +550,9 @@ function AccountPairs() {
                   </select>
                 </td>
                 <td>
-                  {options.length ? (
+                  {options.length && action?.pick === "preset" ? (
+                    <TaskPresets options={options} value={rule.value} change={value => patch(rule.id, {value})} />
+                  ) : options.length ? (
                     <select value={rule.value} onChange={(event) => patch(rule.id, { value: event.target.value })}>
                       <option value="">Choose</option>
                       {options.map((row) => (
@@ -717,7 +742,7 @@ function Runs() {
 export default function App() {
   const settings = window.location.pathname === "/settings";
   return (
-    <Shell title={settings ? "Settings" : "Runs"} active={settings ? "settings" : "runs"}>
+    <Shell title={settings ? "Settings" : "Runs"} primary="Runs" settings={settings}>
       {settings ? <Settings /> : <Runs />}
     </Shell>
   );

@@ -1222,9 +1222,15 @@ app.get("/api/sift/user", async (req, res) => {
 app.get("/api/sift/presets", async (req, res) => {
   const session = requireSession(req, res);
   if (!session) return;
+  const offset = Number(req.query.offset ?? 0);
+  const limit = Number(req.query.limit ?? 25);
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 25) {
+    res.status(400).json({error: "Invalid preset page."});
+    return;
+  }
   if (session.creds.demoMode) {
     res.json({
-      count: 9,
+      count: 9, more: offset + limit < 9,
       source: "demo",
       results: [
         {
@@ -1290,7 +1296,7 @@ app.get("/api/sift/presets", async (req, res) => {
           folderTitle: "List membership",
           count: 65,
         },
-      ],
+      ].slice(offset, offset + limit),
     });
     return;
   }
@@ -1299,8 +1305,9 @@ app.get("/api/sift/presets", async (req, res) => {
     return;
   }
   try {
-    res.json(await listPresetsForSoftPhone(session.creds.datasiftApiKey));
+    res.json(await listPresetsForSoftPhone(session.creds.datasiftApiKey, offset, limit));
   } catch (err) {
+    if (err instanceof SiftError && err.status === 429) res.set("Retry-After", String(err.retryAfter));
     sendSiftError(res, err);
   }
 });

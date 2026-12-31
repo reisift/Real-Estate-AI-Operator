@@ -13,5 +13,5 @@ The page is [`SETUP.md`](../SETUP.md). These are the pull rules the county machi
 | [`../../../../guides/COUNTY_EDGE_CASES.md`](../../../../guides/COUNTY_EDGE_CASES.md) | Traps to cover while building the pull, for any county |
 | [`../states/keep.py`](../states/keep.py) | Deletes downloads. `<county>_county.md` and `<county>_fields.md` stay |
 | [`../../../../guides/DIGGS_FTM_UPLOAD.md`](../../../../guides/DIGGS_FTM_UPLOAD.md) | Spreadsheet upload. Not this county pull |
-| [`../county-playbook.md`](../county-playbook.md) | The nationwide office sheet |
+| [Add a county](../ADD_COUNTY.md) | Verify current county sources and test a new list offline |
 | [`../county-data.md`](../county-data.md) | How a portal hides the real endpoint |

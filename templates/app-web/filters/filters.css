@@ -1,0 +1,11 @@
+.record-filters { margin: 0 0 18px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-soft); font-size: 14px; }
+.filter-bar, .filter-record { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 10px; }
+.filter-bar span, .record-filters p, .filter-record code { font-size: 12px; color: var(--text-secondary); }
+.record-filters p { margin: 12px 0; }
+.record-filters [role=alert] { color: var(--danger); }
+.filter-record { border-top: 1px solid var(--line); padding: 9px 0; overflow-wrap: anywhere; }
+.record-filters .filter-bar button, .record-filters .filter-bar select { max-width: 100%; height: 34px; border: 1px solid var(--input-border); border-radius: 5px; background: white; font-size: 13px; padding: 0 10px; color: var(--blue-hover); font-weight: 600; }
+.record-filters .filter-bar select { flex: 1; min-width: min(200px,100%); color: var(--text); }
+.record-filters .filter-bar button:disabled { opacity: .55; cursor: default; }
+.filter-bar button:hover:enabled { background: var(--blue-subtle); }
+.filter-record code { overflow-wrap: anywhere; }

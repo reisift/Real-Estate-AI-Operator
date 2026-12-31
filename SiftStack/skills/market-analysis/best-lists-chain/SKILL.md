@@ -1,6 +1,6 @@
 ---
 name: best-lists-chain
-description: Finds the lists that produce deals in a county right now and works them inside a budget, on the DataSift Open API key. Reads Market Finder by ZIP and neighborhood, writes a buy box, ranks the county's lists by live Doors per Deal, builds a ranked pool of owners (AI scores where the account has the county's AI add-on, the Doors per Deal ladder where it does not), pulls it after DataSift's own quote, adds skip trace and dial tiers, puts it in text, call and mail lanes, then sends it to Smarter Contact, a calling agency file, cold email or mail, with a weekly check. Use when someone says "pull the best lists", "what lists should I market in my county", "find my best lists", "build my top 1,000", "pull an agency list", "run doors per deal", "set up my marketing for my county", "what should I pull this month", or "send my list to Smarter Contact".
+description: Finds the lists that produce deals in a county right now and works them inside a budget, on the DataSift Open API key. Reads Market Finder by ZIP and neighborhood, writes a buy box, ranks the county's lists by live Doors per Deal, builds a ranked pool of owners (AI scores where the account has the county's AI add-on, manual SiftMap review otherwise), pulls it after DataSift's own quote, adds skip trace and dial tiers, puts it in text, call and mail lanes, then sends it to Smarter Contact, a calling agency file, cold email or mail, with a weekly check. Use when someone says "pull the best lists", "what lists should I market in my county", "find my best lists", "build my top 1,000", "pull an agency list", "run doors per deal", "set up my marketing for my county", "what should I pull this month", or "send my list to Smarter Contact".
 ---
 
 # Best lists chain
@@ -13,7 +13,7 @@ Finds the lists that turn into deals in your county right now, pulls the best ow
 
 **On the Slack team:** Atlas picks and pulls, Diggs traces and tiers, Quinn runs the campaigns, and the Prospector answers sellers.
 
-- **Atlas:** `market_report` (step 1), the nightly `dpd_live` stage (step 3), and `list_pull` (step 5), which quotes first and pulls only the count you approve. In Knox and Blount counties, Atlas also runs the monthly Top 1,000 ranking (`top1000_refresh`, step 4).
+- **Atlas:** `market_report` (step 1), current Doors to Deal analysis (step 3), and `list_pull` (step 5), which quotes first and pulls only the count you approve. In Knox and Blount counties, Atlas also runs the monthly Top 1,000 ranking (`top1000_refresh`, step 4).
 - **Diggs:** `skip_trace` then `phone_score` (step 6). Both start on their own after a `list_pull`, 25 records an ask. The lanes' own trace and score stages handle the rest.
 - **Quinn:** the agency file (`agency_export`), the cold email stages, `qa_batch` on every staged batch before a person releases it, and `kpi_report` every Monday at 08:00 (step 9).
 - **The Prospector:** answers the replies to your texts, writes the result to DataSift, and hands a raised hand to a person.
@@ -70,7 +70,7 @@ Put the line `DATASIFT_API_KEY=<your key>` (and any vendor keys you use) in a `.
 | `year_built` | year built range, set on the lane presets | none |
 | `suppress_neighborhoods` | neighborhoods to leave out, set on the lane presets | none |
 | `pool` | `investor:<count>` or `realtor:<count>`, one or two | `investor:1000` |
-| `rank` | `ai` (the AI score) or `ladder` (the Doors per Deal ladder) | `ai`; without the AI add-on the run falls back to the ladder on its own |
+| `rank` | `ai` only with confirmed coverage | Otherwise review the filters manually in SiftMap |
 | `list_name` | the DataSift list the pull goes on | `<County> Best Lists <YYYY-MM>` |
 | `tag` | the tag the pull adds; `Top 1000` puts the list in the Top 1,000 lanes | the list name |
 | `max_records` | the most new records the pull may add | the quote's new count, after your yes |
@@ -118,21 +118,9 @@ Claude writes `output/best-lists-chain/<county>_<st>/buy_box.json` from step 1 a
 
 ### 3. Find the lists that work now (live Doors per Deal)
 
-Doors per deal is how many houses on a list you market for each one an investor buys. Fewer is better. This keeps the County List Playbook's ladder current from your own key.
+Ask Atlas to assess current opportunity using Market Finder, Sold Properties and SiftMap. Use the Doors to Deal skill with an explicit geography and date window. Report the eligible count, matched investor purchases, sources and dates. Only compare lists measured on the same basis. If the inputs are incomplete or no deals were observed, report the gap and skip the ranking. Never fill missing values from cached county lists.
 
-```
-python apps/SiftFTM/src/dpd_live.py --fips 47093 --table
-python apps/SiftFTM/src/dpd_live.py --fips 47093 --phase all
-```
-
-Run the second form on the first run of each month: it also saves every list's members, so later sales can be matched to the lists that held them before they sold.
-
-- Doors are live counts. Market speed is the county's live investor purchases a month. Deals per list start on the published ladder, adjusted for today's speed, and move to the list's own measured rate as it earns sales. Every number says which it is.
-- It cannot add a record or spend anything.
-- The published ladder is read from the live County List Playbook first and falls back to the copy that ships in the SiftStack folder (`data/county_playbook/`, every county), so a page change or an outage never leaves this step without a ladder. `python apps/SiftFTM/src/county_playbook.py show --county "<County>, <ST>"` prints the published work order on its own, with no key.
-- **In:** `fips`. **Out:** `output/dpd_live/<fips>/ladder.json` and `ladder.csv`; Claude copies the best lists, best first, to `best_lists.md` in the chain folder.
-- **Check:** each list's doors against the published number (a list that moved more than 25% is named). "The published ladder has no county" means no ladder for your county: go to step 4 with `--rank ai` if your account holds the county's AI add-on; with neither, build the list by hand in SiftMap (see Built in the app).
-- **Then:** the best lists decide step 4's ranking: the AI score, or the ladder's lists in work order.
+Pass the verified market and criteria to Quinn for preset review. SiftFTM collects records from county sources and does not choose the marketing strategy.
 
 ### 4. Rank the owners (AI pools, or the Top 1,000)
 
@@ -140,10 +128,10 @@ Run the second form on the first run of each month: it also saves every list's m
 python skills/market-analysis/best-lists-chain/scripts/ai_pools.py --county "Knox, TN" --pool investor:1000 --name knox_tn_2026-12 --value 100000-700000 --since 2023-01-01 --exclude-zips <zips from step 1>
 ```
 
-- `--rank ladder` walks the county's Doors per Deal ladder in work order, then fills by the investor score. Use it when step 3 shows the ladder's lists beating the AI score.
+- Use current market evidence for the selection. Never substitute a historical county ranking.
 - `--pool investor:1000 --pool realtor:1000` builds two pools that never share a house.
 - Next month, add `--exclude output/ai_pools/<last month's name>/investor.json` so no house repeats.
-- The AI scores are a per-county add-on. When the account cannot see them, the run says so at the start: an investor pool falls back to the ladder's lists, and a realtor pool cannot be ranked.
+- If current AI scores are unavailable, stop the automated ranking and review the buy box manually in SiftMap.
 - **The Top 1,000** is the Slack team's monthly ranking of the houses already in the account, on deal odds learned from Knox and Blount sales (`top1000_refresh`, Atlas). It tags the top 1,000 owners `Top 1000`. Outside those two counties, use the AI pools.
 - **In:** `county`, `state`, `pool`, `rank`, the buy box. **Out:** `output/ai_pools/<name>/investor.json` (houses in rank order, with the score or list that picked each) and `summary.json`.
 - **Check:** `summary.json` shows how many houses the buy box held, how many each cut dropped, and how many searches ran; the top rows' score or list matches step 3. Nothing is added to your account.
@@ -231,7 +219,7 @@ It reads every record once and writes `output/agency_call_lists/<list>_Call_List
 
 - **KPIs:** `python skills/kpi-engine/scripts/pull_kpis.py --days 7 --xlsx` (on the key once the kpi-engine key-only release is in your copy; its `--help` then says so). It reports per caller and for the whole account.
 - **Leads by list:** kpi-engine does not split by list, so filter the list's records by the lead statuses in the app and count them.
-- **Doors per Deal:** `python apps/SiftFTM/src/dpd_live.py --fips <fips> --table`, and `--phase all` on the first run of the month.
+- **Doors per Deal** · Ask Atlas for current, comparable measurements and the window used.
 - **The sold check:** in the app, filter the list's records by last sale date on or after the day you pulled it. Those are real sales: tag them `recently sold`, and the Recently Sold to Sold Status sequence sets them Sold. A sale dated before the pull is the owner's own purchase; never mark it sold.
 - **In:** the list and the week. **Out:** `weekly_<date>.md` in the chain folder.
 - **Check:** this week's numbers against last week's.
@@ -253,10 +241,10 @@ Working looks like this: the quote matched what landed, 10 of 10 are on the list
 
 **On a schedule.**
 
-- Monthly (the 1st): `dpd_live.py --phase all`, `ai_pools.py` with `--exclude` last month's pool, and the pull's dry run and quote, which then waits for a person.
+- Monthly, refresh market evidence, exclude the prior pool, then review the dry run and quote before any paid pull.
 - Weekly (Monday): the three checks in step 9.
 - In Claude Code: a routine (`/schedule`) runs the monthly and weekly commands and stops at the quote. The key stays in the routine's environment, never in its prompt.
-- On the Slack team (the Fly agents): set your county in the `dpd_live` stage of `team/autopilot.yaml` (it runs nightly at 00:05), Quinn's `kpi_report` runs Mondays at 08:00, and you ask Atlas for the month's pull.
+- Confirm the owner and schedule with the operator. Do not enable legacy ranking jobs.
 
 Check weekly: the doors per deal on the lists you work, the allowance left after the month's pull, the leads the list produced, and the real sales after the pull date.
 
@@ -273,7 +261,7 @@ Check weekly: the doors per deal on the lists you work, the allowance left after
 - **Smarter Contact and DataSift:** connect the integration. In Smarter Contact, under Workflows, Integrations, DataSift, map the Lead label to New Lead, Not interested to Not Interested, and Wrong Number to the phone status Wrong, so a reply lands on the record.
 - **The send:** from the list's Ready to Text preset, select the records, then Send To, Smarter Contact. Build the campaign in Smarter Contact.
 - **Direct mail:** build the piece in Mail Design, check it with Download proof, then create the campaign from the Mail 01 preset (DataSift Help: "Creating and sending direct mail campaigns").
-- **SiftMap by hand,** when no script fits (no ladder and no AI add-on in your county): build the best list's filter in SiftMap with the buy box, then Add Records to Account, which shows the allowance before it adds. Leave auto-add off.
+- **SiftMap by hand,** when no script fits (no current ranking or AI add-on in your county): build the best list's filter in SiftMap with the buy box, then Add Records to Account, which shows the allowance before it adds. Leave auto-add off.
 - **The AI add-on:** bought per county in your DataSift account.
 - **Instantly:** the sending inboxes and their profile photos (Instantly support sets the photos).
 - **The calling agency:** send the file, and ask for results back with one row per number dialed, so a "remove me" reaches the right record.
@@ -281,7 +269,7 @@ Check weekly: the doors per deal on the lists you work, the allowance left after
 ## Where it works
 
 - **Any US county:** Market Finder (any county it lists), the AI pools, the pull, skip trace and tiers, the lanes, and the agency file.
-- **Doors per Deal** (step 3 and `--rank ladder`): only where the County List Playbook publishes a ladder for the county (2,478 of the 3,144; the thinnest counties have too few investor deals to rank). A copy of every county's ladder ships in the folder.
+- **Doors per Deal** requires current evidence. Without matched sales and audience data, flag it as unavailable.
 - **Ranking by AI score:** only where your account holds that county's off-market AI add-on.
 - **The Top 1,000 on deal odds:** Knox and Blount counties, on the Slack team. The model was trained on their sales.
 - **Cold email:** `--states` sets where the copy's "local buyer" line is true (TN by default), and the copy needs your own name first.

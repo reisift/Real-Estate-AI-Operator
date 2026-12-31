@@ -1,5 +1,17 @@
 # How to create an app
 
+Use the [shared React dashboard](../templates/app-web/README.md) for browser apps. Maintain one design and build each app independently.
+
+## Explain the app before setup
+
+Write [SIFTOS.md](../templates/app/SIFTOS.md) in the app folder and link it near the top of the README and setup guide. Show one operator request from the playbook through the responsible human or agent to the app and back. Include what counts as a verified result and where the workflow must stop today. Keep this explanation usable when someone copies the app folder out of the repo.
+
+## Backend standard
+
+Use Python FastAPI for new services. Start with [the runnable template](../templates/app/START_HERE.md). Declare typed requests and responses. Keep the generated /docs and /openapi.json consistent with API.md, which explains permissions, retries and business rules. Test a copy containing only the app folder. Frontends may use React. Preserve existing clients when migrating older servers.
+
+The playbook selects the strategy. Agents call shared skills and pass a bounded request through a client. An app runs only the assigned operation and returns a result. It can use its own browser worker, model or provider. Never import a sibling app, a catalog skill or SiftStack/src. Give each app its own settings, credentials and storage. Keep cross-app decisions, schedules, later steps and approval checks in Operator. The [business setup worksheet](../templates/business-playbook.md) shows how to compose separate playbooks.
+
 An **app** is one function an employee can call: send a text, queue a deep prospect, pull a county list. It is its own machine, usually its own Fly app. It is not a skill.
 
 If agent vs skill vs script vs app is fuzzy, read [`HOW_THE_PIECES_FIT.md`](HOW_THE_PIECES_FIT.md) first.
@@ -98,6 +110,7 @@ Results go back to the agent, onto the DataSift record, or both. A PDF for a pro
 
 ## Checklist
 
+- [ ] `SIFTOS.md` explains the user goal, responsibilities, current integration, example handoff and safe first test
 - [ ] One-sentence function written at the top of `START_HERE.md`
 - [ ] App lives in its own project folder (preferred) or in `SiftStack/apps/<App>/`
 - [ ] `API.md` covers auth, every agent route, webhooks, job ids, and errors

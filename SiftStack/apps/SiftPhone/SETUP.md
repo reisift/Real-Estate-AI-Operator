@@ -1,5 +1,9 @@
 # Set up SiftPhone
 
+Work a saved DataSift call list one record at a time. A human places each call.
+
+[How SiftPhone fits into SiftOS (AI Operator)](SIFTOS.md) covers the workflow, responsibilities and a first test.
+
 Finish the development environment in [`START_HERE.md`](../../../START_HERE.md) in the AI Operator repo first. That covers the editor, Git, and connecting Supabase and Fly. Do not create the Supabase project or the Fly app by hand.
 
 When those connections are on, ask the AI: "Set up SiftPhone." Order is fixed. First the AI creates a new Supabase project. Then it builds that database. Then you create the admin on the local login, which writes that user into Supabase. The Fly app is last, in the Fly account you already connected. The employee database is not this one, and this phone is not a process on the employee Fly app.

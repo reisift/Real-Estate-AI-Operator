@@ -1,0 +1,29 @@
+{
+  "name": "siftemail",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SiftEmail campaign dashboard",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k --raw \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "python -m uvicorn api:app --port 8791",
+    "dev:web": "vite",
+    "build": "npm run typecheck && vite build",
+    "start": "python -m uvicorn api:app --port 8791",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.7"
+  },
+  "overrides": {
+    "rollup": "4.70.2"
+  }
+}

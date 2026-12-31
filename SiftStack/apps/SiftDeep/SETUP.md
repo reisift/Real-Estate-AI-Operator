@@ -1,53 +1,28 @@
-# Set up SiftDeep
+# SiftDeep setup
 
-How the app works is [`START_HERE.md`](START_HERE.md). This page is the order.
+Queue property research and track its progress. The queue works today and research providers are still pending.
 
-The app is its own Fly app and its own Supabase project. It is not a process on the employee app, and it is not SiftFTM. The worker stays on the machine that can open a county site. Fly serves the page. Supabase stores the queue.
+[How SiftDeep fits into SiftOS (AI Operator)](SIFTOS.md) covers the workflow, responsibilities and a first test.
 
-## 1. Install and start
+Use one deployment per customer, with its own database or volume, password and keys. Run these commands inside SiftDeep with Python 3.14, Node 22+ and a fresh virtual environment.
 
-From this folder:
-
-```bash
-npm install
-npm run dev
+```powershell
+python -m pip install -r requirements.txt
+npm ci
+npm run build
+python -m unittest test_api -v
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-| Process | Address |
-|---|---|
-| The page | http://localhost:5175 |
-| The API | http://localhost:8789 |
+Create .env only if missing. Set SIFTDEEP_DASHBOARD_PASSWORD and a separate random SIFTDEEP_WORKER_KEY. Generate each independently with `python -c "import secrets;print(secrets.token_hex(32))"`. Set SIFTDEEP_URL to http://127.0.0.1:8789 locally. Keep all secrets private.
 
-Leave that terminal open. With no Supabase keys yet, jobs sit in `server-data/jobs.json` and the page still opens. Those localhost addresses are only for this step.
+Run `npm start` and open http://127.0.0.1:8789 as **operator**. The dashboard refreshes every four seconds. Settings issues the agent API key once. Rotating it disconnects earlier callers. Use that key only in the calling client. For UI development only, `npm run dev` serves Vite on port 5175 and proxies API requests to 8789.
 
-## 2. Supabase
+On a disposable queue, add one synthetic address. In a second terminal run `python -m src.worker --check-queue`. The oldest job should finish as **failed / blocked** with the missing stages. This is a diagnostic, never run it against pending customer work. A crashed worker can leave a running job. Inspect it before marking it failed through the worker API. Never blindly replay uncertain work.
 
-Create a new Supabase project, then run [`supabase/siftdeep.sql`](supabase/siftdeep.sql) on it.
+## Fly deployment plan
 
-1. Open that project. Project Settings, API keys.
-2. Copy the secret key. It starts with `sb_secret_`. The legacy one starts with `eyJ`. Do not use the publishable key.
-3. Paste `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` into `.env`.
-4. Restart `npm run dev`. `/api/health` says `"store": "supabase"`.
-
-Do not commit `.env`. Do not paste the key into chat.
-
-## 3. The worker machine
-
-Copy [`.env.example`](.env.example).
-
-`DATASIFT_API_KEY` is the Open API key for the account that already has the address.
-
-`SIFTDEEP_URL` is the page the worker calls.
-
-- While `npm run dev` is running on this computer: `http://localhost:8789`
-- After step 4: `https://<your-app>.fly.dev`
-
-Create an agent key on the page. Copy it once into `.env` as `SIFTDEEP_API_KEY`.
-
-## 4. Fly
-
-Last. `fly.toml` starts as `app = "your-siftdeep"` and the volume is `deep_data`. Create that volume in the same region before the first deploy. Do not reuse someone else's app name.
-
-Put the same two Supabase secrets on the Fly app. Set `SIFTDEEP_URL` on the worker machine to `https://<that-name>.fly.dev`.
-
-`fly deploy` from this folder. The image is the page. It does not open the county site.
+1. Use a dedicated app name in fly.toml, separate from the employee team. Create the Fly app and a persistent volume named deep_data in the same region as the single machine. Keep one Uvicorn process. The Dockerfile builds the dashboard and serves it on port 8080. The worker runs separately on a machine with approved source access.
+2. Supply SIFTDEEP_DASHBOARD_PASSWORD and SIFTDEEP_WORKER_KEY as Fly secrets. Local storage is server-data/jobs.json plus agent-key.json. Back up the volume before updating. Rotate any previously exposed keys.
+3. Optional Supabase storage requires its own project. Apply [siftdeep.sql](supabase/siftdeep.sql) and set both SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the server. Resolve any existing duplicate running jobs before adding the unique index. The agent key still uses the volume. Changing storage does not migrate jobs.
+4. After release approval, deploy from this folder. Verify /api/health, HTTPS login at https://YOUR-APP.fly.dev, Settings, queue polling and an isolated test job. Set the separate worker's URL to the Fly address and give it only its worker key. Give Operator only its URL and agent key. The Supabase URL is never the app URL.

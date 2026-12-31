@@ -8,22 +8,40 @@ type Props = {
 };
 
 export function AddSavedFiltersModal({ open, onClose }: Props) {
-  const { presets, pinnedIds, togglePin, loadPresets } = useStore();
+  const { pinnedIds, togglePin, loadPresets } = useStore();
+  const [presets, setPresets] = useState<FilterPreset[]>([]);
+  const [pages, setPages] = useState<number[]>([]);
+  const [more, setMore] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [generation, refresh] = useState(0);
+  const offset = pages[pages.length - 1] || 0;
   const [query, setQuery] = useState("");
   const [draftPins, setDraftPins] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) { setPages([]); return; }
     setDraftPins([...pinnedIds]);
     setQuery("");
-    // Collapsed by default — user expands folders they need
-    const folders = groupByFolder(presets);
-    const init: Record<string, boolean> = {};
-    for (const f of folders) init[f.key] = false;
-    setExpanded(init);
-  }, [open, pinnedIds, presets]);
+  }, [open, pinnedIds]);
+
+  useEffect(() => {
+    if (!open) return;
+    let closed = false;
+    setRefreshing(true);
+    setFailure("");
+    setPresets([]);
+    setMore(false);
+    void loadPresets(offset).then(page => {
+      if (closed) return;
+      setPresets(page.results);
+      setMore(page.more);
+      setExpanded({});
+    }).catch(err => { if (!closed) setFailure(err.message); })
+      .finally(() => { if (!closed) setRefreshing(false); });
+    return () => { closed = true; };
+  }, [open, offset, generation, loadPresets]);
 
   const folders = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -73,15 +91,6 @@ export function AddSavedFiltersModal({ open, onClose }: Props) {
     onClose();
   }
 
-  async function refresh() {
-    setRefreshing(true);
-    try {
-      await loadPresets();
-    } finally {
-      setRefreshing(false);
-    }
-  }
-
   return (
     <div className="modal-backdrop" role="presentation" onClick={onClose}>
       <div
@@ -120,19 +129,25 @@ export function AddSavedFiltersModal({ open, onClose }: Props) {
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search saved filters"
+                placeholder="Search this page"
               />
             </div>
             <button
               type="button"
               className="btn btn-secondary"
               disabled={refreshing}
-              onClick={() => void refresh()}
+              onClick={() => refresh(n => n+1)}
             >
               {refreshing ? "Refreshing…" : "Refresh list"}
             </button>
           </div>
 
+          {failure && <p role="alert">{failure}</p>}
+          <div className="preset-pager">
+            <button type="button" disabled={refreshing || !pages.length} onClick={() => setPages(pages.slice(0,-1))}>Previous presets</button>
+            <span>{presets.length ? (offset+1) + "–" + (offset+presets.length) : ""}</span>
+            <button type="button" disabled={refreshing || !more} onClick={() => setPages([...pages,offset+presets.length])}>Next presets</button>
+          </div>
           <div className="modal-list-meta">
             <span>
               {presets.length} presets · {alreadyPinned} already pinned
