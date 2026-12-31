@@ -8,13 +8,14 @@ from __future__ import annotations
 import csv
 import io
 import itertools
+import json
 import math
 import re
 import statistics
 from collections import Counter
 from datetime import date
 
-from . import datasets
+from . import datasets, evidence
 from .scope import STATE_CODES
 
 OPS = {"eq", "ne", "in", "not_in", "gt", "gte", "lt", "lte", "between", "contains", "exists"}
@@ -779,7 +780,8 @@ def sold_profile(tables, objective=""):
     ))
     if not wants_box and not wants_lists:
         return ""
-    sales = source_rows(tables, "sold-properties")
+    # The sales already in the account are a slice of the market and can't describe it.
+    sales = source_rows([t for t in tables or [] if not in_account_only(t.get("scope"))], "sold-properties")
     if not sales:
         return ""
     bits = []
@@ -857,3 +859,663 @@ def report(rows: list[dict], name: str) -> dict:
     for row in rows:
         writer.writerow({k: cell(v) for k, v in row.items()})
     return {"name": f"{name}.csv", "content": stream.getvalue()}
+
+
+# ── Outcomes computed straight from the stored rows ─────────────────────────
+
+LIST_COLUMNS = {"lists": "list_count", "system_lists": "system_list_count"}
+_ID_LIKE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+", re.I)
+_PLACE_FILTERS = {"any_county", "any_property_state"}
+_STACK_FILTERS = {"list_count", "system_list_count"}
+PROPERTY_TYPES = {
+    "sfr": ("sfr", "single family", "single family residence", "single family residential", "single family home",
+            "single family homes"),
+    "condo": ("condo", "condos", "condominium", "condominiums"),
+    "townhouse": ("townhouse", "townhouses", "townhome", "townhomes"),
+    "mobile": ("mobile", "mobile home", "mobile homes", "manufactured"),
+    "multi": ("multi", "multi family", "multifamily", "multi family residential"),
+    "land": ("land", "vacant land", "land residential"),
+}
+
+
+def county_key(value):
+    text = re.sub(r"^saint ", "st ", _norm(value or ""))
+    return text.removesuffix(" county").strip()
+
+
+def state_key(value):
+    return datasets._state(value)
+
+
+def place_text(county="", state=""):
+    name = re.sub(r"\s+county$", "", " ".join(str(county or "").split()), flags=re.I)
+    if name and name == name.casefold():
+        name = name.title()
+    return ", ".join(p for p in (f"{name} County" if name else "", state) if p)
+
+
+def property_type(value):
+    key = _norm(value or "")
+    return next((kind for kind, names in PROPERTY_TYPES.items() if key in names), key)
+
+
+def property_types(value):
+    items = value if isinstance(value, (list, tuple)) else re.split(r"[,|]", str(value or ""))
+    return sorted({property_type(v) for v in items if str(v).strip()})
+
+
+def day(stamp):
+    """The calendar day of a timestamp, or '' when there isn't a usable one."""
+    match = re.match(r"\d{4}-\d{2}-\d{2}", str(stamp or ""))
+    if not match:
+        return ""
+    try:
+        date.fromisoformat(match[0])
+    except ValueError:
+        return ""
+    return match[0]
+
+
+def _shown(value):
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, dict):
+        return "(" + filters_text(value) + ")"
+    if isinstance(value, (list, tuple)):
+        return ", ".join("any" if v is None else _shown(v) for v in value)
+    return str(value)
+
+
+def filters_text(filters):
+    """Every filter that was applied, with its value."""
+    if not isinstance(filters, dict) or not filters:
+        return "none"
+    return "; ".join(f"{str(k).replace('_', ' ')}: {_shown(v)}" for k, v in filters.items())
+
+
+def _record_filters(scope):
+    filters = (scope or {}).get("filters") or {}
+    if not isinstance(filters, dict):
+        return {}
+    inner = filters.get("must")
+    if isinstance(inner, dict):
+        return {**inner, **{k: v for k, v in filters.items() if k not in ("must", "account") and v}}
+    return {k: v for k, v in filters.items() if k != "account"}
+
+
+def _place_filter(filters, key):
+    value = filters.get(key)
+    items = value if isinstance(value, (list, tuple)) else [value] if value else []
+    return {(county_key if key == "any_county" else state_key)(v) for v in items}
+
+
+def narrowing(scope, county="", state=""):
+    """Record filters that leave part of the county or account out."""
+    out = {}
+    filters = _record_filters(scope)
+    wanted = {"any_county": county_key(county), "any_property_state": state_key(state)}
+    for key, value in filters.items():
+        if key in _PLACE_FILTERS and wanted[key] and wanted[key] in _place_filter(filters, key):
+            continue
+        if key in _STACK_FILTERS and isinstance(value, (list, tuple)) and len(value) == 2 \
+                and value[0] in (None, 0, "0") and value[1] in (None, ""):
+            continue
+        out[key] = value
+    return out
+
+
+def _distinct(rows, source):
+    kept, seen = [], set()
+    for row in rows:
+        key = _row_key(row, source)
+        if key is not None:
+            if key in seen:
+                continue
+            seen.add(key)
+        kept.append(row)
+    return kept
+
+
+def in_place(row, county="", state=""):
+    """True inside, False outside, None when the row doesn't say."""
+    verdicts = []
+    if county:
+        have = county_key(row.get("county"))
+        verdicts.append(have == county_key(county) if have else None)
+    if state:
+        have = state_key(row.get("state"))
+        verdicts.append(have == state_key(state) if have else None)
+    if False in verdicts:
+        return False
+    return None if None in verdicts else True
+
+
+def _memberships(row, columns, names):
+    """{list key: display name}, or None when the row's lists are unknown."""
+    members = {}
+    for column in columns:
+        value = row.get(column)
+        stated = datasets.number(row.get(LIST_COLUMNS[column]))
+        kept = datasets.number(row.get(f"{column}_count"))
+        if value is None:
+            if stated or kept:
+                return None
+            continue
+        if not isinstance(value, list):
+            return None
+        for item in value:
+            label = " ".join(str(item).split())
+            if not label:
+                continue
+            if _ID_LIKE.fullmatch(label):
+                title = names.get(label.casefold())
+                if title:
+                    label = title
+                elif not label.isdigit():
+                    members.setdefault(f"\0{label.casefold()}", "an unnamed list")
+                    continue
+            members.setdefault(label.casefold(), label)
+    return members
+
+
+def list_names(tables):
+    """List ID → title, from any list catalog read for this assignment."""
+    return {str(row["uuid"]).casefold(): " ".join(str(row["title"]).split())
+            for t in tables or [] if t.get("source") in ("lists", "system-lists") and not t.get("issues")
+            for row in t.get("rows") or [] if row.get("uuid") and row.get("title")}
+
+
+def list_combinations(table, *, county="", state="", columns=tuple(LIST_COLUMNS), names=None):
+    """Distinct records per exact set of lists. Order and repeats inside one record don't matter."""
+    source = table.get("source", "records")
+    scope = table.get("scope") or {}
+    rows = _distinct(table.get("rows") or [], source)
+    present = [c for c in columns if any(isinstance(r.get(c), list) for r in rows)]
+    facts = {
+        "dataset": table.get("id"), "source": source, "as_of": table.get("as_of") or "",
+        "county": county, "state": state, "filters": _record_filters(scope),
+        "narrowed_by": narrowing(scope, county, state),
+        "columns": present, "read": len(rows), "duplicates": len(table.get("rows") or []) - len(rows),
+        "complete": not table.get("issues") and table.get("complete") is not False,
+    }
+    if scope.get("preset"):
+        facts["preset"] = scope["preset"]
+    if elsewhere := {k: v for k, v in facts["narrowed_by"].items()
+                     if k in _PLACE_FILTERS and (county if k == "any_county" else state)}:
+        facts["elsewhere"] = elsewhere
+    # A read the source already limited to exactly this county places the rows that don't repeat it.
+    only_here = bool(county) and _place_filter(facts["filters"], "any_county") == {county_key(county)}
+    inside, outside, unplaced = [], 0, 0
+    for row in rows:
+        verdict = in_place(row, "" if only_here and not county_key(row.get("county")) else county, state)
+        if verdict:
+            inside.append(row)
+        elif verdict is None:
+            unplaced += 1
+        else:
+            outside += 1
+    facts.update(in_scope=len(inside), outside=outside, unplaced=unplaced)
+    whole = source == "records" and not facts["narrowed_by"] and not _PLACE_FILTERS & set(facts["filters"])
+    if whole:
+        facts["account_total"] = len(rows)
+    if rows and not present:
+        facts["no_lists"] = True
+        return facts, []
+    counts, labels, unlisted, unknown, unnamed = Counter(), {}, 0, 0, set()
+    for row in inside:
+        members = _memberships(row, list(columns), names or {})
+        if members is None:
+            unknown += 1
+            continue
+        unnamed.update(k for k in members if k.startswith("\0"))
+        if not members:
+            unlisted += 1
+            continue
+        key = frozenset(members)
+        counts[key] += 1
+        for k, label in members.items():
+            labels.setdefault(k, label)
+    combos = []
+    for key, n in counts.items():
+        ordered = sorted(key)
+        combos.append({"lists": [labels[k] for k in ordered], "combination": " + ".join(labels[k] for k in ordered),
+                       "records": n})
+    combos.sort(key=lambda c: (-c["records"], c["combination"].casefold()))
+    facts.update(combination_count=len(combos), combinations=combos[:10], unlisted=unlisted,
+                 unknown_lists=unknown, unnamed_lists=len(unnamed))
+    return facts, combos
+
+
+def in_account_only(scope):
+    filters = (scope or {}).get("filters") or {}
+    return isinstance(filters, dict) and _flag(filters.get("in_my_records")) is True
+
+
+def other_sale_filters(scope):
+    filters = (scope or {}).get("filters") or {}
+    return {k: v for k, v in filters.items() if k != "in_my_records"} if isinstance(filters, dict) else {}
+
+
+def sale_coverage(table):
+    """(rows read, rows the source reported, complete)."""
+    rows = table.get("rows") or []
+    stats, scope = table.get("coverage") or {}, table.get("scope") or {}
+    total = next((n for n in (stats.get("total"), scope.get("sales"), stats.get("fetched")) if type(n) is int), None)
+    fetched = stats.get("fetched", len(rows))
+    complete = (not table.get("issues") and table.get("complete") is not False and total is not None
+                and total == len(rows) and fetched == len(rows)
+                and scope.get("sales", total) == total)
+    return len(rows), total, complete
+
+
+def sale_window(scope):
+    months = sorted(str(m) for m in (scope or {}).get("months") or [])
+    try:
+        labels = [date.fromisoformat(m[:10] if len(m) > 7 else m + "-01").strftime("%b %Y") for m in months]
+    except ValueError:
+        return ""
+    if not labels:
+        return ""
+    if len(labels) == 1:
+        return labels[0]
+    index = [int(m[:4]) * 12 + int(m[5:7]) for m in months]
+    if index[-1] - index[0] + 1 == len(labels):
+        return f"{labels[0]} through {labels[-1]} ({len(labels)} months)"
+    return ", ".join(labels)
+
+
+# Sold Properties filters: the words for each distressor, and the columns that can show a bound on a row.
+SALE_FLAGS = {
+    "is_vacant_property": ("vacant", "vacancy", "vacancies"),
+    "is_absentee_owners": ("absentee", "absentee owner", "absentee owners", "absentee owned"),
+    "is_oos_owners": ("out of state", "out of state owner", "out of state owners", "oos owners"),
+    "is_high_equity": ("high equity",),
+    "is_free_and_clear": ("free and clear",),
+    "is_pre_probate": ("pre probate",),
+    "is_probate_properties": ("probate", "probates"),
+    "is_recent_deliquent": ("tax delinquent", "tax delinquency", "tax delinquencies", "delinquent taxes"),
+    "is_state_tax": ("tax lien", "tax liens"),
+    "is_tired_landlord": ("tired landlord", "tired landlords"),
+    "is_senior_homeowners": ("senior", "seniors", "senior owner", "senior owners", "senior homeowner"),
+    "is_heirs_property": ("heirs", "heir"),
+    "is_divorce_property": ("divorce", "divorced", "divorces"),
+    "is_bankruptcy_property": ("bankruptcy", "bankruptcies", "bankrupt"),
+    "is_lis_pendens": ("lis pendens",),
+    "is_notice_of_foreclosure": ("foreclosure", "foreclosures", "notice of foreclosure"),
+    "is_notice_of_default": ("notice of default",),
+    "is_hoa_lien": ("hoa lien", "hoa liens"),
+    "is_federal_lien": ("federal lien", "federal liens"),
+    "is_zombie_property": ("zombie",),
+    "is_eviction": ("eviction", "evictions"),
+    "is_inheritance_property": ("inheritance", "inherited"),
+    "is_bad_credit": ("bad credit",),
+    "is_court_order": ("court order", "court orders"),
+    "is_criminal_felony": ("criminal felony",),
+    "is_estate_sales": ("estate sale", "estate sales"),
+    "is_final_judgment": ("final judgment", "foreclosure final judgment"),
+    "is_judgment_liens": ("judgment lien", "judgment liens"),
+    "is_low_income": ("low income",),
+    "is_obituary_property": ("obituary", "obituaries"),
+    "is_other_lien": ("other lien", "other liens"),
+    "is_short_term_loan": ("short term loan", "short term loans"),
+}
+SALE_BOUNDS = {
+    "equity": ("equity_percentage_est", "equity_percent", "equity"),
+    "beds": ("bedroom_count", "beds", "bedrooms"),
+    "baths": ("bath_count", "baths", "bathrooms"),
+    "value": ("property_value",),
+    "year_built": ("year_built",),
+    "lot_sqft": ("area_lot_sf", "lot_sqft"),
+}
+_FLAG_NAMES = {name: code for code, names in SALE_FLAGS.items()
+               for name in (_norm(code), _norm(code.removeprefix("is_")), *names)}
+
+
+def sale_flag(value):
+    return _FLAG_NAMES.get(_norm(value), str(value).strip().casefold())
+
+
+def _items(value):
+    items = value if isinstance(value, (list, tuple)) else re.split(r"[,|]", "" if value is None else str(value))
+    return [str(v).strip() for v in items if str(v).strip()]
+
+
+def sale_filters(filters):
+    """Sold Properties filters in one comparable form. Empty values and the in-records flag drop out."""
+    out = {}
+    for key, value in (filters or {}).items() if isinstance(filters, dict) else ():
+        if key == "in_my_records" or value in (None, "", []):
+            continue
+        if key in ("property_types", "exclude_property_types"):
+            out[key] = property_types(value)
+        elif key in ("zips", "exclude_zips"):
+            out[key] = sorted({datasets._zip(v) or v for v in _items(value)})
+        elif key in ("neighborhoods", "exclude_neighborhoods"):
+            out[key] = sorted({_norm(v) for v in _items(value)})
+        elif key == "distressors":
+            out[key] = sorted({sale_flag(v) for v in _items(value)})
+        elif key.rpartition("_")[0] in SALE_BOUNDS and datasets.number(value) is not None:
+            out[key] = int(datasets.number(value))
+        else:
+            out[key] = value
+    return out
+
+
+def sale_months(scope):
+    return sorted({str(m)[:7] for m in (scope or {}).get("months") or []})
+
+
+def _sale_month(row):
+    text = str(row.get("sale_date") or "").strip()
+    if re.fullmatch(r"(?:19|20)\d{6}", text):
+        text = f"{text[:4]}-{text[4:6]}-{text[6:]}"
+    if us := re.fullmatch(r"(\d{1,2})/\d{1,2}/(\d{4})", text):
+        text = f"{us[2]}-{int(us[1]):02d}"
+    return text[:7] if re.match(r"\d{4}-(?:0[1-9]|1[0-2])", text) else ""
+
+
+def _one_of(value, allowed):
+    return (value in allowed) if value else None
+
+
+def sale_checks(filters, months=()):
+    """What a returned sale has to show for these filters and months, for evidence.check_rows."""
+    checks = {}
+    if months:
+        checks["months"] = lambda r: _one_of(_sale_month(r), months)
+    for key, want in filters.items():
+        name, _, side = key.rpartition("_")
+        if key == "zips":
+            checks[key] = lambda r, w=want: _one_of(datasets._zip(r.get("zip")), w)
+        elif key == "neighborhoods":
+            checks[key] = lambda r, w=want: _one_of(_norm(r.get("neighborhood") or ""), w)
+        elif key == "property_types":
+            checks[key] = lambda r, w=want: _one_of(property_type(r.get("property_type_group")), w)
+        elif key == "exclude_property_types":
+            def kept(r, w=want):
+                inside = _one_of(property_type(r.get("property_type_group")), w)
+                return None if inside is None else not inside
+            checks[key] = kept
+        elif key == "distressors":
+            checks[key] = lambda r, w=want: (bool({sale_flag(f) for f in r["distressors"]} & set(w))
+                                             if isinstance(r.get("distressors"), list) else None)
+        elif name in SALE_BOUNDS and side in ("min", "max"):
+            def bound(r, cols=SALE_BOUNDS[name], limit=want, low=side == "min"):
+                have = next((n for c in cols if (n := datasets.number(r.get(c))) is not None), None)
+                return None if have is None else have >= limit if low else have <= limit
+            checks[key] = bound
+    return checks
+
+
+def left_out(rows, excluded):
+    """(rows kept, per-condition counts of rows that can't be judged) for exclusions the source can't apply.
+
+    `excluded` is {exclude_<filter>: values}. A row missing that column is never kept or dropped silently.
+    """
+    inside = sale_checks({k.removeprefix("exclude_"): v for k, v in excluded.items()})
+    if len(inside) != len(excluded):
+        return [], {k: len(rows) or 1 for k in excluded}
+    kept, unknown = [], Counter()
+    for row in rows:
+        verdicts = {name: check(row) for name, check in inside.items()}
+        if any(v is True for v in verdicts.values()):
+            continue
+        missing = [name for name, v in verdicts.items() if v is None]
+        unknown.update(missing)
+        if not missing:
+            kept.append(row)
+    return kept, dict(unknown)
+
+
+def sale_id(row):
+    key = _row_key(row, "sold-properties")
+    return ":".join(key) if key else ""
+
+
+def _sale_rows(table):
+    """(matched rows, rows without a flag, rows that contradict the read, contradictions per filter)."""
+    scope = table.get("scope") or {}
+    sliced = in_account_only(scope)
+    checks = sale_checks(sale_filters(scope.get("filters")), sale_months(scope))
+    matched, unknown, conflict, outside = [], 0, 0, Counter()
+    for row in _distinct(table.get("rows") or [], "sold-properties"):
+        flag = _flag(row.get("is_in_my_records")) if row.get("is_in_my_records") is not None else None
+        # The source applied these itself, so only a value that contradicts them counts here.
+        wrong = [name for name, check in checks.items() if check(row) is False]
+        if in_place(row, scope.get("county", ""), scope.get("state", "")) is False:
+            conflict += 1
+        elif wrong:
+            conflict += 1
+            outside.update(wrong)
+        elif sliced:
+            if flag is False:
+                conflict += 1
+            else:
+                matched.append(row)
+        elif flag is None:
+            unknown += 1
+        elif flag:
+            matched.append(row)
+    return matched, unknown, conflict, dict(outside)
+
+
+def sold_overlap(table):
+    """Sold Properties sales that are in the account. Only that source and its own in-records flag count."""
+    if table.get("source") != "sold-properties":
+        raise ValueError("Only Sold Properties rows can show which sales are in the account.")
+    scope = table.get("scope") or {}
+    read, total, complete = sale_coverage(table)
+    sliced = in_account_only(scope)
+    matched, unknown, conflict, outside = _sale_rows(table)
+    window = sale_window(scope)
+    facts = {
+        "dataset": table.get("id"), "source": "sold-properties", "as_of": table.get("as_of") or "",
+        "county": scope.get("county", ""), "state": scope.get("state", ""), "window": window,
+        "months": list(scope.get("months") or []), "filters": dict(scope.get("filters") or {}),
+        "coverage": {"fetched": read, "total": total, "complete": complete},
+        "in_account_only": sliced, "unknown": unknown, "conflicting": conflict,
+    }
+    if outside:
+        facts["outside"] = outside
+    if not sliced:
+        facts["market_sales"] = read
+    known = complete and not unknown and not conflict and bool(window)
+    facts["overlap"] = len(matched) if known else None
+    facts["seen"] = len(matched)
+    if known:
+        facts["properties"] = len({str(r.get("property_id") or r.get("address") or i) for i, r in enumerate(matched)})
+    return facts, matched if known else []
+
+
+def sale_group(scope):
+    """Reads that share this key describe the same sales."""
+    scope = scope or {}
+    return json.dumps([county_key(scope.get("county")), state_key(scope.get("state")), sale_months(scope),
+                       sale_filters(scope.get("filters"))], sort_keys=True, default=str)
+
+
+def sale_disagreements(tables):
+    """Where Sold Properties reads of the same place, months and filters contradict each other."""
+    groups = {}
+    for t in tables:
+        scope = t.get("scope") or {}
+        if not sale_window(scope):
+            continue
+        facts, _ = sold_overlap(t)
+        matched = _sale_rows(t)[0]
+        rows = _distinct(t.get("rows") or [], "sold-properties")
+        groups.setdefault(sale_group(scope), []).append({
+            "id": t.get("id"), "found": {sale_id(r) for r in matched}, "complete": facts["overlap"] is not None,
+            "whole": facts["coverage"]["complete"],
+            "population": None if facts["in_account_only"] else {sale_id(r) for r in rows},
+            "counts": (len(matched), len(rows)), "named": all(sale_id(r) for r in rows)})
+    problems = []
+    for reads in groups.values():
+        if all(r["named"] for r in reads):
+            problems += evidence.reconcile(reads)
+            continue
+        for i, read in enumerate(reads):  # Without IDs only the totals can be compared.
+            for other in reads[i + 1:]:
+                (a, whole_a), (b, whole_b) = read["counts"], other["counts"]
+                if (read["complete"] and other["complete"] and a != b
+                        or other["whole"] and other["population"] is not None and a > whole_b
+                        or read["whole"] and read["population"] is not None and b > whole_a):
+                    problems.append({"reads": [read["id"], other["id"]], "kind": "missing_matches",
+                                     "count": abs(a - b) or 1})
+    return problems
+
+
+def countywide_sales(table):
+    """A complete, dated Sold Properties pull for a whole county. A property type is the only filter allowed."""
+    scope = table.get("scope") or {}
+    filters = scope.get("filters") or {}
+    return (table.get("source") == "sold-properties" and bool(table.get("rows")) and sale_coverage(table)[2]
+            and isinstance(filters, dict) and not set(filters) - {"property_types"}
+            and bool(county_key(scope.get("county")) and state_key(scope.get("state")))
+            and bool(sale_window(scope)) and bool(day(table.get("as_of"))) and not _sale_rows(table)[2])
+
+
+def _span(value, money=False):
+    if not isinstance(value, dict) or value.get("low") is None or value.get("high") is None:
+        return ""
+    if money:
+        return f"${_number_text(value['low'])} to ${_number_text(value['high'])}"
+    return f"{value['low']} to {value['high']}"
+
+
+def _zips(value):
+    return sorted({z for v in _items(value) if (z := datasets._zip(v))})
+
+
+def _box_criteria(box, avatar, search, types):
+    """The search a buy box stands for, or None when it has none or contradicts its own description."""
+    zips, searched = _zips(avatar.get("zips")), _zips(search.get("zips"))
+    if property_types(search.get("property_types")) != types or zips and searched != zips:
+        return None
+    base = {}
+    if _span(avatar.get("year_built")):
+        base.update(extra_year_built_min=avatar["year_built"]["low"], extra_year_built_max=avatar["year_built"]["high"])
+    if _span(avatar.get("value_band")):
+        base.update(value_min=avatar["value_band"]["low"], value_max=avatar["value_band"]["high"])
+    rungs = [box.get("base"), *(r for k in ("buckets", "combinations", "stack", "ai_score_breakdown")
+                                for r in box.get(k) or [])]
+    options = [r["siftmap_filters"] for r in rungs
+               if isinstance(r, dict) and isinstance(r.get("siftmap_filters"), dict) and r["siftmap_filters"]]
+    if any(_map_value(o.get(k)) != _map_value(v) for o in options for k, v in base.items()):
+        return None
+    options = options or ([base] if base else [])
+    if not searched and not options:
+        return None
+    return {"zips": searched, "property_types": types, "options": options}
+
+
+def _map_value(value):
+    if isinstance(value, bool) or value is None:
+        return value
+    number = datasets.number(value)
+    if number is not None:
+        return number
+    return sorted(_items(value)) if isinstance(value, (list, tuple)) or "," in str(value) else str(value).strip()
+
+
+_MAP_FRAME = {"zip_codes", "zip_codes_mode", "value_type", "distressors_method"}
+
+
+def map_filter(data):
+    """A saved SiftMap filter's place, ZIPs, property types and remaining criteria."""
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except ValueError:
+            data = {}
+    data = data if isinstance(data, dict) else {}
+    if data and not {"filters", "addresses"} & set(data):
+        data = {"filters": data}
+    filters = data.get("filters") if isinstance(data.get("filters"), dict) else {}
+    counties, states, zips, other = set(), set(), set(), []
+    for a in data.get("addresses") if isinstance(data.get("addresses"), list) else []:
+        a = a if isinstance(a, dict) else {}
+        kind, name = str(a.get("type") or "").casefold(), str(a.get("search") or a.get("name") or "")
+        if a.get("state"):
+            states.add(state_key(a["state"]) or str(a["state"]))
+        if kind == "county":
+            counties.add(county_key(name.split(",")[0]))
+        elif kind in ("zip", "zipcode", "zip_code") and (code := re.match(r"\d{5}", name)):
+            zips.add(code[0])
+        else:
+            other.append(name or kind)
+    if data.get("polygon"):
+        other.append("a drawn area")
+    if filters.get("zip_codes"):
+        listed = set(re.findall(r"(?<!\d)\d{5}(?!\d)", str(filters["zip_codes"])))
+        if str(filters.get("zip_codes_mode") or "include") != "include" or zips:
+            other.append("zip_codes")
+        zips |= listed
+    types = sorted({property_type(k.removeprefix("type_")) for k, v in filters.items()
+                    if k.startswith("type_") and _flag(v)})
+    rest = {k: _map_value(v) for k, v in filters.items()
+            if k not in _MAP_FRAME and not k.startswith("type_") and v not in (None, "", [])}
+    return {"counties": sorted(counties), "states": sorted(states), "zips": sorted(zips), "property_types": types,
+            "other": other, "filters": rest}
+
+
+def map_filter_mismatch(saved, *, county="", state="", criteria=None, exact=None):
+    """Why a saved SiftMap filter isn't the one a verified result describes, or ''."""
+    if saved["other"]:
+        return f"it covers {saved['other'][0]}, which the result doesn't"
+    if state and set(saved["states"]) - {state_key(state)}:
+        return "it is for another state"
+    if saved["counties"] and saved["counties"] != [county_key(county)]:
+        return "it is for another county"
+    if not saved["counties"] and not saved["zips"]:
+        return "it has no county or ZIP"
+    if exact is not None:
+        same = all(saved[k] == exact[k] for k in ("counties", "zips", "property_types", "filters"))
+        return "" if same else "its filters differ from the search"
+    if criteria is None:
+        return ""
+    if saved["zips"] != criteria["zips"]:
+        return "its ZIPs differ from the buy box"
+    if saved["property_types"] != criteria["property_types"]:
+        return "its property type differs from the buy box"
+    options = [{k: _map_value(v) for k, v in o.items() if k not in _MAP_FRAME} for o in criteria["options"]] or [{}]
+    return "" if saved["filters"] in options else "its filters match none of the buy box's options"
+
+
+def buy_box_result(facts, *, as_of="", tool=""):
+    """The scope, date and headline of a buy box skill result, alone or inside a market analysis."""
+    if not isinstance(facts, dict) or facts.get("ok") is False:
+        return None
+    box = facts.get("buy_box") if isinstance(facts.get("buy_box"), dict) else facts
+    avatar = box.get("avatar")
+    search = box.get("siftmap_search") if isinstance(box.get("siftmap_search"), dict) else {}
+    if not isinstance(avatar, dict) or not avatar or not search:
+        return None
+    place = box.get("county") if isinstance(box.get("county"), dict) else facts.get("county")
+    place = place if isinstance(place, dict) else {}
+    county, state = search.get("county") or place.get("name"), search.get("state") or place.get("state")
+    if place.get("name") and county_key(place["name"]) != county_key(county):
+        return None
+    window = str(box.get("window") or "")
+    sales = box.get("investor_sales")
+    types = property_types(box.get("property_types") or facts.get("property_types") or search.get("property_types"))
+    if not (county_key(county) and state_key(state) and types and day(as_of)
+            and re.search(r"\d{4}-\d{2}", window) and type(sales) is int and sales > 0):
+        return None
+    bits = [b for b in (
+        f"built {_span(avatar.get('year_built'))}" if _span(avatar.get("year_built")) else "",
+        f"value {_span(avatar.get('value_band'), True)}" if _span(avatar.get("value_band"), True) else "",
+        "ZIPs " + ", ".join(map(str, avatar["zips"])) if avatar.get("zips") else "",
+    ) if b]
+    tiers = [" + ".join(map(str, r.get("layers") or [])) for r in box.get("buckets") or box.get("stack") or []
+             if isinstance(r, dict) and r.get("layers")]
+    criteria = _box_criteria(box, avatar, search, types)
+    if criteria is None:
+        return None
+    return {
+        "criteria": criteria,
+        "source": tool or "buy_box", "county": county, "state": state_key(state), "property_types": types,
+        "window": window, "as_of": str(as_of), "investor_sales": sales,
+        "one_zip": str((avatar.get("zips") or [""])[0]) if avatar.get("zip_source") == "asked" else "",
+        "summary": "; ".join(bits + (["tiers: " + ", ".join(tiers[:5])] if tiers else [])),
+    }

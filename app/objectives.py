@@ -5,7 +5,7 @@ import json
 import re
 from copy import deepcopy
 
-from . import calculations, config, datasets, jobs, privacy, skills
+from . import calculations, config, datasets, evidence, jobs, origin, outcomes, privacy, quotes, skills
 from .scope import STATE_CODES, STATE_NAMES
 
 DISCOVERY = {"help", "api-search", "map-filter-keys", "record-filter-keys"}
@@ -120,7 +120,31 @@ def _geography(text):
     return hints
 
 
-def contract(text: str, *, expected="", private=False) -> dict:
+def _outcome_geography(text):
+    """_geography, without the verbs that run into a county name ('cross-check Wake County')."""
+    cleaned = re.sub(r"\b(?:cross[- ]?(?:check|referenc)\w*|filter(?:ed)?|only|just|about|over|into|match\w*|"
+                     r"scan|analy[sz]e|review|run|build|create|make|find|count|look|see|now|is|are|was|then|"
+                     r"also|please|specifically|limited|scoped?|restricted|focus(?:ed)?|through)\b", ",", text, flags=re.I)
+    return _geography(cleaned)
+
+
+def _tracked(goal, text):
+    """A request for list combinations or Sold Properties overlap is judged outcome by outcome."""
+    items = outcomes.requested(quotes.own_words(text), _outcome_geography)
+    if not items:
+        return goal
+    for item in items:
+        for field in ("county", "state"):
+            if item.get(field):
+                goal.setdefault(field, item[field])
+        if item["kind"] == "overlap" and item.get("last_months"):
+            goal["last_months"] = item["last_months"]
+    goal.update(outcomes=items, required_data=outcomes.needs(items), operations=[],
+                completion_criteria=outcomes.guidance(items), summary_only=False, include_rows=False)
+    return goal
+
+
+def contract(text: str, *, expected="", private=False, track=True) -> dict:
     """Start with the operator's words and high-confidence coverage constraints, not a script of API calls."""
     goal = open_goal(text)
     if expected:
@@ -158,6 +182,11 @@ def contract(text: str, *, expected="", private=False) -> dict:
     ))
     groupings = re.findall(r"\b(?:group(?:ed)?|break(?:down| down))\b[^.!?\n]{0,65}?\bby (\w+)", words)
     grouping = groupings[-1] if groupings else None
+    # A ZIP named for the buy box doesn't turn an overlap request into a ranking.
+    if track and not (private or board or ranking and re.search(r"\b(?:rank\w*|position)\b", words)):
+        _tracked(goal, text)
+        if goal.get("outcomes"):
+            return goal
     if board:
         goal["required_data"].append("board")
         goal["completion_criteria"] = expected or "Every phase and page checked; unique properties and explicit gaps."
@@ -197,6 +226,7 @@ def contract(text: str, *, expected="", private=False) -> dict:
         if re.search(r"\bsystem lists?\b", words):
             goal["details"] = True
     aggregate = bool(_AGGREGATE.search(words))
+    searched = outcomes.without_filter_builds(words)
     if not goal["required_data"]:
         if (re.search(r"\b(?:every|all)\s+(?:open |completed )?tasks?\b", words)
                 or (grouping or aggregate) and re.search(r"\btasks?\b", words)):
@@ -204,7 +234,7 @@ def contract(text: str, *, expected="", private=False) -> dict:
             if status := re.search(r"\b(open|completed) tasks?\b", words):
                 goal["where"] = {"completed": status[1] == "completed"}
                 goal["operations"].append("filter")
-        elif re.search(r"\bsift ?map\b|\bmap search\b", words) and (grouping or aggregate or re.search(
+        elif re.search(r"\bsift ?map\b|\bmap search\b", searched) and (grouping or aggregate or re.search(
                 r"\b(?:all|every|each|results?|properties|how many)\b", words)
               ) and not re.search(
                 r"\b(?:make|create|save|build)\b.{0,80}\bsift ?map\b.{0,40}\b(?:filter )?presets?"
@@ -390,6 +420,8 @@ def _needs_combine(goal, tables, calc, forms):
 
 
 def _scope_error(goal, source, scope):
+    if goal.get("outcomes"):
+        return outcomes.scope_error(goal["outcomes"], source, scope)
     if source == "board" and goal.get("board"):
         name = _normalized(goal["board"])
         title = _normalized(scope.get("board", ""))
@@ -423,7 +455,22 @@ def snapshot(task):
         "datasets": [{k: t[k] for k in ("scope", "source", "row_count", "complete", "gaps")}
                      for t in proof.get("datasets", [])],
         "calculation": {k: v for k, v in calc.items() if k != "preview_only"},
+        **({"outcomes": [{k: o[k] for k in ("title", "status", "text")} for o in proof["outcomes"]]}
+           if proof.get("outcomes") else {}),
+        **({"other_calculations": proof["other_calculations"]} if proof.get("other_calculations") else {}),
     }
+
+
+def _separate(old, new, objective):
+    """True when an earlier calculation answers something the new one doesn't replace."""
+    def family(source):
+        return "siftmap" if source in EQUIVALENT["siftmap"] else source
+    before = {family(s) for s in (old.get("base"), old.get("join")) if s}
+    after = {family(s) for s in (new.get("base"), new.get("join")) if s}
+    if not before & after:
+        return True
+    return (calculations.compare_ask(objective) and not old.get("join") and not new.get("join")
+            and old["dataset"] != new["dataset"] and "+" not in str(old["dataset"]) + str(new["dataset"]))
 
 
 def _tool(name, description, properties, required, run):
@@ -444,13 +491,62 @@ class Assignment:
         if self.goal.get("helper") == payload.get("owner") and not self.private:
             self.goal.pop("helper", None)
         self.calculation, self.rows, self.spec = {}, [], {}
+        self.earlier = []  # (facts, rows, spec) for other datasets, oldest first
+        self.agent, self.handed_to, self.handoff = None, "", {}
+        if self.goal.get("outcomes") and self._relayed():
+            self.goal = contract(self.goal.get("objective") or payload.get("text", ""), track=False)
+        self.connected = origin.connection()
+        # A correction can drop the tracked outcomes and keep sealed reads. Those stay checked.
+        kept = saved.get("seal") or any(isinstance(f, dict) and (f.get("origin") or f.get("withheld"))
+                                        for f in (payload.get("findings") or {}).values())
+        self.distrusted = bool(self.sealing or kept) and (
+            origin.foreign(saved.get("seal"), payload) or outcomes.distrust(self))
+        if self.distrusted:  # Nothing from a doubtful owner reaches a calculation, a model or an answer.
+            self.tables, self.reads = [], []
+            self.payload = {**payload, "datasets": [], "findings": {}}
+            saved = {}
         self._sync_steps()
-        if saved.get("calculation"):
+        for spec in [*saved.get("earlier", []), *([saved["calculation"]] if saved.get("calculation") else [])]:
             try:
-                self.calculate(saved["calculation"])
+                self.calculate(spec)
             except ValueError:
                 # The inputs may have been retired by a correction. Require new proof.
                 pass
+
+    def _relayed(self):
+        return bool(self.private or any(self.payload.get(k) for k in (
+            "handed_off_by", "internal", "delegated", "practice_id", "status_only", "feedback_only")))
+
+    @property
+    def tracked(self):
+        return bool(self.goal.get("outcomes"))
+
+    @property
+    def sealing(self):
+        """Whether reads made for this work are stamped with their owner."""
+        return bool(self.goal.get("outcomes") or self.payload.get("seal")
+                    or isinstance(self.payload.get("bound"), dict) and self.payload["bound"].get("sealed"))
+
+    @property
+    def began(self):
+        """The owner this turn started for."""
+        return origin.held(self.payload) or origin.scope(self.payload, self.connected)
+
+    @property
+    def moved(self):
+        return self.sealing and origin.connection() != self.connected
+
+    def seal(self, children):
+        for job in children:
+            job["payload"].update({**origin.seal(self.payload), "seal": self.began})
+
+    def calculations(self):
+        """Every calculation still standing, the latest last."""
+        return [*self.earlier, *([(self.calculation, self.rows, self.spec)] if self.calculation else [])]
+
+    def kept(self):
+        """Specs to carry across a pause, beside the latest one."""
+        return [spec for _, _, spec in self.earlier]
 
     def _sync_steps(self):
         """Mark planned steps done when a verified dataset for their source is already in self.tables."""
@@ -525,14 +621,36 @@ class Assignment:
         return {"ok": True, "requirements": self.goal, "note": "The plan is not a result. Run the first ready step now."}
 
     def calculate(self, spec):
+        before = self.calculations()
         self.calculation, self.rows, self.spec = {}, [], {}
-        facts, rows = calculations.analyze(
-            self.tables, spec, objective=self.goal.get("objective") or self.payload.get("text", ""),
-        )
+        objective = self.goal.get("objective") or self.payload.get("text", "")
+        try:
+            facts, rows = calculations.analyze(self.tables, spec, objective=objective)
+        except ValueError:
+            if self.tracked:
+                self.earlier = before
+            raise
+        if self.tracked or not (self.private or self.payload.get("handed_off_by") or self.payload.get("internal")
+                                or self.goal.get("market_source") or "board" in self.goal.get("required_data", [])):
+            self.earlier = [c for c in before if _separate(c[0], facts, objective)][-4:]
         self.calculation, self.rows, self.spec = facts, rows, spec
         return {"ok": True, "verified": facts}
 
+    def _primary(self):
+        """The calculation the contract is about. A later one on another dataset doesn't displace it."""
+        if not self.earlier or self.tracked or not self.calculation:
+            return
+        every = self.calculations()
+        for pick in reversed(every):
+            self.calculation, self.rows, self.spec = pick
+            if not self._gaps():
+                self.earlier = [c for c in every if c is not pick]
+                return
+        self.calculation, self.rows, self.spec = every[-1]
+
     def tools(self, agent, children):
+        self.agent = agent
+
         def collect(request):
             if request.get("source") in datasets.SOLD_SETS and self.goal.get("last_months"):
                 args = request.get("args") or {}
@@ -540,9 +658,11 @@ class Assignment:
                     request = {**request, "args": {**args, "last_months": self.goal["last_months"]}}
             job = datasets.branch(agent, request, self.payload["text"])
             if not self.goal:
-                self.goal.update(contract(self.payload["text"]))
+                self.goal.update(contract(self.payload["text"], track=not self._relayed()))
             source = request["source"]
             args = job["payload"]["args"]["args"]
+            if self.tracked and (refused := outcomes.unasked_read(self.goal, source)):
+                raise ValueError(refused)
             if source in datasets.COUNTY_SETS:
                 # Explicit date lists are checked against the available window on return.
                 check = dict(args, last_months=self.goal.get("last_months")) if "months" in args else args
@@ -632,6 +752,14 @@ class Assignment:
         ]
 
     def record(self, tool, args, result, failed):
+        if self.tracked and tool.skill:
+            try:
+                wrote = outcomes.write_record(tool, args, json.loads(result), failed)
+            except ValueError:
+                wrote = None
+            if wrote:
+                self.reads.append(wrote)
+                return
         if tool.name != "datasift_account" or args.get("action") not in (jobs._READS - DISCOVERY) | {"map-detail"}:
             return
         try:
@@ -640,9 +768,30 @@ class Assignment:
             facts = {"excerpt_only": result[:500]}
             failed = True
         self.reads.append({"action": args["action"], "ok": not failed and read_ok(facts), "facts": compact(facts)})
+        if self.payload.get("bound") and isinstance(args.get("args"), dict):
+            self.reads[-1].update(target=args["args"], raw=privacy.mask_phones(facts))
+            if self.sealing:
+                self.reads[-1]["origin"] = origin.stamp(self.payload)
+
+    def _live_checks(self, report=None):
+        """What this bound investigation really read for each subject, from reads the runtime recorded."""
+        reads = [{**r, "facts": r["raw"]} for r in self.reads if "raw" in r]
+        for finding in (self.payload.get("findings") or {}).values():
+            if finding.get("action"):
+                reads.append({"action": finding["action"], "ok": finding["ok"] and not finding.get("unverified"),
+                              "facts": finding.get("facts"), "target": finding.get("target"),
+                              "origin": finding.get("origin"), "withheld": finding.get("withheld")})
+        return outcomes.live_checks(self.payload["bound"], reads, self.tables, self.payload, report)
+
+    def _withhold(self):
+        self.goal = {k: v for k, v in self.goal.items() if k not in ("awaiting", "offer", "errors")}
+        if self.goal.get("outcomes"):
+            self.goal["outcomes"] = [{k: v for k, v in i.items() if k != "chosen"} for i in self.goal["outcomes"]]
+        self.goal.update(status="blocked", gaps=["a verified account connection"])
+        return evidence.WITHHELD + ".", origin.stop(self.payload), []
 
     def sources(self):
-        reads = list(self.reads)
+        reads = [{k: v for k, v in r.items() if k != "raw"} for r in self.reads]
         for finding in (self.payload.get("findings") or {}).values():
             action = finding.get("action")
             if action and action not in DISCOVERY:
@@ -657,8 +806,14 @@ class Assignment:
 
     def gaps(self):
         """Check sources, coverage and computation, never a claim in prose."""
-        if not self.managed:
+        if not self.managed or self.distrusted:
             return []
+        if self.tracked:
+            return outcomes.gaps(outcomes.evaluate(self))
+        self._primary()
+        return self._gaps()
+
+    def _gaps(self):
         reads = {r["action"] for r in self.sources() if r["ok"]}
         missing = []
         calc = self.calculation
@@ -770,8 +925,121 @@ class Assignment:
         errors.extend(issue for t in self.tables for issue in t["issues"])
         return list(dict.fromkeys(errors))
 
+    def _kept_others(self, calcs=None):
+        """Earlier calculations on other datasets that are in scope."""
+        for facts, _, _ in self.earlier if calcs is None else calcs:
+            used = [t for t in self.tables if t["id"] in str(facts["dataset"])]
+            if not any(_scope_error(self.goal, t["source"], t["scope"]) for t in used):
+                yield facts
+
+    def _others(self, calcs=None):
+        lines = []
+        for facts in self._kept_others(calcs):
+            noun = datasets.NOUNS.get(facts["base"], "rows")
+            if facts.get("market") and facts.get("rank_by"):
+                line = calculations.rank_summary(facts, tables=self.tables, objective="")
+            elif facts.get("join"):
+                line = f"I matched {facts['matched']} of {facts['selected']} qualifying {noun} by {facts['on']}."
+            else:
+                line = calculations.summary(facts, noun)
+            if facts.get("reasons"):
+                line += " Exceptions: " + "; ".join(f"{n} {r.lower()}" for r, n in facts["reasons"].items()) + "."
+            lines.append(f"{facts['base'].replace('-', ' ').capitalize()}: {line}")
+        return lines
+
+    def _finish_tracked(self, text, facts):
+        results = outcomes.evaluate(self)
+        covered = {"records", "preset-records", "sold-properties", *outcomes.MAP_SOURCES}
+        extra = self._others([c for c in self.calculations() if c[0]["base"] not in covered])
+        answer = outcomes.render(results, [*extra, *outcomes.side_work(self)])
+        target = self.handed_to
+        if target and not any(i.get("to") == target for i in self.goal["outcomes"]):
+            answer += f"\nPassing this to {target.title()}."
+        status = outcomes.overall(results)
+        still = [f"{r['title']}: {r['status']}" for r in results if r["status"] not in outcomes.SETTLED]
+        if str(text).startswith("I stopped because"):
+            answer = f"{text}\n{answer}"
+        asked = clarification(text, self.goal) if still else ""
+        waiting = asked or next((r["evidence"]["awaiting"] for r in results
+                                 if r["evidence"].get("awaiting") == "state"), "")
+        offer = next((r["evidence"]["offer"] for r in results if r["evidence"].get("offer")), None)
+        self.goal.pop("offer", None)
+        if self.goal.get("awaiting") == "record":
+            del self.goal["awaiting"]
+        if offer:
+            self.goal.update(awaiting="record", offer=offer)
+            status = "blocked"
+        elif waiting in ("county", "state", "last_months", "market"):
+            if asked and text.strip() not in answer:
+                answer += "\n" + text.strip()
+            self.goal["awaiting"] = waiting
+            status = "blocked"  # answer_input resumes only from here.
+        elif not asked and any(r["evidence"].get("awaiting") == "condition" for r in results):
+            self.goal["awaiting"] = "condition"
+            status = "blocked"
+        elif still and not asked and (question := outcomes.question(text)):
+            answer += "\n" + question
+        self.goal.update(status=status, gaps=still)
+        if errors := self.problems():
+            self.goal["errors"] = errors[:4]
+        facts["outcomes"] = outcomes.proof(results)
+        files = [f for r in results for f in r["files"]]
+        ok = status == "verified"
+        return answer, {"ok": ok, "source": "assignment", "facts": privacy.mask_phones(facts),
+                        "error": "" if ok else "Still open: " + "; ".join(still),
+                        "origin": origin.stamp(self.payload)}, files
+
+    def held_transfer(self, tool, args):
+        """Why a tracked request's work can't go to that teammate yet."""
+        if not self.tracked or tool not in ("hand_off", "delegate"):
+            return ""
+        if self.distrusted:
+            return evidence.WITHHELD + "."
+        who = str(args.get("teammate") or "").strip().casefold()
+        return outcomes.held_transfer(self, who, delegate=tool == "delegate", args=args)
+
+    def bind_transfer(self, job, args):
+        """Stamp the outcome and exact result a delegated job was created for."""
+        if self.tracked:
+            who = str(args.get("teammate") or "").strip().casefold()
+            if bound := outcomes.transfer(self, who, delegate=True, args=args)[1]:
+                data = job["payload"]
+                if "bound" in data:
+                    return
+                # The receiver gets the validated task. The model's wording only had to agree with it.
+                data.update(bound=privacy.mask_phones(bound), text=bound["instruction"],
+                            expected=bound["expected"], **origin.carry(self.payload))
+                if "inputs" in data:
+                    data["inputs"] = {}
+                if job.get("task_type") == "skill_job" and isinstance(data.get("args"), dict):
+                    data["args"] = outcomes.aimed(bound, data.get("tool"), data["args"])
+                if job.get("task_type") == "read_objective":
+                    data["objective"] = {**open_goal(bound["instruction"]), "required_data": ["live-read"],
+                                         "completion_criteria": bound["expected"]}
+
+    def hand_over(self, target, text, request=""):
+        """(answer, evidence, files) for a turn that ends in a handoff. The summary survives the transfer."""
+        if not self.tracked:
+            return self._withhold() if self.distrusted or self.moved else (text, {}, [])
+        if self.distrusted:
+            return self._withhold()
+        self.handed_to = target
+        if bound := outcomes.transfer(self, target, args={"request": request})[1]:
+            self.handoff = {"kind": "hand_off", "agent": target, "request": bound["instruction"], "stage": "queued",
+                            "bound": privacy.mask_phones(bound)}
+        return self.finish("", [])
+
     def _answer(self, text, files):
         """Use verified numbers for tabular requests. Only the owner can export the requested projection."""
+        answer = self._main_answer(text, files)
+        if others := self._others():
+            answer = "\n".join([answer, *others])
+            reasons = [r for facts in self._kept_others() for r in facts.get("reasons", {})]
+            if reasons and self.goal.get("status") == "verified":
+                self.goal.update(status="partial", gaps=list(dict.fromkeys(reasons)))
+        return answer
+
+    def _main_answer(self, text, files):
         calc = self.calculation
         tables = [t for t in self.tables if not t["issues"] and not _scope_error(self.goal, t["source"], t["scope"])]
         base = next((t for t in tables if t["id"] == calc.get("dataset")), None)
@@ -849,12 +1117,24 @@ class Assignment:
 
     def finish(self, text, gaps):
         """Return compact proof and, for the owner only, a deterministic full result when requested."""
+        if self.distrusted or self.moved:
+            return self._withhold()
         reads = self.sources()
         if not self.managed and not reads:
             return text, {}, []
         facts = {"reads": reads, "datasets": [datasets.manifest(t) for t in self.tables]}
+        if self.tracked:
+            return self._finish_tracked(text, facts)
+        if self.private and isinstance(self.payload.get("bound"), dict):
+            checked = self._live_checks(str(text or ""))
+            if checked.get("withheld"):
+                return self._withhold()
+            facts.update(**checked, report=str(text or "")[:24000])
         if self.calculation:
             facts["calculation"] = self.calculation
+        if self.earlier:
+            facts["other_calculations"] = [{k: v for k, v in c.items() if k != "preview_only"}
+                                           for c, _, _ in self.earlier]
         files = []
         if gaps:
             errors = self.problems()
@@ -882,6 +1162,8 @@ class Assignment:
             text = self._answer(text, files)
         evidence = {"ok": not gaps, "source": "read objective" if self.private else "assignment",
                     "facts": privacy.mask_phones(facts), "error": text if gaps else ""}
+        if self.sealing:
+            evidence["origin"] = origin.stamp(self.payload)
         return text, evidence, files
 
 
@@ -907,6 +1189,22 @@ def answer_input(previous, text):
     field = previous.get("awaiting")
     if not field or previous.get("status") != "blocked" or not previous.get("required_data"):
         return None
+    if field == "record":
+        items = outcomes.chosen(previous.get("outcomes") or [], previous.get("offer"), text)
+        if items is None or held(text):
+            return None
+        goal = {k: v for k, v in previous.items() if k not in {"awaiting", "offer", "errors", "gaps"}}
+        goal.update(outcomes=items, completion_criteria=outcomes.guidance(items), status="open")
+        return goal
+    if field == "condition":
+        items = outcomes.settled(previous.get("outcomes") or [], text)
+        if items is None or held(text):
+            return None
+        goal = {k: v for k, v in previous.items() if k not in {"awaiting", "errors", "gaps", "last_months"}}
+        goal.update(outcomes=items, completion_criteria=outcomes.guidance(items), status="open",
+                    objective=f"{previous['objective']}\n{field}: {text.strip()}")
+        goal.update({k: i[k] for i in items if i["kind"] == "overlap" for k in ("last_months",) if i.get(k)})
+        return goal
     answer = re.sub(r"^(?:actually[, ]+|use |the )+", "", text.strip(), flags=re.I).rstrip(".! ")
     answer = re.sub(r" (?:please|instead)$", "", answer, flags=re.I)
     if (not answer or len(answer.split()) > 7 or held(answer)
@@ -944,5 +1242,8 @@ def answer_input(previous, text):
         goal.update(place)
     else:
         return None
+    if goal.get("outcomes"):
+        goal["outcomes"] = outcomes.answered(goal["outcomes"], field, goal)
+        goal["completion_criteria"] = outcomes.guidance(goal["outcomes"])
     goal.update(status="open", objective=f"{previous['objective']}\n{field}: {answer}")
     return goal

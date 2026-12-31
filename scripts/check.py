@@ -29,7 +29,8 @@ APP_MODULES = [
     "app.scheduler", "app.dispatcher", "app.hello", "app.spend", "app.main", "app.channels", "app.chat", "app.inbox",
     "app.gateway", "app.discord_api", "app.discord_gateway", "app.slack_api", "app.slack_gateway",
     "app.supervisor", "app.discord_audio", "app.listening", "app.rooms", "app.conversation", "app.work", "app.jobs",
-    "app.objectives", "app.datasets", "app.calculations", "app.quotes",
+    "app.objectives", "app.datasets", "app.calculations", "app.quotes", "app.outcomes", "app.evidence",
+    "app.origin",
 ]
 _DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -1265,6 +1266,7 @@ def check_replays() -> None:
         "test_handoffs.Handoffs",
         "test_approval_questions.ApprovalQuestions",
         "test_objectives.ObjectiveTests",
+        "test_outcomes",
         "test_agent_access.Access",
         "test_agent_access.WriteApprovalGate",
         "test_agent_access.FrozenApproval",

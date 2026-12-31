@@ -15,7 +15,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from . import batch, bus, chat, config, conversation, jobs, llm, objectives, rooms, scheduler, timings, work
+from . import batch, bus, chat, config, conversation, jobs, llm, objectives, origin, rooms, scheduler, timings, work
 from .registry import Agent, load_agents
 from .runner import run_agent
 
@@ -160,10 +160,17 @@ def _handoff(tx, row, nxt):
         raise ValueError("Circular transfer")
     data = dict(nxt.get("payload") or {})
     if nxt["task_type"] == "operator_message":
+        data.pop("account_id", None)
+        data.pop("drew_on", None)
+        data.update(origin.carry(row["payload"]))
+        drew_on = [owner] if (owner := origin.drawn(row)) else []
+        carried = conversation.carry(tx, row, drew_on=drew_on)
+        if drew_on and not origin.held(data):
+            data["drew_on"] = drew_on[0]
         data.update(delegated=True, assignment=True, operator_id=row["payload"].get("operator_id"),
                     voice=rooms.transfer(tx, row, target), also_typed=row["payload"].get("also_typed", False),
                     asked=conversation.operator_words(row["payload"]),
-                    objective=objectives.open_goal(data.get("text") or ""), carried=conversation.carry(tx, row))
+                    objective=objectives.open_goal(data.get("text") or ""), carried=carried)
     child = tx.insert(
         target, nxt["task_type"], data, f"agent:{row['target_agent']}",
         conversation_id=row.get("conversation_id"), thread_id=row["thread_id"],
@@ -209,6 +216,8 @@ def deliver(task):
             row["available_at"] = bus._now(0.25)
             tx.save(row)
             return False
+        if origin.release(row):
+            tx.event(row["id"], row["target_agent"], "withheld", {})
         if _voice_only(tx, row):
             # Queue, transfer and history commit together, even with competing workers.
             _finish_delivery(tx, row)
