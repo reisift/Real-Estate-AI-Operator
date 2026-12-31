@@ -3,11 +3,26 @@ from __future__ import annotations
 
 import re
 
-from . import bus, chat
+from . import bus, channels, chat, registry
 from .channels import MENTION_TOKEN
-from .registry import load_agents
 
-CHAIN = ["atlas", "diggs", "reed", "roma", "quinn"]
+
+def order_for(members=None) -> list[str]:
+    """Who speaks, in order: the team lead, then each agent's next_teammate, then everyone else."""
+    return registry.in_order(members, first=channels.load()["team"]["lead"])
+
+
+def _waking(order: list[str]) -> str:
+    names = [registry.label(n) for n in order]
+    return ", ".join(names[:-1]) + (", and " if len(names) > 2 else " and ") + names[-1]
+
+
+def _only(text: str, allowed: frozenset[str]) -> bool:
+    """True when every word is an allowed one or part of an agent's name."""
+    if all(w in allowed for w in re.findall(r"[a-z0-9']+", text)):
+        return True
+    rest = re.sub(rf"(?<![\w-]){registry.pattern()}(?![\w-])", " ", text)
+    return all(w in allowed for w in re.findall(r"[a-z0-9']+", rest))
 
 _HELLO_TRIGGERS = (
     "hello world",
@@ -48,8 +63,7 @@ def is_hello_trigger(text: str) -> bool:
     t = _normalize(text)
     if not any(trigger in t for trigger in _HELLO_TRIGGERS):
         return False
-    names = {n for a in load_agents().values() for n in (a.name.lower(), (a.display_name or "").lower()) if n}
-    return all(w in _GREETING_WORDS or w in names for w in re.findall(r"[a-z0-9']+", t))
+    return _only(t, _GREETING_WORDS)
 
 
 def is_pitch_trigger(text: str) -> bool:
@@ -58,21 +72,18 @@ def is_pitch_trigger(text: str) -> bool:
     if not any(trigger in t for trigger in _PITCH_TRIGGERS):
         return False
     # Allow short wrappers around the trigger; reject if it looks like a real work request.
-    extras = re.findall(r"[a-z0-9']+", t)
     allowed = frozenset(
         "how cool is datasift data sift why tell me about whats what's team guys "
         "please pls so hey hi yo".split()
     )
-    names = {n for a in load_agents().values() for n in (a.name.lower(), (a.display_name or "").lower()) if n}
-    return all(w in allowed or w in names for w in extras)
+    return _only(t, allowed)
 
 
 def start_meet_the_team(channel_id: str, reply_to: str | None, chain: list[str] | None = None) -> dict:
     """The first agent says hello, then each hands the mic to the next, in the same channel."""
-    chain = list(chain or CHAIN)
+    chain = list(chain or order_for())
     if len(chain) > 1:
-        names = [n.title() for n in chain]
-        who = ", ".join(names[:-1]) + (", and " if len(names) > 2 else " and ") + names[-1]
+        who = _waking(chain)
         chat.post(
             channel_id,
             f"Hello World. Waking {who}. They'll introduce themselves and pass the mic.",
@@ -91,10 +102,9 @@ def start_meet_the_team(channel_id: str, reply_to: str | None, chain: list[str] 
 
 def start_datasift_pitch(channel_id: str, reply_to: str | None, chain: list[str] | None = None) -> dict:
     """Each agent weighs in on DataSift from brain/datasift/, then passes the mic."""
-    chain = list(chain or CHAIN)
+    chain = list(chain or order_for())
     if len(chain) > 1:
-        names = [n.title() for n in chain]
-        who = ", ".join(names[:-1]) + (", and " if len(names) > 2 else " and ") + names[-1]
+        who = _waking(chain)
         chat.post(
             channel_id,
             f"DataSift pitch. Waking {who} — each one takes their angle from the brain.",

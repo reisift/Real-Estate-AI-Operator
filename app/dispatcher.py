@@ -15,8 +15,9 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from . import batch, bus, chat, config, conversation, jobs, llm, objectives, rooms, scheduler, timings, work
+from . import batch, bus, chat, config, conversation, jobs, llm, objectives, registry, rooms, scheduler, timings, work
 from .registry import Agent, load_agents
+from . import lookups  # noqa: E402
 from .runner import run_agent
 
 WORKER_ID = f"{socket.gethostname()}-{os.getpid()}"
@@ -99,7 +100,7 @@ def _post(agent: str, task: dict, text: str, reply_to: str | None, nonce: str) -
     data = task.get("payload") or {}
     relay = data.get("handed_off_by") or data.get("guest_of")
     if relay and relay != agent:
-        return chat.post_message(channel, f"**{agent.title()}:** {text}", agent=relay, reply_to=reply_to, nonce=nonce)
+        return chat.post_message(channel, f"**{registry.label(agent)}:** {text}", agent=relay, reply_to=reply_to, nonce=nonce)
     return None
 
 
@@ -164,11 +165,13 @@ def _handoff(tx, row, nxt):
                     voice=rooms.transfer(tx, row, target), also_typed=row["payload"].get("also_typed", False),
                     asked=conversation.operator_words(row["payload"]),
                     objective=objectives.open_goal(data.get("text") or ""), carried=conversation.carry(tx, row))
+    lookups.stamp(data, row["payload"])
+    wait = max(0.0, float(data[lookups.HOLD]["until"]) - time.time()) if lookups.holding(data) else 0
     child = tx.insert(
         target, nxt["task_type"], data, f"agent:{row['target_agent']}",
         conversation_id=row.get("conversation_id"), thread_id=row["thread_id"],
         slack_channel=row["slack_channel"], slack_thread=row["slack_thread"],
-        hop=row["hop"] + 1, priority=bus.LIVE,
+        hop=row["hop"] + 1, priority=bus.LIVE, delay=wait,
     )
     tx.event(row["id"], row["target_agent"], "handoff", {"to": target, "child": str(child["id"])})
 

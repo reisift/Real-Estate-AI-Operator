@@ -94,10 +94,41 @@ def _datasets(tx, parent, children):
             yield from _datasets(tx, child, tx.children(child["id"]))
 
 
+from . import lookups  # noqa: E402
+
+
+def _limit(tx, row):
+    """A no-lookups limit anywhere above this job holds here, even if it was added after the job was queued.
+    Returns how long this job still has to wait while the operator says which work a limit was for."""
+    above, parent_id = [], row.get("parent_task_id")
+    while parent_id and len(above) < 20:
+        parent = tx.task(parent_id, lock=False)
+        if not parent:
+            break
+        above.append({**parent["payload"], "kind": parent["task_type"]})
+        parent_id = parent.get("parent_task_id")
+    own = {**row["payload"], "kind": row["task_type"]}
+    limits = lookups.carried(own, *above)
+    hold = limits.pop(lookups.HOLD, None) or (own.get(lookups.HOLD) if lookups.holding(own) else None)
+    row["payload"].update(limits)
+    if lookups.expired(own):
+        row["payload"].pop(lookups.HOLD, None)
+    return max(0.0, float(hold["until"]) - time.time()) if hold and not limits.get(lookups.FIELD) else 0.0
+
+
+def _wait(tx, row, seconds):
+    row.update(status="pending", claimed_by=None, claimed_at=None, available_at=bus._now(seconds),
+               attempts=max(0, row["attempts"] - 1))
+    tx.save(row)
+
+
 def start(task):
     with bus.transaction(bus.key(task)) as tx:
         row = tx.task(task["id"])
         if not bus.owns(row, task, ("claimed",)):
+            return None
+        if seconds := _limit(tx, row):
+            _wait(tx, row, seconds)
             return None
         row.update(status="running", claimed_at=bus._now())
         if row["payload"].get("assignment") and not row["payload"].get("objective"):
@@ -187,6 +218,11 @@ def save(task, started, run):
         data = row["payload"]
         if _outdated(tx, row, started, run.calls, run.turns, run.cost_usd):
             return False
+        if (run.evidence or {}).get("held_back"):
+            # Nothing ran. It goes back in line until the operator answers.
+            row["result"] = _usage(row, run.calls, run.turns, run.cost_usd)
+            _wait(tx, row, _limit(tx, row))
+            return False
         result = row["result"] = {
             "text": privacy.mask_phones(run.text), "reply": privacy.mask_phones(run.reply or run.text),
             **_usage(row, run.calls, run.turns, run.cost_usd),
@@ -199,6 +235,8 @@ def save(task, started, run):
             result["dataset"] = run.dataset
         if run.objective:
             data["objective"] = privacy.mask_phones(run.objective)
+        data.update({k: v for k, v in lookups.carried({**data, "kind": row["task_type"]}, started).items()
+                     if k != lookups.HOLD})
         if run.posts:
             result["posts"] = [[name, privacy.mask_text(text)] for name, text in run.posts]
         if run.files:
@@ -211,8 +249,12 @@ def save(task, started, run):
             if len(keys.union(job["retry_key"] for job in run.children)) > MAX_BRANCHES:
                 raise ValueError("Too many parallel assignments")
             data.update(assignment=True, checkpoint=run.checkpoint)
+            # Advice comes back in seconds, so the combined answer is the only post.
+            quiet = (all(job["task_type"] == "specialist" for job in run.children)
+                     and (data.get(lookups.FIELD) or objectives.advice_only(conversation.operator_words(data))
+                          or objectives.advice_only(data.get("original") or "")))
             if (row["task_type"] == "operator_message" and not row["parent_task_id"]
-                    and not data.get("brief")):
+                    and not data.get("brief") and not quiet):
                 data["brief"] = privacy.mask_phones(
                     (run.reply or "").strip()
                     or ASSIGNMENT_FALLBACK
@@ -258,7 +300,7 @@ def save(task, started, run):
             bus.finish(tx, row)
             return False
         if row["task_type"] == "operator_message":
-            if hit := rate_queue.is_budget_error(result.get("text") or ""):
+            if not data.get(lookups.FIELD) and (hit := rate_queue.is_budget_error(result.get("text") or "")):
                 group, needed = hit
                 rate_queue.enqueue(row, group=group, calls_needed=needed, reason=result.get("text") or "")
                 note = ("\n\nI've queued this task to run automatically as soon as the hourly DataSift "
@@ -283,7 +325,7 @@ def _missing(tx, row, message):
     if row["parent_task_id"]:
         bus.finish(tx, row, message)
         return
-    if row["task_type"] == "operator_message":
+    if row["task_type"] == "operator_message" and not data.get(lookups.FIELD):
         if hit := rate_queue.is_budget_error(message):
             group, needed = hit
             rate_queue.enqueue(row, group=group, calls_needed=needed, reason=message)

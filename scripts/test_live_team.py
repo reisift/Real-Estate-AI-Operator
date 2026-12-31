@@ -29,7 +29,8 @@ os.environ.setdefault("PYTHON_DOTENV_DISABLED", "1")
 
 import datasift_account as client  # noqa: E402
 
-from app import batch, bus, config, datasets, jobs, registry, runner, scheduler, skills, state  # noqa: E402
+from app import (batch, bus, channels, config, datasets, hello, jobs, objectives, registry, runner,  # noqa: E402
+                 scheduler, skills, state)
 from app.registry import load_agents  # noqa: E402
 from test_objectives import check_private_reads  # noqa: E402
 
@@ -112,6 +113,29 @@ class Access(Offline):
         for agent in self.mine.values():
             with self.subTest(employee=agent.name):
                 check_private_reads(self, agent)
+
+    def test_every_employee_is_introduced_addressed_and_can_be_consulted(self):
+        registry.forget()
+        self.addCleanup(registry.forget)
+        room = channels.Room("team", "general", channels.team_members())
+        self.assertEqual(sorted(hello.order_for(room.members)), sorted(self.agents))
+        for agent in self.mine.values():
+            with self.subTest(employee=agent.name):
+                self.assertEqual(channels.named_members(room, f"{agent.name}, how are our leads?"), [agent.name])
+                other = next((a for n, a in self.agents.items() if n != agent.name), None)
+                if other is None:
+                    continue
+                said = f"{other.name}, ask {agent.name} for advice on a cold lead. What would they check first?"
+                self.assertEqual(objectives.consulted(said, other.name), [agent.name])
+                sink: list[dict] = []
+                tool = skills.delegate_tool(other, sink)
+                args = {"teammate": agent.name, "request": "What would you check?", "inputs": {},
+                        "tool": "analysis", "expected": "One check."}
+                self.assertEqual(runner._permission(tool, args, {"operator_id": "op"}, said, ""), "")
+                self.assertTrue(runner._permission(tool, {**args, "tool": "read_objective"}, {"operator_id": "op"},
+                                                   said, ""))
+                self.assertTrue(tool.run(args)["ok"])
+                self.assertEqual([(j["target_agent"], j["task_type"]) for j in sink], [(agent.name, "specialist")])
 
 
 class Settings(Offline):

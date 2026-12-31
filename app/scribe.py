@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
+from . import registry
 from .ear import BYTES_PER_SECOND, RATE
 
 log = logging.getLogger(__name__)
@@ -32,12 +33,15 @@ _KEYTERMS = (
     "Doors to Deal",
     "skip trace",
     "investor transactions",
-    "Atlas",
-    "Roma",
-    "Diggs",
-    "Reed",
-    "Quinn",
 )
+# Scribe's realtime limits on keyterms.
+_MAX_TERMS, _MAX_TERM = 50, 50
+
+
+def keyterms() -> list[str]:
+    """The product words, then everyone on the team."""
+    team = [" ".join(str(a.label).split()) for a in registry.roster().values()]
+    return list(dict.fromkeys([*_KEYTERMS, *(n for n in team if 0 < len(n) <= _MAX_TERM)]))[:_MAX_TERMS]
 
 
 def scribe_url() -> str:
@@ -47,7 +51,7 @@ def scribe_url() -> str:
         ("commit_strategy", "manual"),
         ("num_channels", "2"),
     ]
-    params.extend(("keyterms", term) for term in _KEYTERMS)
+    params.extend(("keyterms", term) for term in keyterms())
     return "wss://api.elevenlabs.io/v1/speech-to-text/realtime?" + urlencode(params)
 
 

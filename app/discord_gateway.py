@@ -30,7 +30,7 @@ packages.prepare_discord()  # before discord.py: text chat must load even when a
 
 import discord  # noqa: E402
 
-from . import bus, config, inbox, rooms, scope, state, supervisor, voice  # noqa: E402
+from . import bus, config, inbox, registry, rooms, scope, state, supervisor, voice  # noqa: E402
 from .channels import Room, named_members, room_for, team_members  # noqa: E402
 
 # Voice is an optional add-on (requirements-voice.txt). VOICE_OFF says why it can't run here.
@@ -115,7 +115,8 @@ def _agent_stop_names() -> dict[str, str]:
     Reading agents/ off disk here blocked the Discord heartbeat: this runs on every
     mic frame while someone is replying, and a stalled path lookup took the whole gateway down.
     """
-    return {folder.lower(): folder for folder in config.DISCORD_AGENTS}
+    roster = {alias: name for alias, name in registry.remembered().items() if name in config.DISCORD_AGENTS}
+    return roster | {folder.lower(): folder for folder in config.DISCORD_AGENTS}
 
 
 def _named_stop_re() -> re.Pattern[str] | None:
@@ -193,7 +194,7 @@ def _command(text, busy):
     rest = text[match.end():].lstrip(" .,!?:—-") if match else ""
     if rest and (re.match(r"^(?:how|when|what|which|where|why|is|are|do|did|can|use|instead|actually|i meant|"
                           r"have|ask|give|show|tell|pull|run|check|look|find|search|and|not)\b", rest, re.I)
-                 or rest.split()[0].strip("@,.").lower() in config.DISCORD_AGENTS):
+                 or any(re.match(rf"@?{re.escape(n)}(?![\w-])", rest, re.I) for n in _agent_stop_names())):
         return targets, rest
     if not match and not _rejection_only(text) and ("?" in text or _NEXT_ASK.search(text)):
         return None, text
@@ -327,7 +328,7 @@ def _voice_help(agent: str) -> str:
         return "Voice isn't available where I'm running. Text still works here. Setup: guides/HOW_TO_GIVE_AN_AGENT_A_VOICE.md"
     if not voice.voice_ready(agent):
         return "Voice needs an ElevenLabs key and voice ID. Text still works here."
-    name = agent.title()
+    name = registry.label(agent)
     return (
         f"Join a Discord voice channel, then type `{name}, join me in voice` here. "
         "Spoken replies stay in voice by default. Say or type `chat copies on` or `chat copies off` for this call. "
@@ -376,7 +377,7 @@ class AgentBot(discord.Client):
         current = getattr(getattr(message.author, "voice", None), "channel", None)
         if self.call and (str(message.channel.id) == self._origin or current == self.call.channel):
             await self._disconnect()
-            await message.channel.send(f"{self.agent_name.title()} left voice.")
+            await message.channel.send(f"{registry.label(self.agent_name)} left voice.")
 
     async def enter_voice(self, message: discord.Message) -> None:
         """Only a human's explicit invitation opens a session. Moves start fresh."""
@@ -390,7 +391,7 @@ class AgentBot(discord.Client):
             and self._call_task and not self._call_task.done() and self.call._in_room() and time.monotonic() < self.call.expires
         ):
             # A second phrasing while the first invite was connecting shouldn't cut off the conversation.
-            await message.channel.send(f"{self.agent_name.title()} is already in your voice channel.")
+            await message.channel.send(f"{registry.label(self.agent_name)} is already in your voice channel.")
             return
         await self._disconnect()
         connection = None
@@ -410,7 +411,7 @@ class AgentBot(discord.Client):
             await message.channel.send("I couldn't join voice. I'll stay available here.")
             return
         await message.channel.send(
-            f"{self.agent_name.title()} joined voice. Say or type `chat copies on` or `chat copies off` for this call."
+            f"{registry.label(self.agent_name)} joined voice. Say or type `chat copies on` or `chat copies off` for this call."
         )
 
     async def on_message(self, message: discord.Message) -> None:
@@ -464,6 +465,7 @@ async def _run() -> None:
     split = os.getenv("CHAT_AGENT") if os.getenv("FLY_PROCESS_GROUP") == "chat" and not bus._use_memory() else None
     names = (split,) if split else config.DISCORD_AGENTS
     clients = [AgentBot(name, intents=intents) for name in names if config.DISCORD_BOT_TOKENS.get(name)]
+    registry.remember()
     watchdog = asyncio.create_task(_heartbeat(clients))
     try:
         await asyncio.gather(*(_serve(bot) for bot in clients))

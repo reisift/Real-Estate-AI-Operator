@@ -5,7 +5,7 @@ import json
 import re
 from copy import deepcopy
 
-from . import calculations, config, datasets, jobs, privacy, skills
+from . import calculations, config, datasets, jobs, privacy, registry, skills
 from .scope import STATE_CODES, STATE_NAMES
 
 DISCOVERY = {"help", "api-search", "map-filter-keys", "record-filter-keys"}
@@ -43,8 +43,501 @@ _HAVE_CHECK = re.compile(
     r"|\bif (?:i|we) have\b.{0,50}\b(?:records?|leads?|properties|addresses|in (?:the |my |our )?account)\b",
     re.I,
 )
-_HELPER = re.compile(r"\b(?:(?<!i )(?<!we )have|ask|get|delegate to)\s+@?("
-                     + "|".join(map(re.escape, config.DISCORD_AGENTS)) + r")\b", re.I)
+_ASKS = r"(?:(?<!i )(?<!we )(?<!they )have|ask|get|consult|check with|delegate (?:(?:this|it|that) )?to)"
+_AND = r"(?:\s*,\s*(?:and\s+|&\s+)?|\s+(?:and|&|plus)\s+|\s*&\s*)"
+# "Have <one> run comps and <two> check the record."
+_THEN = (r"(?=\s+(?:to\s+)?(?:run|check|look|pull|review|find|get|read|count|compare|audit|rank|search|tell|"
+         r"give|weigh|share|analy[sz]e|estimate|verify|confirm|handle|take|do|say)\b)")
+
+
+def _known() -> dict[str, str]:
+    return registry.team()
+
+
+def _anyone(known: dict[str, str]) -> str:
+    return rf"@?{registry._pattern(tuple(known))}(?![\w-])"
+
+
+def _who(said: str, known: dict[str, str]) -> str:
+    return known.get(" ".join(said.strip().lstrip("@").casefold().replace("’", "'").split()), "")
+
+
+def helpers(text: str) -> list[tuple[int, int, str]]:
+    """(start, end, agent) for every teammate the words put to work, including each name in a list."""
+    known = _known()
+    if not known or not text:
+        return []
+    text = _own(text)
+    one = _anyone(known)
+    found = []
+    for match in re.finditer(rf"\b{_ASKS}\s+({one}(?:{_AND}{one})*)", text, re.I):
+        for name in re.finditer(one, match[1], re.I):
+            found.append((match.start(), match.start(1) + name.end(), _who(name[0], known)))
+        clause = re.match(r"[^.!?;\n]*", text[match.end():])[0]
+        for more in re.finditer(rf"{_AND}({one}){_THEN}", clause, re.I):
+            found.append((match.start(), match.end() + more.end(1), _who(more[1], known)))
+    return [f for f in found if f[2]]
+
+
+# ── Asking teammates for their view ───────────────────────────────────────────
+
+_OPINION = (r"(?:advice|opinions?|input|take|takes|thoughts?|views?|viewpoints?|perspectives?|feedback|"
+            r"recommendations?|suggestions?|insights?|guidance|judgment|judgement)")
+_LEAD_IN = (r"(?:(?:please|pls|just|now|so|then|and|also|ok|okay|hey|hi|alright|go ahead and|go|"
+            r"(?:can|could|would|will) you|i (?:want|need|would like) you to|i['’]d like you to)[\s,]+)*")
+_CONSULTS = (r"(?:ask|have|get|consult(?: with)?|check with|check in with|confer with|loop in|bring in|"
+             r"run (?:this|it|that) (?:by|past)|delegate (?:(?:this|it|that) )?to)")
+_OPENS = re.compile(rf"(?:^|[.!?;:\n,]|\b(?:actually|instead|but|i meant|scratch that|never ?mind)\b)\s*{_LEAD_IN}$", re.I)
+_WEIGHING = re.compile(
+    r"\b(?:what if|what happens|if (?:i|we|you)|should (?:i|we)|whether|how (?:do|can|could|should|would) (?:i|we|you)|"
+    r"explain how|wonder\w*|curious|thinking (?:about|of)|don['’]?t|do not|never|not|no need)\b", re.I)
+_REFUSES = (r"(?:don['’]?t|do not|never|no need to|without|avoid|stop|instead of|rather than|not)\s+(?:actually\s+)?"
+            r"(?:ask(?:ing)?|consult(?:ing)?(?: with)?|delegat\w*(?: (?:this |it |that )?to)?|involv\w*|loop(?:ing)?(?: in)?|"
+            r"bring(?:ing)?(?: in)?|check(?:ing)? with|confer(?:ring)? with)")
+from . import lookups, quotes  # noqa: E402
+
+_TAKES_BACK = r"(?:actually|wait|no|nope|nah|sorry|hmm+|oh|oops|hold on|hang on|on second thought|you know what|scratch that|never ?mind|instead|correction)"
+_NO_CONSULT = re.compile(
+    r"\b(?:no|without)\s+(?:any\s+)?delegation\b|\b(?:answer|handle|do) (?:this |it |that )?(?:by )?yourself\b"
+    r"|\bkeep (?:this|it|that) (?:between us|to yourself)\b"
+    r"|(?:^|[.!?;,\n])\s*(?:(?:actually|wait|no|please)[\s,]+)*(?:never ?mind|forget (?:it|that|about it)|cancel(?: that| it| this)?|"
+    r"scratch that|stop(?: that| it)?)\s*(?=$|[.!?;,\n])", re.I)
+_SWAPS = re.compile(r"\b(?:instead|rather than|in place of|not)\b", re.I)
+_ADVICE = re.compile(
+    rf"^\W*(?:(?:for|to (?:give|share|offer|provide))\s+(?:me\s+|us\s+)?(?:\w+\s+){{0,2}}?{_OPINION}\b"
+    r"|(?:to\s+)?(?:weigh in|chime in|advise|recommend|suggest)\b"
+    r"|(?:to\s+)?(?:tell|say|share|explain)?\s*(?:me\s+|us\s+)?(?:what|how|whether|why|which|if)\b[^.!?\n]{0,40}?"
+    r"\b(?:think|thinks|would|should|recommend\w*|suggest\w*|feel)\b)", re.I)
+# Where a change of mind can start: a new clause, or right after "actually" / "no wait".
+_CLAUSE = r"(?:^|[.!?;:,\n—–(]|\s-\s|\b(?:but|and|or|so|then)\s)\s*"
+_RETHINKS = rf"(?:(?:{_TAKES_BACK}|please|let['’]?s|lets|make (?:it|that)|i (?:mean|meant)|i guess|maybe|can you|could you)[\s,]+)"
+_ONLY = r"(?:just|only|simply|solely|stick (?:with|to)|go with|keep it to|limit (?:it|this|that) to)"
+_ASK_VERB = r"(?:ask|have|get|consult(?: with)?|check with|use|include|involve|talk to|go to|hear from|need|want)"
+_PICK_ENDS = (r"(?=\s*(?:$|[.!?;:,\n)—–]|\s-\s)|\s+(?:please|pls|then|instead|for now|this time|on this|for this|here|today|"
+              r"thanks|is fine|is enough|will do|for (?:advice|input|their|his|her|an?|some)|about|on|regarding|"
+              r"and (?:not|leave|skip|no)|but|not)\b)")
+
+
+def no_lookups(text: str) -> bool:
+    """The operator ruled out live data for this request, or said the case is made up."""
+    return lookups.refused(text)
+
+
+_SELF_QUOTED = re.compile(
+    r"""\bI (?:(?:just|already|literally|specifically)\s+)?(?:said|asked(?: you)?|told you|wrote)(?: earlier| before)?[\s,:]*"""
+    r"""["“]([^"“”]+)["”]""", re.I)
+
+
+def _own(text: str) -> str:
+    """Only the operator's own words choose, drop or swap anyone. Quoted and pasted text is blanked in place.
+    A teammate's name on its own in quotes is still that name, and so is the operator repeating their own ask."""
+    text = str(text or "")
+    if not re.search(r"""[>`~"“”„«'‘’]|&gt;""", text, re.I):
+        return text
+    known = _known()
+    outer = quotes.masked(text)
+    # Inside somebody else's quote, "I said" is theirs too.
+    text = _SELF_QUOTED.sub(lambda m: m[0][:m.start(1) - m.start() - 1] + " " + m[1] + " "
+                            if outer[m.start()] == m[0][0] else m[0], text)
+    return quotes.masked(text, keep=lambda inside: bool(_who(inside, known)))
+
+
+own_words = _own
+
+
+def _named(said: str, known: dict[str, str]) -> list[str]:
+    return [n for m in re.finditer(_anyone(known), said, re.I) if (n := _who(m[0], known))]
+
+
+def _events(text: str, known: dict[str, str]) -> list[tuple[int, str, list[str]]]:
+    """Everything these words say about who's consulted, in the order said: (where, what, who).
+    what: ask, only (these and nobody else), swap (these instead), drop, stop."""
+    text = own = _own(text)
+    one = _anyone(known)
+    names = rf"(?P<names>{one}(?:(?:{_AND}|\s+(?:or|nor)\s+){one})*)"
+    picks = rf"(?P<names>{one}(?:{_AND}{one})*)"
+    found: list[tuple[int, str, list[str]]] = []
+    taken: list[tuple[int, int]] = []
+
+    def add(match, what, who=(), at=None):
+        if any(s < match.end() and match.start() < e for s, e in taken):
+            return
+        taken.append((match.start(), match.end()))
+        found.append((match.start() if at is None else at, what, list(who)))
+
+    for match in re.finditer(rf"\b{_REFUSES}\b(?:\s+(?:both\s+)?{names})?", text, re.I):
+        if match["names"]:
+            add(match, "drop", _named(match["names"], known))
+        elif not re.match(r"not\b", match[0], re.I):
+            add(match, "stop")
+    for form in (rf"\b(?:instead of|rather than|in place of|except(?: for)?|excluding|skip|but not|, not|not)\s+{names}",
+                 rf"\b(?:leave|keep)\s+{names}\s+out\b", rf"\b(?:leave|keep) out\s+{names}",
+                 rf"(?:{_CLAUSE}|\b{_TAKES_BACK}[\s,]+){_RETHINKS}*(?:please\s+)?(?:drop|remove|forget(?: about)?|exclude|"
+                 rf"ditch|lose|scratch|without|no need for|(?:we |i )?(?:don['’]?t|do not) need)\s+{names}(?!['’]s\s+(?!{_OPINION}))"):
+        for match in re.finditer(form, text, re.I):
+            add(match, "drop", _named(match["names"], known))
+    for match in _NO_CONSULT.finditer(text):
+        found.append((match.start(), "stop", []))
+
+    # "Actually, just <one>.", "only ask <one>", "<one> only", "make it <two>", "<two> instead".
+    for form, what in (
+        (rf"(?:{_CLAUSE}|\b{_TAKES_BACK}[\s,]+){_RETHINKS}*{_ONLY}\s+{_ASK_VERB}\s+(?:both\s+)?{picks}", "only"),
+        (rf"(?:{_CLAUSE}|\b{_TAKES_BACK}[\s,]+){_RETHINKS}*{_ONLY}\s+(?:both\s+)?{picks}"
+         rf"(?:['’]s?\s+(?:\w+\s+)?{_OPINION})?{_PICK_ENDS}", "only"),
+        (rf"(?:{_CLAUSE}|\b{_TAKES_BACK}[\s,]+){_RETHINKS}*{_ASK_VERB}\s+(?:just|only)\s+{picks}", "only"),
+        (rf"(?:{_CLAUSE}|\b{_TAKES_BACK}[\s,]+){_RETHINKS}*(?:{_ASK_VERB}\s+)?{picks}\s+(?:only|alone)\b", "only"),
+        (rf"(?:{_CLAUSE}|\b{_TAKES_BACK}[\s,]+){_RETHINKS}*(?:make (?:it|that)|i (?:mean|meant)|switch to|change (?:it |that )?to|"
+         rf"replace (?:them |him |her |both )?with)\s+(?:{_ONLY}\s+)?{picks}{_PICK_ENDS}", "only"),
+        (rf"(?:{_CLAUSE}){_RETHINKS}*{picks}\s+instead\b", "only"),
+        (rf"\b(?:actually|no|nope|nah|wait|sorry|i mean|instead)[\s,]+{_RETHINKS}*{picks}"
+         r"(?=\s*(?:$|[.!?;\n])|\s+(?:please|pls|then|for now)\b)", "only"),
+    ):
+        for match in re.finditer(form, own, re.I):
+            clause = re.split(r"[.!?;\n]", own[:match.start("names")])[-1]
+            if re.search(r"\b(?:what if|should (?:i|we)|whether|if (?:i|we))\b", clause, re.I):
+                continue
+            add(match, what, _named(match["names"], known), at=match.start("names"))
+
+    forms = (
+        rf"\b{_CONSULTS}\s+(?:both\s+)?{picks}",
+        rf"\b(?:get|gather|collect|bring me|give me)\s+(?:me\s+)?(?:some\s+|an?\s+)?{_OPINION}\s+from\s+(?:both\s+)?{picks}",
+        rf"\b(?:get|gather|collect|bring me|give me|i (?:want|need))\s+(?:me\s+)?{picks}(?=['’]s?\s+(?:\w+\s+)?{_OPINION}\b)",
+    )
+    for form in forms:
+        for match in re.finditer(form, own, re.I):
+            before = own[:match.start()]
+            sentence = re.split(r"[.!?;\n]", before)[-1]
+            if _WEIGHING.search(re.sub(rf"\b{_TAKES_BACK}\b", " ", sentence, flags=re.I)):
+                continue
+            lead = re.sub(rf"^\s*(?:(?:hey|hi|hello|ok|okay)[\s,]+)?{one}\s*", "", sentence, flags=re.I)
+            lead = re.sub(rf"^\s*(?:{_TAKES_BACK}[\s,]+)+", "", lead, flags=re.I)
+            if not (_OPENS.search(before) or re.fullmatch(rf"\s*{_LEAD_IN}", lead, re.I)):
+                continue
+            after = re.split(r"[.!?;\n]", own[match.end():])[0]
+            swaps = re.search(rf"\b(?:{_TAKES_BACK})\b", sentence, re.I) or re.search(r"\binstead\b", after, re.I)
+            adds = re.search(r"\b(?:also|too|as well|in addition)\b", sentence + " " + after, re.I)
+            add(match, "swap" if swaps and not adds else "ask", _named(match["names"], known))
+    return sorted(found, key=lambda e: e[0])
+
+
+def _settle(text: str, owner: str = "") -> tuple[list[str], set[str], bool]:
+    """(who's consulted once every change of mind is applied in order, who was taken off, whether anyone was asked)."""
+    known = _known()
+    if not known or not text:
+        return [], set(), False
+    chosen: list[str] = []
+    dropped: set[str] = set()
+    ever = False
+    for _, what, who in _events(text, known):
+        who = [n for n in dict.fromkeys(who) if n != owner]
+        if what == "stop":
+            chosen = []
+        elif what == "drop":
+            chosen = [n for n in chosen if n not in who]
+            dropped |= set(who)
+        elif what == "ask":
+            chosen += [n for n in who if n not in chosen]
+            dropped -= set(who)
+            ever = ever or bool(who)
+        else:
+            if what == "swap" and not chosen:
+                chosen = list(who)
+            else:
+                dropped |= set(chosen) - set(who)
+                chosen = list(who)
+            dropped -= set(who)
+            ever = ever or bool(who)
+    return chosen, dropped, ever
+
+
+def excluded(text: str) -> set[str]:
+    """Teammates the operator left out of this request, by name or by narrowing it to someone else."""
+    return _settle(text)[1]
+
+
+def consulted(text: str, owner: str = "") -> list[str]:
+    """Teammates the operator plainly told this agent to consult, after any correction in the same words.
+    A question about doing it isn't one."""
+    return _settle(text, owner)[0]
+
+
+def corrected(original: str, correction: str, owner: str = "") -> list[str]:
+    """Who is still consulted after a correction. Naming someone instead replaces the earlier picks."""
+    now = consulted(correction, owner)
+    said = _own(correction)
+    if now and _SWAPS.search(said) and not re.search(r"\b(?:also|too|as well)\b", said, re.I):
+        return now
+    return consulted(quotes.joined(original, correction), owner)
+
+
+def repicks(text: str) -> bool:
+    """These words change who's consulted on work already asked for."""
+    known = _known()
+    if not known or not text:
+        return False
+    events = _events(text, known)
+    return any(what in ("only", "swap", "drop") for _, what, _ in events) or bool(
+        consulted(text) and re.search(r"\b(?:instead|rather than|in place of)\b", _own(text), re.I))
+
+
+def calls_off(text: str) -> bool:
+    """A bare 'never mind' or 'cancel that'."""
+    said = _own(text or "")
+    return bool(_NO_CONSULT.search(said)) and len(said.split()) <= 8
+
+
+# ── Advice or live work ───────────────────────────────────────────────────────
+# Only the operator's own words can ask for live work. A model reaching for a live tool proves nothing.
+
+_DOES = (r"(?:run|rerun|re-run|execute|perform|kick off|start|launch|generate|produce|prepare|compile|build|create|"
+         r"make|save|set up|setup|add|update|edit|rename|delete|remove|merge|apply|configure|install|import|upload|"
+         r"pull|fetch|retrieve|get|grab|gather|collect|query|access|check|double[- ]check|verify|validate|confirm|"
+         r"look (?:up|at|into|through|over|for)|lookup|search|find|locate|identify|read|scan|inspect|review|audit|"
+         r"analy[sz]e|evaluate|assess|measure|calculate|compute|count|tally|total|summari[sz]e|compare|rank|score|"
+         r"sort|filter|group|break down|list|show|display|export|download|send|bring|return|provide|give|report|"
+         r"research|investigate|dig into|go through|trace|skip[- ]trace|track|monitor|estimate|price|underwrite|comp|"
+         r"overlay|map|load|open|sync|refresh|process|complete|finish|handle|do|take care of|work on|figure out|"
+         r"work out|determine|see|tell (?:me|us)|let (?:me|us) know)")
+_STRONG = (r"(?:run|rerun|re-run|execute|pull|fetch|retrieve|query|look up|lookup|search|count|tally|audit|export|"
+           r"generate|calculate|compute|rank|compare|scan|inspect|investigate|underwrite|skip[- ]trace|grab|"
+           r"check|find|list|show|read|review|analy[sz]e|get|build|create|make|save|set up|update|add)")
+_TALKS = (r"(?:advise|recommend|suggest|weigh in|chime in|opine|brainstorm|explain|describe|discuss|talk|think|"
+          r"consider|comment|critique|coach|teach|help|guide|walk|share|offer|say|answer|respond|reply|react|"
+          r"weigh|ponder|imagine|draft|write|outline|propose|pitch|role ?play|practice|pretend|judge|weigh up|"
+          r"come up with|spitball|ideate|clarify|elaborate|weigh)")
+_DATA = (r"(?:reports?|reporting|lists?|listing|counts?|totals?|numbers?|figures?|stats|statistics|metrics?|kpis?|"
+         r"data|dataset|records?|address(?:es)?|leads?|contacts?|comps?|comparables?|arv|estimates?|audits?|"
+         r"analysis|analyses|breakdowns?|summar(?:y|ies)|exports?|csv|spreadsheets?|files?|results?|rankings?|"
+         r"scores?|status(?:es)?|history|logs?|details?|info|information|brief|briefing|scorecard|dashboard|"
+         r"snapshot|inventory|pipeline|tasks?|deals?|sales|transactions?|prices?|pricing|values?|valuation|"
+         r"buyers?|owners?|properties|tags?|presets?|filters?|sequences?|fields?|boards?|usage|activity|"
+         r"averages?|medians?|percentages?|rates?|trends?|overview|rundown|update|lookup|search|pull|scan|check|"
+         r"findings|names|phone numbers?|emails?|notes|documents?|calls?|appointments?|offers?|contracts?)")
+_MUSES = re.compile(
+    r"\b(?:what|how|when|where|which|who|whether|why)\b(?:\s+(?!(?:has|have|had|is|are|was|were|need|needs|want|wants|going|got|used)\b)[\w'’-]+){0,4}?\s+(?:not\s+)?to\s+[a-z]+\b"
+    r"|\b(?:should|shouldn['’]?t|ought|would|wouldn['’]?t|could|might|thinks?|thought|feels?|believes?|prefers?|"
+    r"recommends?|suggests?|advises?|best (?:way|practice|approach)|better|ideal|matters?|important|"
+    r"makes? sense|worth|wise|smart|in general|generally|typically|usually|normally)\b", re.I)
+_FACTS = re.compile(
+    r"^(?:how (?:many|much|long|often|far|old)\b"
+    r"|(?:what|which|who|whose|where|when)\b.{0,80}?\b(?:is|are|was|were|do|does|did|has|have|had)\b"
+    r"|(?:what|which|who|whose)(?:['’]s|['’]re)\b"
+    r"|(?:what|which)\s+(?:[\w'’-]+\s+){0,3}?(?:we|i|they|it)\s+(?:have|had|got|own|use|ran|closed|bought|sold)\b"
+    r"|(?:what|which)\s+(?:[\w'’-]+\s+){1,3}?(?:exist|remain|contain|match|need|have|has|are|is|changed|happened)\b"
+    r"|what happened\b|who (?:owns|bought|sold|called|closed|has|had|owns)\b"
+    r"|(?:if|whether)\s+(?:we|i|there|it|the|our|my|that|this)\b.{0,60}?\b(?:have|has|had|is|are|was|were|exists?|"
+    r"owns?|closed|sold|called|replied|responded)\b)", re.I)
+_ABSTRACT = re.compile(
+    r"\b(?:best|worst|good|bad|right|wrong|purpose|point|goal|meaning|difference|definition|strategy|approach|"
+    r"process|policy|rule|rules|principle|reason|benefit|risk|risks|pros|cons|downside|upside|idea|ideas|plan|"
+    r"way|ways|steps?|tips?|mistakes?|pitfalls?|priorit(?:y|ies)|options?|alternatives?|means?|mean)\b"
+    r"|^what(?:['’]s| is| are)\s+(?:an?\s+)?[\w-]+\s*$", re.I)
+_LIVE_HINT = re.compile(
+    r"\b(?:(?:from|in|inside|using|with|against|based on|off(?: of)?|across)\s+(?:(?:the|my|our|your)\s+)?"
+    r"(?:(?:live|real|actual|current)\s+)?(?:account|crm|datasift|siftmap|database|live data|real data|actual data|"
+    r"current data|live numbers|actual numbers|real numbers)|"
+    r"(?:use|using|check|pull|with)\s+(?:(?:the|my|our)\s+)?(?:live|real|actual|current)\s+(?:data|numbers|records|account)|"
+    r"(?:you|they|he|she) (?:can|may) (?:look|check|pull|query|access|search|run))\b", re.I)
+_SPLIT = re.compile(r"[.!?;\n]+|,?\s+(?:and then|then|and also|after that|afterwards?|but first|first)\s+|,\s*(?:and\s+)?|\s+and\s+(?=(?:" + _STRONG + r")\b)", re.I)
+
+
+_skills_seen: list = [None, set()]
+
+
+def _skill_words() -> set[str]:
+    """Words from the names of the skills this team has, so a new skill counts as something to ask for."""
+    team = registry.roster()
+    if _skills_seen[0] is not team:
+        _skills_seen[:] = [team, {w for agent in team.values() for skill in agent.installed_skills()
+                                  for w in lookups.topics(skill)}]
+    return _skills_seen[1]
+
+
+def _deliverable(what: str) -> bool:
+    what = re.split(r"\b(?:about|regarding|on how|on what|on whether)\b", what, maxsplit=1, flags=re.I)[0]
+    if re.search(rf"\b(?:{_OPINION}|help|assistance|ideas?|tips?|pointers?|second opinion|sanity check|gut check|"
+                 r"strategy|plan|approach|explanation|guidance|direction|thoughts?|blessing|approval|permission)\b", what, re.I):
+        return False
+    return bool(re.search(rf"\b{_DATA}\b", what, re.I) or lookups.topics(what) & _skill_words())
+
+
+def _factual(question: str) -> bool:
+    question = question.strip(" ,:")
+    if not question or _MUSES.search(question):
+        return False
+    if re.match(r"how (?:many|much)\b", question, re.I):
+        return True
+    return bool(_FACTS.search(question)) and not _ABSTRACT.search(question)
+
+
+def _acts(rest: str, *, assigned: bool) -> bool:
+    """Whether what a teammate is told to do is live work. `assigned` is "have <name> ..." or "get <name> to ..."."""
+    rest = re.sub(r"^(?:(?:please|also|just|quickly|go|go ahead and|both|each|first|now|actually)\s+)+", "", rest.strip(), flags=re.I)
+    if not rest:
+        return assigned
+    if re.match(rf"{_TALKS}\b", rest, re.I):
+        return bool(_LIVE_HINT.search(rest))
+    told = re.match(r"(?:tell|show|give|send|bring|provide|get|share with|let)\s+(?:(?:me|us|you)\s+)?(?:know\s+)?(.*)", rest, re.I)
+    if told:
+        what = told[1]
+        if re.match(r"(?:what|how|when|where|which|who|whether|why|if)\b", what, re.I):
+            return _factual(what) or bool(_LIVE_HINT.search(what))
+        if re.search(rf"\b(?:{_OPINION}|ideas?|tips?|help)\b", what, re.I):
+            return False
+        return assigned or _deliverable(what)
+    if re.match(r"(?:look|take a look|have a look|see|check)\s*(?:$|(?:at )?(?:this|that|it)\s*$)", rest, re.I):
+        return assigned
+    if re.match(rf"{_DOES}\b", rest, re.I):
+        return True
+    return assigned
+
+
+def _wants_live(verb: str, rest: str) -> bool:
+    """Whether one "ask/have/get <teammate> ..." asks that teammate for live work."""
+    verb = " ".join(verb.casefold().split())
+    rest = rest.strip(" ,:")
+    if re.match(r"['’]s?\b", rest):
+        return _deliverable(re.sub(r"^['’]s?\s*", "", rest))
+    if _LIVE_HINT.search(rest) and not re.match(r"(?:what|how|when|where|which|whether)\s+to\b", rest, re.I):
+        return True
+    if verb in ("have",) or verb.startswith("delegate"):
+        return _acts(re.sub(r"^(?:to\s+)", "", rest, flags=re.I), assigned=True)
+    if verb == "get":
+        if not rest or re.match(r"(?:on|onto|involved|in on|working|started|going|over here|in here)\b", rest, re.I):
+            return True
+        if told := re.match(r"to\s+(.*)", rest, re.I):
+            return _acts(told[1], assigned=True)
+        return _acts(rest, assigned=False)
+    if told := re.match(r"to\s+(.*)", rest, re.I):
+        return _acts(told[1], assigned=False)
+    if asked := re.match(r"for\s+(.*)", rest, re.I):
+        return _deliverable(asked[1])
+    if re.match(r"(?:if|whether)\s+(?:they|he|she|it)\s+(?:can|could|will|would)\s+", rest, re.I):
+        return _acts(re.sub(r"^(?:if|whether)\s+\w+\s+\w+\s+", "", rest, flags=re.I), assigned=False)
+    if verb == "ask" or verb.startswith(("check", "confer")):
+        return _factual(re.sub(r"^(?:about|on|regarding)\s+", "", rest, flags=re.I))
+    return False
+
+
+def _orders(text: str, known: dict[str, str] | None = None) -> bool:
+    """Whether some clause of these words plainly orders live work or asks for a live fact."""
+    for clause in _SPLIT.split(text):
+        clause = (clause or "").strip(" ,:-—–")
+        if known:
+            clause = re.sub(rf"^(?:(?:hey|hi|hello|ok|okay)[\s,]+)?{_anyone(known)}[\s,:]*", "", clause, flags=re.I)
+        clause = re.sub(rf"^(?:(?:{_TAKES_BACK}|first|also|then|and|but|next|um|uh|yeah)[\s,]+)*{_LEAD_IN}"
+                        r"(?:(?:also|first|quickly|actually)\s+)*", "", clause, flags=re.I)
+        if not clause:
+            continue
+        if _LIVE_HINT.search(clause) and not _MUSES.search(clause):
+            return True
+        if re.match(r"how (?:many|much)\b", clause, re.I) and not _MUSES.search(clause):
+            return True
+        if re.match(r"(?:i|we) (?:want|need|would like)\s+|i['’]d like\s+", clause, re.I):
+            if _deliverable(re.sub(r"^\S+ \S+(?: like)?\s+", "", clause, flags=re.I)):
+                return True
+            continue
+        order = re.match(rf"({_STRONG}|tell|give|send|bring|do|look at|look into|open|load|collect|gather)\b\s*(.*)", clause, re.I)
+        if not order:
+            continue
+        verb, what = order[1].casefold(), order[2]
+        if verb in ("tell", "give", "send", "bring", "get", "show"):
+            what = re.sub(r"^(?:(?:me|us|back)\s+)*", "", what, flags=re.I)
+            if re.match(r"(?:what|how|when|where|which|who|whether|why|if)\b", what, re.I):
+                if _factual(what):
+                    return True
+            elif _deliverable(what) and not re.match(r"(?:one |a |an |the )?(?:\w+ )?(?:answer|response|reply)\b", what, re.I):
+                return True
+            continue
+        if verb in ("make", "do", "add", "update", "save", "build", "create", "set up", "read", "review", "check",
+                    "find", "list", "compare", "look at", "look into", "open", "load", "collect", "gather"):
+            if re.match(r"(?:sure|certain|it|this|that|sense|up|out|with|in)\b", what, re.I) or not what:
+                continue
+            if _deliverable(what) or _ONE_ADDRESS.search(what):
+                return True
+            continue
+        if what and not _MUSES.search(what):
+            return True
+    return False
+
+
+def advice_only(text: str) -> bool:
+    """A request to consult teammates that doesn't ask, in the operator's own words, for live work."""
+    text = str(text or "")
+    if not _settle(text)[2]:
+        return False
+    scope = lookups.targeted(text)
+    if no_lookups(text) or held(text) or scope and not scope.get("allowed"):
+        return True
+    known = _known()
+    one = _anyone(known)
+    own = _own(text)
+    for match in re.finditer(rf"{one}(?:{_AND}{one})*", own, re.I):
+        rest = own[match.end():]
+        if _ADVICE.search(rest) or re.match(rf"['’]s?\s+(?:\w+\s+)?{_OPINION}\b", rest, re.I):
+            return True
+    if re.search(rf"\b{_OPINION}\s+from\s+(?:both\s+)?{one}|\bconsult(?: with)?\s+{one}", own, re.I):
+        return True
+    outside = list(own)
+    picked = False
+    for match in re.finditer(rf"\b(?P<verb>{_CONSULTS}|{_ASK_VERB})\s+(?:(?:just|only|both)\s+)?(?P<names>{one}(?:{_AND}{one})*)",
+                             own, re.I):
+        before = re.split(r"[.!?;\n]", own[:match.start()])[-1]
+        if re.search(r"(?:don['’]?t|do not|never|not|without|no need to|\bi|\bwe|\bthey)\s*$", before, re.I):
+            continue
+        tail = re.match(r"[^.!?;\n]*", own[match.end():])[0]
+        tail = re.split(r",?\s+(?:and then|then|after that|afterwards?)\s+", tail, maxsplit=1, flags=re.I)[0]
+        outside[match.start():match.end() + len(tail)] = " " * (match.end() - match.start() + len(tail))
+        picked = True
+        parts = re.split(rf"{_AND}{one}(?=\s)", tail, flags=re.I)
+        verb = match["verb"] if re.fullmatch(_CONSULTS, match["verb"], re.I) else "have"
+        if any(_wants_live(verb, part) for part in parts):
+            return False
+    if not picked:
+        # "<name> only" or "<name> instead" on its own changes who's asked and says nothing new about the work.
+        return False
+    return not _orders("".join(outside), known)
+
+
+_GUIDES = re.compile(
+    r"^(?:(?:please|so|and|ok|okay|hey|quick question)[\s,]+)*"
+    r"(?:(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:tell|show|teach|remind|explain(?: to)?|help)\s+(?:me|us)\s+"
+    r"(?:(?:understand|know|figure out|decide|learn)\s+)?|(?:i|we) (?:want|need|would like) to know\s+|"
+    r"(?:i['’]m|i am|we['’]re|we are) (?:wondering|not sure|unsure)\s+|(?:any )?(?:ideas?|thoughts?|suggestions?) (?:on|for|about)\s+)?"
+    r"(?:what|how|when|where|which|who|whether)(?:\s+(?!(?:has|have|had|is|are|was|were|need|needs|want|wants|going|got|used)\b)[\w'’-]+){0,3}?\s+(?:not\s+)?to\s+[a-z]+"
+    r"|^(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:give|send|offer|share|provide)(?:\s+(?:me|us))?\s+"
+    r"(?:(?:some|any|a few|your|a|an|general|quick)\s+)*(?:advice|guidance|tips?|pointers?|best practices?|suggestions?|"
+    r"ideas?|coaching)\b"
+    r"|^(?:(?:i|we) (?:need|want|could use|would like)|i['’]d like|(?:i['’]m|i am) looking for|any|got any|have any|"
+    r"do you have any)\s+(?:(?:some|any|a few|your|general|quick)\s+)*(?:advice|guidance|tips?|pointers?|best practices?)\b"
+    r"|^(?:please\s+)?(?:advise|coach|teach|guide)\s+(?:me|us)\b"
+    r"|^(?:what(?:['’]s| is| are)\s+)?(?:(?:the|some|a|your)\s+)?(?:best|better|right|proper|ideal|smartest|recommended)\s+"
+    r"(?:ways?|practices?|approach(?:es)?|strateg(?:y|ies)|methods?)\b"
+    r"|^what (?:should|would|do) (?:i|we|you) (?:check|look (?:at|for)|watch(?: for)?|focus on|prioriti[sz]e|consider|"
+    r"keep in mind|ask|say|avoid|know)\b", re.I)
+
+
+def guidance(text: str) -> bool:
+    """A direct request for how-to guidance, with nothing in it that orders live work."""
+    own = _own(text)
+    if not own.strip():
+        return False
+    known = _known()
+    if _settle(own)[2] or _ONE_ADDRESS.search(own) or _LIVE_HINT.search(own):
+        return False
+    asks = False
+    for clause in re.split(r"[.!?;\n]+", own):
+        clause = clause.strip(" ,:")
+        if known:
+            clause = re.sub(rf"^(?:(?:hey|hi|hello|ok|okay)[\s,]+)?{_anyone(known)}[\s,:]*", "", clause, flags=re.I)
+        if _GUIDES.search(clause):
+            asks = True
+            rest = re.split(r",?\s+(?:and then|then|and also|and)\s+", clause, maxsplit=1, flags=re.I)
+            if len(rest) > 1 and _orders(rest[1], known):
+                return False
+        elif clause and (_orders(clause, known) or _factual(clause) and re.search(rf"\b{_DATA}\b", clause, re.I)):
+            return False
+    return asks
 
 
 _ONE_ADDRESS = re.compile(
@@ -58,7 +551,8 @@ def clear_request(text: str, teammate="") -> bool:
     """Only a positive request. A later aside ('and I'm curious …') doesn't undo it."""
     if held(text):
         return False
-    explicit = next((m for m in _HELPER.finditer(text) if not teammate or m[1].casefold() == teammate.casefold()), None)
+    wanted = (_who(teammate, _known()) or teammate.casefold()) if teammate else ""
+    explicit = next((start for start, _, name in helpers(text) if not wanted or name == wanted), None)
     if not teammate:
         request = re.search(
             r"\b(?:ask|get|delegate|retrieve|read|fetch|search|pull|check|find|rank|compare|calculate|count|list|show|give|export|"
@@ -68,11 +562,11 @@ def clear_request(text: str, teammate="") -> bool:
             r"average|avg|mean|median|total|sum|number|count|percent(?:age)?|share|highest|lowest|biggest|smallest|"
             r"most|least|min(?:imum)?|max(?:imum)?))\b", text, re.I,
         )
-        if request and (not explicit or request.start() < explicit.start()):
-            explicit = request
-    if not explicit:
+        if request and (explicit is None or request.start() < explicit):
+            explicit = request.start()
+    if explicit is None:
         return False
-    prefix = text[:explicit.start()]
+    prefix = text[:explicit]
     return not re.search(r"\b(?:thinking|curious|wondering|what do you think|tell me about)\b", prefix, re.I) or bool(
         re.search(r"\b(?:can you|please|i want you to|i need you to)\s*$", prefix, re.I)
     )
@@ -86,7 +580,11 @@ def open_goal(text: str) -> dict:
 
 def held(text):
     # "Get every address without opening details" still asks for a free CRM read.
-    cleaned = _NO_SPEND.sub("", text)
+    cleaned = _NO_SPEND.sub("", lookups.unscoped(text))
+    if cleaned and re.search(_REFUSES, cleaned, re.I) and (known := _known()) and consulted(cleaned):
+        # "Have <one> run comps. Don't ask <two>." refuses one teammate, and _transfer_refused holds that.
+        one = _anyone(known)
+        cleaned = re.sub(rf"\b{_REFUSES}\s+{one}(?:(?:{_AND}|\s+(?:or|nor)\s+){one})*", " ", cleaned, flags=re.I)
     cleaned = _CONSTRAINT.sub(" ", cleaned)
     if _HAVE_CHECK.search(text or ""):
         cleaned = re.sub(r"\bif (?:i|we|you) have\b", " ", cleaned, flags=re.I)
@@ -126,7 +624,7 @@ def contract(text: str, *, expected="", private=False) -> dict:
     if expected:
         goal["completion_criteria"] = expected
     words = f"{text} {expected}".casefold()
-    if not private and not clear_request(text):
+    if not private and (not clear_request(text) or no_lookups(text) or lookups.targeted(text)):
         return goal
     every_phase = re.search(r"\b(?:each|every|any|all) (?:phase|column)s?\b", words)
     records_filter = re.search(
@@ -269,9 +767,9 @@ def contract(text: str, *, expected="", private=False) -> dict:
             r"csv|export|list (?:of|all|every|the)|(?:show|give|return|retrieve|get|pull) (?:me )?(?:all|every))\b",
             words,
         ))
-        if not private and (helper := _HELPER.search(words)):
-            goal["helper"] = helper[1].casefold()
-            first_part = re.split(r"\b(?:then|while|once|after)\b", words[helper.end():], maxsplit=1)[0]
+        if not private and (helper := next(iter(helpers(words)), None)):
+            goal["helper"] = helper[2]
+            first_part = re.split(r"\b(?:then|while|once|after)\b", words[helper[1]:], maxsplit=1)[0]
             if board and re.search(r"\b(?:board|phases?|columns?)\b", first_part):
                 goal["helper_source"] = "board"
     return goal
@@ -671,7 +1169,7 @@ class Assignment:
             actual = [f for f in helpers if f["agent"] == helper and f["ok"]]
             if not actual and not any(f["agent"] == helper and f.get("action") in reads
                                       and f.get("ok") and not f.get("unverified") for f in findings):
-                missing.append(f"verified findings from {helper.title()}")
+                missing.append(f"verified findings from {registry.label(helper)}")
             if self.goal.get("helper_source") == "board":
                 verified = {
                     d["dataset"] for f in actual if isinstance(f.get("facts"), dict)
@@ -679,7 +1177,7 @@ class Assignment:
                     if d.get("source") == "board" and d.get("complete") and not _scope_error(self.goal, "board", d["scope"])
                 }
                 if not verified or calc.get("base") == "board" and calc["dataset"] not in verified:
-                    missing.append(f"the complete board from {helper.title()} via read_objective")
+                    missing.append(f"the complete board from {registry.label(helper)} via read_objective")
         # A second, unrelated answer from the same employee never repairs a failed branch.
         for finding in helpers:
             if not finding["ok"] and not any(

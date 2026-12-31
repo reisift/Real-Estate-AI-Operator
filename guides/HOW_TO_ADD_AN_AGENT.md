@@ -8,7 +8,7 @@ Add a person when a job is big enough to deserve its own owner. Smaller capabili
 
 | Stage | Has | Can do |
 |---|---|---|
-| Draft / chat-only | The template, no skills | Talk, use the brain pages, hand off to a teammate. Every account read is refused |
+| Draft / chat-only | The template, no skills | Talk, use the brain pages, hand off to a teammate, and ask or give advice. Every account read is refused |
 | Specialist | One or more skills, no `datasift-account` | Only what those skills do. Other questions about the account are refused |
 | Business employee | `datasift-account` too (step 5) | Also read your account and preview changes |
 
@@ -49,6 +49,7 @@ job_for_operator: >
 introduction: >
   Casey (Acquisitions). Right now I'm a clean slate you can talk to.
 next_teammate: null          # who speaks after Casey in Hello World (null = last)
+# practice: seller           # optional: training mode practices seller calls
 model: claude-sonnet-5-5     # Chat, voice and routing use Anthropic. Skills pick their own.
 brain: []
 detail_opens_per_pull: 0     # paid SiftMap opens per pull without asking; 0 = always ask
@@ -66,9 +67,8 @@ Keep `model` aligned with `AGENT_MODEL` in `app/config.py`. Copying an old manif
 
 | File | Change |
 |------|--------|
-| `app/hello.py` | Add the name to `CHAIN` where Casey should speak in Hello World |
-| `agents/<previous>/agent.yaml` | Point the previous speaker's `next_teammate` at `casey`, and set Casey's `next_teammate` to whoever followed them. The last intro line ("Casey, you're up.") is in each `introduction`, so update that text too. |
-| `TEAM.md` | Add a row to **Employees** |
+| `agents/<previous>/agent.yaml` | Optional, to choose Casey's spot in Hello World. Point the previous speaker's `next_teammate` at `casey`, and set Casey's `next_teammate` to whoever followed them. The last intro line ("Casey, you're up.") is in each `introduction`, so update that text too. |
+| `TEAM.md` | Add a row to **Employees**. Until you do, teammates still see Casey's name, role and job from `agent.yaml`. |
 | `.env.example` + [`API_KEYS_AND_SECRETS.md`](API_KEYS_AND_SECRETS.md) | Discord only: add `DISCORD_BOT_TOKEN_CASEY` |
 | `channels.yaml` | Optional: add Casey to any shared channel ([`HOW_TO_SET_UP_CHANNELS.md`](HOW_TO_SET_UP_CHANNELS.md)) |
 | `supabase/schema.sql` | Add Casey to the `agents` seed |
@@ -76,6 +76,8 @@ Keep `model` aligned with `AGENT_MODEL` in `app/config.py`. Copying an old manif
 `app/registry.py` auto-loads `agents/*/agent.yaml`. The folder name must match `name:`, and on Discord it also names the token (`agents/casey` reads `DISCORD_BOT_TOKEN_CASEY`). Casey joins the team chat automatically. No code changes are needed. `python scripts/check.py` confirms it's all wired.
 
 Casey already has the shared agent logic. Text, voice, and the team room all pass through `app/scope.py` before a model answers, so an off-topic line gets a question instead of a lecture. Voice halt commands in `app/discord_gateway.py` include every folder under `agents/`. Do not paste either rule into `CLAUDE.md`.
+
+The same goes for everything else shared. People can call Casey by `name:` or `display_name:` in text and voice. Casey can ask teammates for help, and they can ask Casey: `Casey, ask <teammate> for advice on ...` gets one combined answer. Delegated work and schedules are read-only with no spend, and Casey's own `assignments:` still apply. A newly built skill on Casey needs a reviewed read-only entry before teammates can delegate it. Training mode practices Casey's own job unless `agent.yaml` says `practice: seller`.
 
 ## 3. Chat
 
@@ -92,7 +94,7 @@ Casey already has the shared agent logic. Text, voice, and the team room all pas
 
 ## 4. Hello World
 
-`hello world` / `meet the team` in the team chat walks `CHAIN` in `app/hello.py`. Each agent posts its own `introduction` from `agent.yaml`. No LLM call, so it works before any skill exists. Keep each intro to one or two sentences: name, role, what they do today, then hand to `next_teammate`.
+`hello world` / `meet the team` in the team chat starts with the team lead from `channels.yaml`, follows each `next_teammate`, then includes everyone else. Each agent posts its own `introduction` from `agent.yaml`. No LLM call, so it works before any skill exists. Keep each intro to one or two sentences: name, role, what they do today, then hand to `next_teammate`.
 
 ## 5. Give Casey a job
 

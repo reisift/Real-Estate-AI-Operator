@@ -6,6 +6,7 @@
 #   "hello world" starts the meet-the-team chain.
 #   @Diggs or "diggs, look up ..." goes to that agent only.
 #   An unnamed job gets one owner (lead); follow-ups stay with the conversation.
+#   Leave lead empty to use whoever opens the introductions.
 #   "Discuss ..." gets a tool-free team discussion. "Have Roma ..." asks for help.
 team:
   channels: [general, ai-team]
