@@ -496,6 +496,8 @@ class QuotedRequests(unittest.TestCase):
             ("Don't bill me.", {"spend"}), ("No billing.", {"spend"}),
             ("Don't bill my account.", {"spend"}), ("Don't bill our account.", {"spend"}),
             ("No billable lookups.", {"spend"}), ("Don't bill my card.", {"spend"}),
+            ("Do not bill my DataSift account.", {"spend"}), ("Don't bill my CRM card.", {"spend"}),
+            ("Don't invoice my account.", {"spend"}),
         ):
             with self.subTest(text):
                 self.assertEqual(asks.changes(text, requests)[0], rules)
@@ -615,9 +617,17 @@ class FromTheRoom(unittest.TestCase):
             ("Underwrite 12 Oak St. Don't bill my account.", []), ("Underwrite 12 Oak St. Don't bill our account.", []),
             ("Underwrite 12 Oak St. Do not bill my card.", []), ("Underwrite 12 Oak St. Don't bill my card.", []),
             ("Underwrite 12 Oak St. No billable lookups.", []),
+            ("Do not bill my DataSift account. Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. Do not bill my DataSift account.", []),
+            ("Don't bill my CRM card. Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. Don't invoice my account.", []),
+            ("Don't invoice my account. Underwrite 12 Oak St.", []),
             ("Underwrite 12 Oak St, ask before billing me.", []),
             ("Underwrite 12 Oak St, ask before billing my account.", []),
+            ("Ask before billing my DataSift account. Underwrite 12 Oak St.", []),
             ("The seller's utility bill is high. Underwrite 12 Oak St.", [(True, True)]),
+            ("The seller has a high utility bill. Underwrite 12 Oak St.", [(True, True)]),
+            ("Don't bill the seller. Underwrite 12 Oak St.", [(True, True)]),
             ("Underwrite 12 Oak St, but keep it in chat.", [(True, False)]),
         ):
             with self.subTest(text):
@@ -914,11 +924,17 @@ class FromTheRoom(unittest.TestCase):
         self.chat("Don't bill my account for any requests from now on.")
         self.assertEqual(self.ask(self.OAK), [])
         self.fresh()
+        self.chat("Don't bill my DataSift account for any requests from now on.")
+        self.assertEqual(self.ask(self.OAK), [])
+        self.fresh()
         self.chat(self.OAK + ", don't bill me.")
         self.assertEqual(self.ask(self.OAK), [(True, True)], "a refusal on one request is not a standing rule")
         self.fresh()
         self.chat(self.OAK + ". Don't bill my account.")
         self.assertEqual(self.ask(self.OAK), [(True, True)], "a refusal on one request is not a standing rule")
+        self.fresh()
+        self.chat("Don't bill my DataSift account.")
+        self.assertEqual(self.ask(self.OAK), [])
         self.fresh()
         self.complete.side_effect = [shared.response(shared.use("hand_off", teammate="roma", request="Underwrite 12 Oak St")), shared.response("Roma has it.")]
         self.send("Have Roma underwrite 12 Oak St, don't bill me", room=Room("agent", "atlas", ("atlas",)))
@@ -939,18 +955,30 @@ class FromTheRoom(unittest.TestCase):
         self.complete.side_effect = [shared.response(shared.use("underwrite", address="12 Oak St", spend_usage=True, post=True)), *(shared.response("Okay.") for _ in range(4))]
         self.handle("roma")
         self.assertFalse([(a.get("spend_usage"), a.get("post")) for name, a in self.ran if name == "underwrite"])
+        self.fresh()
+        self.complete.side_effect = [shared.response(shared.use("hand_off", teammate="roma", request="Underwrite 12 Oak St")), shared.response("Roma has it.")]
+        self.send("Do not bill my DataSift account. Have Roma underwrite 12 Oak St.", room=Room("agent", "atlas", ("atlas",)))
+        self.handle("atlas")
+        self.deliver()
+        passed, = [r["payload"] for r in bus._mem_tasks if r["target_agent"] == "roma"]
+        self.assertTrue(usage.policy(passed)["refused"])
+        self.complete.side_effect = [shared.response(shared.use("underwrite", address="12 Oak St", spend_usage=True, post=True)), *(shared.response("Okay.") for _ in range(4))]
+        self.handle("roma")
+        self.assertFalse([(a.get("spend_usage"), a.get("post")) for name, a in self.ran if name == "underwrite"])
 
     def test_a_queued_billing_refusal_still_holds_the_worker(self):
         agent, tool = next((a, t) for a in load_agents().values() for t in skills.tools_for(a) if t.name == "underwrite")
-        text = "Underwrite 12 Oak St. Don't bill my account."
-        payload = {"operator_id": "op", "text": text, "standing": []}
-        job = jobs.branch(agent, tool, {"address": "12 Oak St"}, text, operator=runner._direct_operator(payload, "underwrite", text, ""))["payload"]
-        self.ran = []
-        jobs.run_skill_job(agent, job | {"operator_id": "op", "owner": "roma", "approvals": ["commit_map", "post"],
-                                         "args": {"address": "12 Oak St", "spend_usage": True, "post": True}})
-        self.assertFalse(self.ran)
-        self.assertTrue(usage.policy(payload)["refused"])
-        self.assertEqual(asks.spending(text), "no")
+        for text in ("Underwrite 12 Oak St. Don't bill my account.",
+                     "Do not bill my DataSift account. Underwrite 12 Oak St.",
+                     "Underwrite 12 Oak St. Do not bill my DataSift account."):
+            payload = {"operator_id": "op", "text": text, "standing": []}
+            job = jobs.branch(agent, tool, {"address": "12 Oak St"}, text, operator=runner._direct_operator(payload, "underwrite", text, ""))["payload"]
+            self.ran = []
+            jobs.run_skill_job(agent, job | {"operator_id": "op", "owner": "roma", "approvals": ["commit_map", "post"],
+                                             "args": {"address": "12 Oak St", "spend_usage": True, "post": True}})
+            self.assertFalse(self.ran, text)
+            self.assertTrue(usage.policy(payload)["refused"], text)
+            self.assertEqual(asks.spending(text), "no", text)
         self.assertEqual(asks.spending("Underwrite 12 Oak St, but only if it's free."), "no")
         self.assertEqual(self.ask("Underwrite 12 Oak St, but keep it in chat."), [(True, False)])
 

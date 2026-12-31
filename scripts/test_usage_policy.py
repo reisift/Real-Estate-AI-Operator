@@ -162,11 +162,16 @@ class UsagePolicy(unittest.TestCase):
                      "don't bill me", "do not bill us for this", "without billing me", "No billing for this request",
                      "Don't bill us", "Don't bill me for any requests from now on",
                      "Don't bill my account", "Don't bill our account", "Do not bill my card",
-                     "Don't bill my card", "No billable lookups", "Don't bill our company"):
+                     "Don't bill my card", "No billable lookups", "Don't bill our company",
+                     "Do not bill my DataSift account", "Don't bill my CRM card",
+                     "Don't invoice my account", "Don't invoice us", "Don't bill this account",
+                     "Do not bill my DataSift account. Underwrite 12 Oak St.",
+                     "Underwrite 12 Oak St. Do not bill my DataSift account."):
             self.assertTrue(usage.refuses(text), text)
         for text in ("spend the usage, that's fine", "how many credits do I have", "show my price book",
                      "The seller's utility bill is high", "Don't bill the seller", "the bill of sale is signed",
-                     "the utility bill on my account is high"):
+                     "the utility bill on my account is high", "Don't invoice the seller",
+                     "Don't bill the seller. Underwrite 12 Oak St."):
             self.assertFalse(usage.refuses(text), text)
 
 

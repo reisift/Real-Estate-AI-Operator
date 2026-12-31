@@ -19,10 +19,15 @@ if _CLIENTS not in sys.path:
 from datasift_account import Account  # noqa: E402
 from throttle import account_id  # noqa: E402
 
-# Paying us for this work: "don't bill me", "don't bill my account", "no billable lookups".
+# Paying us for this work: "don't bill me", "don't bill my account", "don't invoice our card".
+# Qualifiers between the possessive and the target noun still name our billing ("my DataSift account").
 # A seller's utility bill, a bill of sale, or "don't bill the seller" is not a refusal to spend on our lookup.
+_OUR_BILL = (
+    r"(?:me|us|(?:my|our)(?:\s+[\w'-]+){0,4}\s+(?:accounts?|cards?|company|invoices?|usage|credits?|plan)"
+    r"|(?:this|that)(?:\s+[\w'-]+){0,3}\s+(?:accounts?|cards?))"
+)
 BILLED_US = (
-    r"(?:bill(?:ing|ed)?\s+(?:me|us|(?:my|our) (?:account|card|company))\b|(?:no|zero)\s+billing\b"
+    r"(?:(?:bill(?:ing|ed)?|invoic(?:e|es|ed|ing))\s+" + _OUR_BILL + r"\b|(?:no|zero)\s+billing\b"
     r"|bill(?:ing)?\s+for (?:this|the)(?:\s+(?:request|job|run|lookup))?"
     r"|billable(?:\s+(?:lookups?|opens?|pulls?|reads?|work|requests?|usage|data|details?))?)"
 )
