@@ -836,6 +836,67 @@ class PriceCounts(SharedApproval):
         self.assertFalse(stale["ok"], stale)
         self.assertEqual(self.qty(), 40)
 
+    def stored_item(self, key: str) -> dict:
+        saved = state.get(skills._rehab_price_book_key()) or {}
+        custom = (saved.get("custom_items") or {}).get(key)
+        if isinstance(custom, dict):
+            return custom
+        return dict((self.book({"action": "show"}).get("items") or {}).get(key) or {})
+
+    def test_a_new_item_preview_shows_the_inputs_that_will_be_stored(self):
+        questions = []
+        for qty in (1, 40):
+            state._mem.clear()
+            edit = {"action": "set", "updates": [{
+                "key": "smart_thermostat", "add_custom": True, "label": "Smart thermostat",
+                "category": "hvac", "unit": "per_unit", "price": 275, "ref_qty": qty,
+                "includes_labor": True}]}
+            tool, args, question = self.preview(edit, task=f"new-{qty}")
+            self.assertEqual(int(question["text"].split()[1]), 1, question["text"])
+            self.assertNotIn("None", question["text"])
+            self.assertIn("275", question["text"])
+            self.assertRegex(question["text"].lower(), rf"quantity {qty}\b")
+            self.assertIn("per unit", question["text"].lower())
+            self.assertIn("including labor", question["text"].lower())
+            questions.append(question["text"])
+            denied, saved = self.answer(tool, args, question, "Yes, save 1 price.", task=f"new-yes-{qty}")
+            self.assertFalse(denied, denied)
+            stored = self.stored_item("smart_thermostat")
+            self.assertEqual(float(stored["ref_qty"]), float(qty))
+            self.assertEqual(float(stored["price"]), 275.0)
+            self.assertEqual(stored["unit"], "per_unit")
+            self.assertTrue(stored["includes_labor"])
+        self.assertNotEqual(*questions)
+
+        state._mem.clear()
+        tool, args, question = self.preview({"action": "set", "updates": [{
+            "key": "smart_thermostat", "add_custom": True, "label": "Smart thermostat",
+            "category": "hvac", "unit": "per_unit", "price": 275, "ref_qty": 40,
+            "includes_labor": True}]}, task="qty-edit")
+        self.answer(tool, args, question, "yes", task="qty-edit-yes")
+        tool, args, question = self.preview({"action": "set", "updates": [{
+            "key": "smart_thermostat", "price": 275, "ref_qty": 12}]}, task="qty-change")
+        self.assertRegex(question["text"].lower(), r"quantity 40 .* 12")
+        self.assertNotIn("None", question["text"])
+        denied, saved = self.answer(tool, args, question, "yes", task="qty-change-yes")
+        self.assertFalse(denied, denied)
+        self.assertEqual(float(self.stored_item("smart_thermostat")["ref_qty"]), 12.0)
+
+        tool, args, question = self.preview({"action": "set", "updates": [{
+            "key": "door_knobs", "price": 15, "includes_labor": False}]}, task="labor")
+        self.assertIn("including labor", question["text"].lower())
+        self.assertIn("materials only", question["text"].lower())
+        denied, saved = self.answer(tool, args, question, "yes", task="labor-yes")
+        self.assertFalse(denied, denied)
+        self.assertFalse(self.stored_item("door_knobs").get("includes_labor"))
+
+        tool, args, question = self.preview({"action": "reset", "keys": ["smart_thermostat"]}, task="drop")
+        self.assertRegex(question["text"].lower(), r"smart thermostat.*removed|removed.*smart thermostat")
+        self.assertNotIn("None", question["text"])
+        denied, saved = self.answer(tool, args, question, "yes", task="drop-yes")
+        self.assertFalse(denied, denied)
+        self.assertNotIn("smart_thermostat", (state.get(skills._rehab_price_book_key()) or {}).get("custom_items") or {})
+
     def test_a_duplicate_yes_and_a_stale_preview_save_nothing_extra(self):
         edit = {"action": "set_tiers", "tier_updates": {"medium": {"per_sqft": 30}}}
         tool, args, question = self.preview(edit)

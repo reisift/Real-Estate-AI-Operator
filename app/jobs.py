@@ -521,36 +521,58 @@ def _qty(value: Any) -> str:
     return str(int(number)) if number == int(number) else str(number)
 
 
-def _item_ask(name: str, row: dict, *, reset: bool) -> str:
-    """Name every estimate input that actually moved, including quantity and units."""
+def _present(value: object) -> bool:
+    return value is not None and value != ""
+
+
+def _labor_label(value: object) -> str:
+    return "including labor" if value else "materials only"
+
+
+def _field_ask(name: str, label: str, old: object, new: object, *, reset: bool, show) -> str:
+    """One estimate input: created, changed, or removed. Never prints a missing value as None."""
     joiner = " back to " if reset else " to "
-    unit = row.get("new_unit") or row.get("old_unit") or row.get("unit")
+    prefix = f"{name} {label}".strip()
+    if not _present(old) and _present(new):
+        return f"{prefix} {show(new)}".strip()
+    if _present(old) and not _present(new):
+        return f"{prefix} {show(old)} removed".strip()
+    if _present(old) and _present(new) and old != new:
+        return f"{prefix} {show(old)}{joiner}{show(new)}".strip()
+    return ""
+
+
+def _item_ask(name: str, row: dict, *, reset: bool) -> str:
+    """Name every estimate input that is created, changed or removed, including quantity and units."""
+    unit = row.get("new_unit") if _present(row.get("new_unit")) else row.get("old_unit") or row.get("unit")
     unit_bit = f" {_unit_label(unit)}" if unit and unit != "pct" else ""
+    money = unit == "pct"
+    show_price = (lambda value: str(value)) if money else _rate
     parts = []
-    if row.get("old_price") != row.get("new_price"):
-        if unit == "pct":
-            parts.append(f"{name} {row.get('old_price')}{joiner}{row.get('new_price')}")
-        else:
-            parts.append(f"{name} {_rate(row.get('old_price'))}{joiner}{_rate(row.get('new_price'))}{unit_bit}")
-    if row.get("old_ref_qty") is not None and row.get("new_ref_qty") is not None and row.get("old_ref_qty") != row.get("new_ref_qty"):
-        parts.append(f"{name} quantity {_qty(row.get('old_ref_qty'))}{joiner}{_qty(row.get('new_ref_qty'))}{unit_bit}")
-    if row.get("old_unit") is not None and row.get("new_unit") is not None and row.get("old_unit") != row.get("new_unit"):
-        parts.append(f"{name} unit {_unit_label(row.get('old_unit'))}{joiner}{_unit_label(row.get('new_unit'))}")
-    if row.get("old_includes_labor") is not None and row.get("new_includes_labor") is not None and row.get("old_includes_labor") != row.get("new_includes_labor"):
-        old_labor = "including labor" if row.get("old_includes_labor") else "materials only"
-        new_labor = "including labor" if row.get("new_includes_labor") else "materials only"
-        parts.append(f"{name} {old_labor}{joiner}{new_labor}")
+    if row.get("old_price") != row.get("new_price") or not _present(row.get("old_price")):
+        price = _field_ask(name, "", row.get("old_price"), row.get("new_price"), reset=reset, show=show_price)
+        if price:
+            parts.append(price + ("" if money else unit_bit))
+    qty = _field_ask(name, "quantity", row.get("old_ref_qty"), row.get("new_ref_qty"), reset=reset, show=_qty)
+    if qty:
+        parts.append(qty + unit_bit)
+    unit_change = _field_ask(name, "unit", row.get("old_unit"), row.get("new_unit"), reset=reset, show=_unit_label)
+    if unit_change:
+        parts.append(unit_change)
+    if "old_includes_labor" in row or "new_includes_labor" in row:
+        labor = _field_ask(name, "", row.get("old_includes_labor"), row.get("new_includes_labor"),
+                           reset=reset, show=_labor_label)
+        if labor:
+            parts.append(labor)
     for field, label in (("material", "material"), ("labor", "labor"), ("label", "label"), ("category", "category")):
-        old, new = row.get(f"old_{field}"), row.get(f"new_{field}")
-        if old is not None and new is not None and old != new:
-            shown_old, shown_new = (_rate(old), _rate(new)) if field in ("material", "labor") else (old, new)
-            parts.append(f"{name} {label} {shown_old}{joiner}{shown_new}")
+        shown = _field_ask(name, label, row.get(f"old_{field}"), row.get(f"new_{field}"), reset=reset,
+                           show=_rate if field in ("material", "labor") else str)
+        if shown:
+            parts.append(shown)
     if not parts:
-        if unit == "pct":
-            parts.append(f"{name} {row.get('old_price')}{joiner}{row.get('new_price')}")
-        else:
-            parts.append(f"{name} {_rate(row.get('old_price'))}{joiner}{_rate(row.get('new_price'))}{unit_bit}")
-    return " and ".join(parts)
+        price = _field_ask(name, "", row.get("old_price"), row.get("new_price"), reset=reset, show=show_price)
+        parts.append((price or name) + ("" if money else unit_bit))
+    return " and ".join(part for part in parts if part and "None" not in part)
 
 
 def _tier_ask(name: str, row: dict, *, reset: bool) -> str:
@@ -586,10 +608,13 @@ def _tier_ask(name: str, row: dict, *, reset: bool) -> str:
 
 
 def _rate(value: Any) -> str:
+    if value is None:
+        return ""
     try:
         number = float(value)
     except (TypeError, ValueError):
-        return str(value)
+        text = str(value)
+        return "" if text == "None" else text
     return f"${number:g}" if number == int(number) else f"${number}"
 
 
