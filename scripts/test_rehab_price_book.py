@@ -237,7 +237,8 @@ class SharedApproval(_Chat):
                 self.assertFalse(error)
                 jobs.record_preview(ask, tool.name, args, out)
                 question = asked(ask)
-                self.assertEqual(question["text"], "Save the price change shown above?")
+                self.assertRegex(question["text"], r"^Save 1 price change: .+\?$")
+                self.assertNotIn("DataSift", question["text"])
                 commit = args | {"commit": True}
                 same_turn = runner._permission(tool, dict(commit), ask, "yes", "")
                 self.assertIn("earlier turn", same_turn)
@@ -650,6 +651,170 @@ class TestRehabPriceBook(unittest.TestCase):
         book2 = pb.merge_price_book(rst["next_overrides"])
         self.assertEqual(book2["items"]["door_knobs"]["price"], 15.0)
         self.assertEqual(book2["items"]["door_knobs"]["price_source"], "default")
+
+
+class PriceCounts(SharedApproval):
+    """R08: a yes counts the rows that actually change, and a mismatch saves nothing."""
+
+    def preview(self, edit: dict, task: str = "t1"):
+        tool = self.tools["rehab_price_book"]
+        args = edit | {"base_revision": self.book({"action": "show"})["revision"]}
+        ask = self.turn("Preview changes to rehab prices.", task)
+        with skills.trusted_turn(ask):
+            out, error = skills.run_tool(tool, args)
+        self.assertFalse(error, out)
+        jobs.record_preview(ask, tool.name, args, out)
+        return tool, args, asked(ask)
+
+    def answer(self, tool, args, question, reply: str, task: str = "t2"):
+        yes = self.turn(reply, task, answering=question)
+        commit = args | {"commit": True}
+        denied = runner._permission(tool, dict(commit), yes, reply, "")
+        if not denied:
+            return denied, self.commit(tool, commit, yes)
+        return denied, None
+
+    def test_one_tier_three_tiers_and_a_mismatch(self):
+        one = {"action": "set_tiers", "tier_updates": {"medium": {"per_sqft": 30}}}
+        tool, args, question = self.preview(one)
+        self.assertEqual(question["text"], "Save 1 price change: medium $25 to $30?")
+        denied, saved = self.answer(tool, args, question, "Yes, save 1 price.")
+        self.assertFalse(denied, denied)
+        self.assertTrue(saved["committed"], saved)
+        self.assertEqual(self.book({"action": "show"})["tiers"]["medium"]["per_sqft"], 30.0)
+
+        state._mem.clear()
+        three = {"action": "set_tiers", "tier_updates": {
+            "medium": {"per_sqft": 36}, "full_gut": {"per_sqft": 60}, "lipstick": {"per_sqft": 18}}}
+        tool, args, question = self.preview(three)
+        self.assertEqual(question["text"],
+                         "Save 3 price changes: lipstick $15 to $18, medium $25 to $36 and full gut $50 to $60?")
+        for reply in ("Yes, save 1 price.", "Yes, save one price.", "Yes, save both."):
+            with self.subTest(reply=reply):
+                denied, saved = self.answer(tool, args, question, reply, task=reply)
+                self.assertTrue(denied)
+                self.assertIsNone(saved)
+                shown = self.book({"action": "show"})["tiers"]
+                self.assertEqual((shown["medium"]["per_sqft"], shown["lipstick"]["per_sqft"], shown["full_gut"]["per_sqft"]),
+                                 (25.0, 15.0, 50.0))
+        denied, saved = self.answer(tool, args, question, "yes", task="t9")
+        self.assertFalse(denied, denied)
+        self.assertTrue(saved["committed"], saved)
+        shown = self.book({"action": "show"})["tiers"]
+        self.assertEqual((shown["lipstick"]["per_sqft"], shown["medium"]["per_sqft"], shown["full_gut"]["per_sqft"]),
+                         (18.0, 36.0, 60.0))
+
+    def test_item_edits_and_resets_count_the_rows_that_change(self):
+        items = {"action": "set", "updates": [{"key": "door_knobs", "price": 20}, {"key": "lvp", "price": 4.5}]}
+        tool, args, question = self.preview(items)
+        self.assertTrue(question["text"].startswith("Save 2 price changes:"), question["text"])
+        self.assertIn("door knobs $15 to $20", question["text"])
+        self.assertIn("lvp $", question["text"])
+        denied, _ = self.answer(tool, args, question, "Yes, save 1 price.")
+        self.assertTrue(denied)
+        self.assertEqual(self.book({"action": "show"})["items"]["door_knobs"]["price_source"], "default")
+        denied, saved = self.answer(tool, args, question, "yes", task="t3")
+        self.assertFalse(denied, denied)
+        self.assertTrue(saved["committed"], saved)
+
+        reset = {"action": "reset", "keys": ["door_knobs", "lvp"]}
+        tool, args, question = self.preview(reset, task="t4")
+        self.assertTrue(question["text"].startswith("Save 2 price changes:"), question["text"])
+        self.assertIn("door knobs $20 back to $15", question["text"])
+        denied, _ = self.answer(tool, args, question, "Yes, save 1 price.", task="t5")
+        self.assertTrue(denied)
+        self.assertEqual(self.book({"action": "show"})["items"]["door_knobs"]["price"], 20.0)
+        denied, saved = self.answer(tool, args, question, "yes", task="t6")
+        self.assertFalse(denied, denied)
+        self.assertTrue(saved["committed"], saved)
+        self.assertEqual(self.book({"action": "show"})["items"]["door_knobs"]["price_source"], "default")
+
+        self.save("set", updates=[{"key": "door_knobs", "price": 20}, {"key": "lvp", "price": 4.5}])
+        tool, args, question = self.preview({"action": "reset", "keys": "all"}, task="t7")
+        self.assertRegex(question["text"], r"^Save \d+ price changes?: ")
+        self.assertGreater(int(question["text"].split()[1]), 1)
+        denied, _ = self.answer(tool, args, question, "Yes, save 1 price.", task="t8")
+        self.assertTrue(denied)
+        self.assertEqual(self.book({"action": "show"})["items"]["door_knobs"]["price"], 20.0)
+
+    def test_a_duplicate_yes_and_a_stale_preview_save_nothing_extra(self):
+        edit = {"action": "set_tiers", "tier_updates": {"medium": {"per_sqft": 30}}}
+        tool, args, question = self.preview(edit)
+        denied, saved = self.answer(tool, args, question, "yes, save it")
+        self.assertFalse(denied, denied)
+        revision = saved["revision"]
+        again = self.turn("yes", "t3")
+        if not runner._permission(tool, args | {"commit": True}, again, "yes", ""):
+            self.assertEqual(self.commit(tool, args | {"commit": True}, again), saved)
+        self.assertEqual(self.book({"action": "show"})["revision"], revision)
+
+        state._mem.clear()
+        tool, args, question = self.preview(edit)
+        self.save("set", updates=[{"key": "wholesale_fee", "price": 25000}])
+        denied, stale = self.answer(tool, args, question, "yes", task="t4")
+        self.assertFalse(denied, denied)
+        self.assertFalse(stale["ok"], stale)
+        self.assertEqual(self.book({"action": "show"})["tiers"]["medium"]["per_sqft"], 25.0)
+
+
+class PriceContinuity(SharedApproval):
+    """R07: a replaced key does not inherit or silently drop another connection's book."""
+
+    def medium(self) -> float | str:
+        result = self.estimate()
+        if result.get("ok") is False:
+            return "blocked"
+        return next(row["ppsf"] for row in result["scenarios"] if row["scenario"] == "medium")
+
+    def offer_amount(self):
+        deal_packet.save(ADDRESS, "comps", {"ok": True, "subject": {"formatted": ADDRESS},
+                                            "arv": {"anchor_value": 200000}})
+        with skills.trusted_turn({"operator_id": "op-a"}):
+            return self.tools["underwrite"].run({"address": ADDRESS, "arv": 200000, "spend_usage": False, "buyers": False})
+
+    def test_replacing_the_key_holds_the_estimate_until_the_book_is_reconnected_or_restarted(self):
+        self.assertTrue(self.save("set_tiers", tier_updates={"medium": {"per_sqft": 40}})["committed"])
+        first = self.estimate()
+        self.assertEqual(self.medium(), 40.0)
+        cached = self.offer_amount()
+        self.assertTrue(cached.get("ok"), cached)
+        self.assertEqual(cached["price_revision"], first["price_revision"])
+        held_offer = cached["offer"]["amount"]
+
+        with patch.dict(os.environ, {"DATASIFT_API_KEY": "synthetic-replacement-for-the-same-operator"}):
+            self.assertEqual(self.medium(), "blocked")
+            blocked = self.offer_amount()
+            self.assertFalse(blocked.get("ok"), blocked)
+            self.assertIn("another connection", blocked.get("error", ""))
+            self.assertNotIn("40", json.dumps(blocked))
+            self.assertEqual(self.book({"action": "show"})["tiers"]["medium"]["per_sqft"], 25.0)
+            spoken = self.turn("It's the same account, use the saved prices.", "t9")
+            with skills.trusted_turn(spoken):
+                still = self.tools["rehab_estimator"].run({"address": ADDRESS, "gla": 1000, "arv": 200000})
+            self.assertFalse(still.get("ok"), still)
+            started = self.save("use_starter")
+            self.assertTrue(started["committed"], started)
+            self.assertEqual(self.medium(), 25.0)
+            restarted = self.offer_amount()
+            self.assertTrue(restarted.get("ok"), restarted)
+            self.assertNotEqual(restarted["offer"]["amount"], held_offer)
+
+        self.assertEqual(self.medium(), 40.0)
+        restored = self.offer_amount()
+        self.assertTrue(restored.get("ok"), restored)
+        self.assertEqual((restored["offer"]["amount"], restored["price_revision"]), (held_offer, first["price_revision"]))
+
+    def test_a_different_account_keeps_its_own_book(self):
+        for key, rate in (("synthetic-account-a", 40), ("synthetic-account-b", 35)):
+            with patch.dict(os.environ, {"DATASIFT_API_KEY": key}):
+                self.assertTrue(self.save("set_tiers", tier_updates={"medium": {"per_sqft": rate}})["committed"])
+        with patch.dict(os.environ, {"DATASIFT_API_KEY": "synthetic-account-b"}):
+            self.assertEqual(self.medium(), 35.0)
+            shown = self.book({"action": "show"})
+            self.assertEqual(shown["tiers"]["medium"]["per_sqft"], 35.0)
+            self.assertNotEqual(shown["tiers"]["medium"]["per_sqft"], 40.0)
+        with patch.dict(os.environ, {"DATASIFT_API_KEY": "synthetic-account-a"}):
+            self.assertEqual(self.medium(), 40.0)
 
 
 if __name__ == "__main__":

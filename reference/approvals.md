@@ -18,6 +18,8 @@ Every write and every paid pull needs the operator's yes. This page says what co
 
 **The question decides what a yes means.** After a preview, the agent calls `ask_approval` with the changes to ask about. The app writes the question from those exact changes and puts it last in the message: "Create the Alpha tag in DataSift?" Then "yes", "yea do that" or "go for it" approves those changes and no others. A question the agent types itself isn't an approval question, so a yes to it saves nothing. Neither does a tool call, a handoff or an agent saying "they approved it".
 
+**A price-book yes counts the rows that change.** The question names how many prices change and the old and new rates. "Yes, save 1 price" saves nothing when three tiers changed. A replaced DataSift key is a new connection: estimates wait if this connection has no book and another book is on file, until the operator reconnects the key that saved it or approves starting this connection on the starter prices. A reply cannot prove the two keys are the same account, and prices are never copied from the operator or the machine.
+
 **It counts only once it's posted.** The question opens when the whole message has gone out. A post that's waiting, failed or cut off opens nothing, and a preview that never arrived has to be previewed again.
 
 **It gets one answer, from the person who was asked.** Their next message closes it, whatever it says. So does another answer posted after it, a newer preview, or a cancel. After a scheduled report in the same room or thread, a plain yes is taken as being about the report. The app asks again, and a Discord reply to the question or a yes that names the change still works. In a call the question is also posted in text, and the yes has to be typed.

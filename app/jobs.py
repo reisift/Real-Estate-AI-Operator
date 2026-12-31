@@ -310,6 +310,7 @@ def record_preview(payload: dict, tool_name: str, args: dict, out: str, *, super
         "action": str((args or {}).get("action") or ""),
         "size": _size(args, parsed),
         "titles": _titles(args, parsed),
+        "price_ask": _price_ask(args, parsed) if tool_name == "rehab_price_book" else "",
         "agent": str(payload.get("owner") or ""),
         "shown": 0,  # when the message that came from this turn was posted
         **_change(tool_name, args),
@@ -498,8 +499,102 @@ def _titles(args: dict, parsed: Any = None) -> list[str]:
     return [" ".join(n.split()) for n in names] if all(isinstance(n, str) and n.strip() for n in names) else []
 
 
+_TIERS = {"lipstick": "lipstick", "medium": "medium", "full_gut": "full gut"}
+
+
+def _rate(value: Any) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return f"${number:g}" if number == int(number) else f"${number}"
+
+
+def _price_preview(parsed: Any) -> Any:
+    """The change a rehab price-book preview showed, or None when this isn't one."""
+    if not isinstance(parsed, dict):
+        return None
+    body = parsed.get("result") if isinstance(parsed.get("result"), dict) else parsed
+    writes = body.get("writes") if isinstance(body, dict) else None
+    if not (isinstance(writes, list) and writes and isinstance(writes[0], dict)):
+        return None
+    if "rehab price book" not in str(writes[0].get("target") or ""):
+        return None
+    return writes[0].get("change")
+
+
+def _price_entries(args: dict, parsed: Any = None) -> list | None:
+    """The price-book rows this preview actually changes. None when the call isn't a price-book preview."""
+    change = _price_preview(parsed)
+    if change is None:
+        return None
+    action = str((args or {}).get("action") or (parsed.get("action") if isinstance(parsed, dict) else "") or "")
+    entries: list[dict] = []
+    if action == "set_tiers" and isinstance(change, dict):
+        asked = (args or {}).get("tier_updates") or {}
+        asked = asked if isinstance(asked, dict) else {}
+        for key in ("lipstick", "medium", "full_gut"):
+            row = change.get(key)
+            if not isinstance(row, dict):
+                continue
+            spec = asked.get(key) if isinstance(asked.get(key), dict) else {}
+            moved = row.get("old_per_sqft") != row.get("new_per_sqft") or "items" in spec
+            if not moved:
+                continue
+            name = _TIERS.get(key, key.replace("_", " "))
+            entries.append({"title": name, "ask": f"{name} {_rate(row.get('old_per_sqft'))} to {_rate(row.get('new_per_sqft'))}"})
+        return entries
+    if action == "set" and isinstance(change, list):
+        for row in change:
+            if not isinstance(row, dict):
+                continue
+            if "old_price" in row and row.get("old_price") == row.get("new_price"):
+                continue
+            name = str(row.get("key") or "price").replace("_", " ")
+            if row.get("unit") == "pct":
+                ask = f"{name} {row.get('old_price')} to {row.get('new_price')}"
+            else:
+                ask = f"{name} {_rate(row.get('old_price'))} to {_rate(row.get('new_price'))}"
+            entries.append({"title": name, "ask": ask})
+        return entries
+    if action == "reset":
+        rows = change.get("changes") if isinstance(change, dict) else None
+        if isinstance(rows, list):
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                name = str(row.get("key") or "price").replace("_", " ")
+                entries.append({"title": name, "ask": f"{name} {_rate(row.get('old_price'))} back to {_rate(row.get('new_price'))}"})
+            return entries
+        reset = change.get("reset") if isinstance(change, dict) else change
+        if reset == "all":
+            return [{"title": "all prices", "ask": "every saved price back to the starter book"}]
+        if isinstance(reset, list):
+            return [{"title": str(key).replace("_", " "), "ask": f"{str(key).replace('_', ' ')} back to the starter price"}
+                    for key in reset]
+        return []
+    if action in ("complete_interview", "skip_interview", "use_starter"):
+        labels = {"complete_interview": "interview complete", "skip_interview": "interview skipped",
+                  "use_starter": "starter prices on this connection"}
+        return [{"title": labels[action], "ask": labels[action]}]
+    if isinstance(change, list):
+        return [{"title": str(row.get("key") or "price").replace("_", " "), "ask": str(row.get("key") or "price")}
+                for row in change if isinstance(row, dict)]
+    return []
+
+
+def _price_ask(args: dict, parsed: Any = None) -> str:
+    entries = _price_entries(args, parsed)
+    if not entries:
+        return ""
+    return _listed([str(row.get("ask") or row.get("title") or "") for row in entries])
+
+
 def _several(args: dict, parsed: Any = None) -> list:
     """What the preview says it would create, else every one it was asked for."""
+    priced = _price_entries(args or {}, parsed)
+    if priced is not None:
+        return priced
     result = parsed.get("result") if isinstance(parsed, dict) else None
     shown = result.get("would_create") if isinstance(result, dict) else None
     if isinstance(shown, list) and shown:
@@ -952,6 +1047,11 @@ def _listed(words: list[str]) -> str:
 
 def _yes_or_no(those: set[int], plan: list[dict], others: bool) -> str:
     """One question a plain yes can answer: every change it covers, by what happens to it, and nothing else."""
+    if those and all(plan[n].get("tool") == "rehab_price_book" for n in those):
+        count = sum(int(plan[n].get("size") or 1) for n in those)
+        lines = [str(plan[n].get("price_ask") or "the price change shown above") for n in sorted(those)]
+        noun = "price change" if count == 1 else "price changes"
+        return f"Save {count} {noun}: {_listed(lines)}?"
     said: list[tuple[str, str]] = []
     for n in sorted(those):
         item, noun = plan[n], _nouns(plan[n])[0]
@@ -970,8 +1070,7 @@ def _yes_or_no(those: set[int], plan: list[dict], others: bool) -> str:
         ask = f"{verbs.pop()} {just}{_listed([what for _, what in said])}"
     else:
         ask = ("just " if others else "") + _listed([f"{verb} {what}" for verb, what in said])
-    ours = all(plan[n].get("tool") == "rehab_price_book" for n in those)  # Saved here, not in DataSift.
-    ask = f"{ask[0].upper()}{ask[1:]}{'' if ours else ' in DataSift'}?"
+    ask = f"{ask[0].upper()}{ask[1:]} in DataSift?"
     if any(plan[n].get("confirm_code") for n in those):
         ways = ("",) if len(those) == 1 else ("save both" if len(those) == 2 else f"save all {len(those)}", "save them")
         reply = next(filter(None, (_full_reply(words, those, plan, those) for words in ways)), "")

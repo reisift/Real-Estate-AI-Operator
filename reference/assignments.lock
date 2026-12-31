@@ -417,7 +417,7 @@
  },
  "roma/rehab-estimator": {
   "parts": {
-   "adapter": "0bcc410d574ceb7c",
+   "adapter": "80252454c6499054",
    "client:address_match": "f2a0cb968756f64a",
    "client:datasift_account": "f67ad1a8a389280f",
    "client:datasift_auth": "90e99f019b4169e9",
@@ -427,7 +427,7 @@
    "installed": "7c6f5c626c902954",
    "settings": "e8bed0180a90c688"
   },
-  "revision": "f8c1d012507bd541"
+  "revision": "97959b33401d41c0"
  },
  "roma/siftmap-buyer-finder": {
   "parts": {
@@ -447,7 +447,7 @@
  },
  "roma/underwrite": {
   "parts": {
-   "adapter": "38b515bd4cf8aee5",
+   "adapter": "65286859caf94cbb",
    "client:address_match": "f2a0cb968756f64a",
    "client:buyer_list": "4c3a1c8dadc37835",
    "client:datasift_account": "f67ad1a8a389280f",
@@ -462,8 +462,8 @@
    "settings": "e8bed0180a90c688",
    "shares:siftmap-buyer-finder": "7a48bc4df21b7029",
    "step:real-estate-comping": "cc3fcd6bd1bdbae2",
-   "step:rehab-estimator": "dce0a199f7b35989"
+   "step:rehab-estimator": "66429a61c859ecbe"
   },
-  "revision": "99f8d1106a59261b"
+  "revision": "bb6d063590275dc4"
  }
 }

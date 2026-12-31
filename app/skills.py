@@ -657,8 +657,40 @@ def _book_revision(pb: ModuleType, overrides: dict | None, account: str) -> str:
     return hashlib.sha256(f"{account}:{pb.revision(overrides)}".encode()).hexdigest()[:16]
 
 
-def _load_rehab_overrides(account: str | None = None) -> dict | None:
-    """None means no saved book yet (defaults apply). A failed read raises instead."""
+_HELD_BOOK = (
+    "This connection has no saved rehab prices, and a saved price book is on file for another connection. "
+    "Nothing was estimated. Reconnect the key that saved those prices, or approve starting this connection "
+    "on the starter prices. Prices are never copied just because the operator or the machine is the same."
+)
+
+
+def _foreign_price_book(account: str) -> bool:
+    """True when some other connection already saved a book. Never returns that book's prices."""
+    prefix, mine = "rehab:price_book:", _rehab_price_book_key(account)
+    try:
+        found = state.keys(prefix)
+    except Exception as exc:  # noqa: BLE001 — storage errors may carry connection details
+        raise PriceBookUnavailable(
+            "Couldn't read your saved rehab prices, so nothing was estimated. Try again in a minute."
+        ) from exc
+    for key in found:
+        if key == mine or str(key).endswith(":none"):
+            continue
+        try:
+            val = state.get(key)
+        except Exception as exc:  # noqa: BLE001
+            raise PriceBookUnavailable(
+                "Couldn't read your saved rehab prices, so nothing was estimated. Try again in a minute."
+            ) from exc
+        if isinstance(val, dict):
+            return True
+    return False
+
+
+def _load_rehab_overrides(account: str | None = None, *, hold: bool = False) -> dict | None:
+    """None means no saved book yet (defaults apply). A failed read raises instead.
+    hold=True stops an estimate when this connection has no book and another connection does."""
+    account = _price_account() if account is None else account
     try:
         val = state.get(_rehab_price_book_key(account))
     except Exception as exc:  # noqa: BLE001 — storage errors may carry connection details
@@ -666,11 +698,13 @@ def _load_rehab_overrides(account: str | None = None) -> dict | None:
             "Couldn't read your saved rehab prices, so nothing was estimated. Try again in a minute."
         ) from exc
     if val is None or isinstance(val, dict):
+        if val is None and hold and _foreign_price_book(account or ""):
+            raise PriceBookUnavailable(_HELD_BOOK)
         return val
     raise PriceBookUnavailable("Your saved rehab prices are unreadable, so nothing was estimated.")
 
 
-_PRICE_EDITS = ("set", "set_tiers", "reset", "complete_interview", "skip_interview")
+_PRICE_EDITS = ("set", "set_tiers", "reset", "complete_interview", "skip_interview", "use_starter")
 
 
 def _price_plan(pb: ModuleType, action: str, overrides: dict | None, args: dict, reviewer: str) -> dict:
@@ -681,19 +715,51 @@ def _price_plan(pb: ModuleType, action: str, overrides: dict | None, args: dict,
         return pb.plan_set_tiers(overrides, args.get("tier_updates") or {}, reviewer=reviewer, source="chat")
     if action == "reset":
         return pb.plan_reset(overrides, args.get("keys") or [])
+    if action == "use_starter":
+        if overrides is not None:
+            return {"ok": False, "error": "This connection already has a price book. Nothing changed."}
+        return {"ok": True, "next_overrides": {}, "changes": [{"key": "starter", "new": True}]}
     flag = "interview_completed" if action == "complete_interview" else "interview_skipped"
     return {"ok": True, "next_overrides": {**(overrides or {}), flag: True}, "changes": [{"key": flag, "new": True}]}
 
 
-def _price_change(action: str, plan: dict) -> object:
+def _price_change(pb: ModuleType, action: str, plan: dict, overrides: dict | None, args: dict) -> object:
     """What the operator approves. No timestamps, so the same change previews identically when rechecked."""
     if action == "set":
         return [{k: c[k] for k in ("key", "old_price", "new_price", "unit", "ref_qty") if k in c} for c in plan["changes"]]
     if action == "set_tiers":
-        return plan["preview"]
+        asked = args.get("tier_updates") or {}
+        asked = asked if isinstance(asked, dict) else {}
+        before = pb.merge_price_book(overrides)
+        changed = {}
+        for key, row in (plan.get("preview") or {}).items():
+            spec = asked.get(key) if isinstance(asked.get(key), dict) else None
+            if spec is None:
+                continue
+            if row.get("old_per_sqft") != row.get("new_per_sqft") or before["tiers"][key]["items"] != row.get("items"):
+                changed[key] = row
+        return changed
     if action == "reset":
-        return {"reset": plan["reset"]}
+        book, starter = pb.merge_price_book(overrides), pb.merge_price_book(None)
+        keys = plan["reset"]
+        if keys == "all" or (isinstance(keys, list) and "all" in keys):
+            keys = [*(book.get("items") or {}), *(book.get("deal_defaults") or {}), "lipstick", "medium", "full_gut"]
+            keys = [key for key in keys if _saved_price(book, key) != _saved_price(starter, key)]
+        changes = []
+        for key in keys if isinstance(keys, list) else []:
+            changes.append({"key": key, "old_price": _saved_price(book, key), "new_price": _saved_price(starter, key)})
+        return {"reset": plan["reset"], "changes": changes}
     return plan["changes"]
+
+
+def _saved_price(book: dict, key: str) -> float | None:
+    if key in (book.get("tiers") or {}):
+        return book["tiers"][key].get("per_sqft")
+    for bucket in ("items", "deal_defaults"):
+        row = (book.get(bucket) or {}).get(key)
+        if isinstance(row, dict):
+            return row.get("price")
+    return None
 
 
 def _rehab_price_book(agent: Agent) -> Tool:
@@ -737,7 +803,8 @@ def _rehab_price_book(agent: Agent) -> Tool:
         if args.get("commit") is not True:
             return {
                 "ok": True, "commit": False, "risk": "low", "revision": current, "action": action,
-                "writes": [{"target": "rehab price book for this DataSift account", "change": _price_change(action, plan)}],
+                "writes": [{"target": "rehab price book for this DataSift account",
+                            "change": _price_change(pb, action, plan, overrides, args)}],
             }
 
         def decide(old: dict | None) -> tuple[dict | None, dict]:
@@ -750,7 +817,8 @@ def _rehab_price_book(agent: Agent) -> Tool:
                 return old, fresh
             nxt = fresh["next_overrides"]
             return nxt, {"ok": True, "committed": True, "action": action, "reviewer": reviewer,
-                         "previous_revision": base, "revision": _book_revision(pb, nxt, account), "change": _price_change(action, fresh)}
+                         "previous_revision": base, "revision": _book_revision(pb, nxt, account),
+                         "change": _price_change(pb, action, fresh, old, args)}
 
         return state.update(_rehab_price_book_key(account), decide)
 
@@ -762,16 +830,18 @@ def _rehab_price_book(agent: Agent) -> Tool:
             "description": (
                 "View or calibrate the operator's local rehab price book (per-sqft, per-LF, per-unit, flat on a "
                 "3/2 1,500 sqft reference house, Light/Medium/Heavy tier recipes, and holding/closing defaults). "
-                "show and interview only read. A change (set, set_tiers, reset, complete_interview, skip_interview) "
-                "needs base_revision from the book you showed: preview with commit=false, then commit=true with the "
-                "same inputs after the operator approves on a later turn. This never runs an estimate."
+                "show and interview only read. A change (set, set_tiers, reset, complete_interview, skip_interview, "
+                "use_starter) needs base_revision from the book you showed: preview with commit=false, then commit=true "
+                "with the same inputs after the operator approves on a later turn. use_starter starts this connection "
+                "on the starter prices and never copies another connection's book. This never runs an estimate."
             ),
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["show", "interview", "set", "set_tiers", "complete_interview", "skip_interview", "reset"],
+                        "enum": ["show", "interview", "set", "set_tiers", "complete_interview", "skip_interview", "reset",
+                                 "use_starter"],
                     },
                     "category": {"type": "string", "description": "Optional category filter for show or interview"},
                     "updates": {
@@ -824,7 +894,7 @@ def _rehab_estimator(agent: Agent) -> Tool:
             return {"ok": False, "exit_code": 1, "error": "scope must be an object."}
         commit_map = args.get("commit_map") is True
         try:
-            overrides = _load_rehab_overrides()
+            overrides = _load_rehab_overrides(hold=True)
         except PriceBookUnavailable as exc:
             return {"ok": False, "exit_code": 1, "error": str(exc)}
         with rehab.Account.detail_budget(agent.detail_opens_per_pull if commit_map else 0):
@@ -1538,7 +1608,7 @@ def _underwrite(agent: Agent) -> Tool:
             arv = None
         spend = usage.may_spend(args, default=False)
         try:
-            overrides = _load_rehab_overrides()
+            overrides = _load_rehab_overrides(hold=True)
         except PriceBookUnavailable as exc:
             return {"ok": False, "exit_code": 1, "error": str(exc)}
         with Account.detail_budget(agent.detail_opens_per_pull if spend else 0):
