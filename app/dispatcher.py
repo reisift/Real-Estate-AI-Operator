@@ -15,7 +15,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from . import batch, bus, chat, config, conversation, jobs, llm, objectives, origin, registry, rooms, scheduler, timings, work
+from . import batch, bus, chat, config, conversation, jobs, lesson_access, llm, objectives, origin, registry, rooms, scheduler, timings, work
 from .registry import Agent, load_agents
 from . import lookups  # noqa: E402
 from .runner import run_agent
@@ -165,7 +165,13 @@ def _handoff(tx, row, nxt):
         data.pop("drew_on", None)
         data.update(origin.carry(row["payload"]))
         drew_on = [owner] if (owner := origin.drawn(row)) else []
-        carried = conversation.carry(tx, row, drew_on=drew_on)
+        lessons = lesson_access.of(row["payload"])
+        data.pop(lesson_access.FIELD, None)
+        carried = conversation.carry(tx, row, drew_on=drew_on, lessons=lessons)
+        if lessons:
+            data[lesson_access.FIELD] = lessons
+        if lesson_access.COMPANY in row["payload"]:
+            data[lesson_access.COMPANY] = row["payload"][lesson_access.COMPANY]
         if drew_on and not origin.held(data):
             data["drew_on"] = drew_on[0]
         data.update(delegated=True, assignment=True, operator_id=row["payload"].get("operator_id"),
@@ -241,7 +247,7 @@ def deliver(task):
                 current = tx.task(row["id"])
                 if not bus.owns(current, row, ("sending",)):
                     return False
-                if _hold(tx, current):
+                if _hold(tx, current) or lesson_access.lost(current["payload"]):
                     current.update(status="ready", available_at=bus._now(0.25), claimed_at=None, claimed_by=None,
                                    attempts=current["attempts"] - 1)
                     tx.save(current)

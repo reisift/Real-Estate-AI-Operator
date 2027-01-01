@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import config, learning, privacy, state
+from . import config, learning, lesson_access, privacy, state
 
 PAGES = ("soul.md", "anti-ai-style.md", "user.md", "voice.md", "roles.md", "bio.md", "business.md")
 PAGE_KEYS = ("soul", "user", "voice", "roles", "bio", "business", "learned")
@@ -77,6 +77,8 @@ def _company() -> str | None:
 
 
 def _learned_name() -> str | None:
+    if not lesson_access.readable():
+        return None
     try:
         return learning.learned_file()
     except learning.CompanyError:
@@ -94,7 +96,7 @@ def _same_learned_page(left: str | None, right: str | None) -> bool:
 
 def _notes() -> list[dict[str, Any]]:
     cid = _company()
-    if cid is None:
+    if cid is None or not lesson_access.readable():
         return []
     notes = _note_list(state.get(learning.learned_key(cid)))
     if learning.unconfigured_local():
@@ -475,6 +477,8 @@ def record(agent: str, page: str, fact: str, source: str = "", instruction: dict
         cid = learning.company_id()
     except learning.CompanyError:
         return {"ok": False, "error": "Invalid company id."}
+    if instruction.get("company") is not None and instruction["company"] != cid:
+        return {"ok": False, "saved": False, "error": "This request was made for another company. Nothing was saved."}
     fact = privacy.mask_text(raw)
     if len(fact) < 8:
         return {"ok": False, "error": "fact is too short"}
@@ -491,15 +495,21 @@ def record(agent: str, page: str, fact: str, source: str = "", instruction: dict
         "source": source,
         "company": cid,
     }
+    once = str(instruction.get("once") or "")
+    if once:
+        note["instruction"] = once
 
     def insert(old: Any) -> tuple[Any, Any]:
         notes = _note_list(old)
+        if once and (earlier := next((n for n in notes if n.get("instruction") == once), None)):
+            return notes, (earlier, False)
         notes.append(note)
-        return notes[-MAX_LEARNED:], note
+        return notes[-MAX_LEARNED:], (note, True)
 
-    state.update(learning.learned_key(cid), insert)
+    note, fresh = state.update(learning.learned_key(cid), insert)
+    page, fact = note["page"], note["fact"]
 
-    file_ok = _append_learned_file(note)
+    file_ok = _append_learned_file(note) if fresh else False
     return {
         "ok": True,
         "page": page,

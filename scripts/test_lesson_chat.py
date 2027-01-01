@@ -25,9 +25,10 @@ os.environ.setdefault("PYTHON_DOTENV_DISABLED", "1")
 
 import test_shared_work as harness  # noqa: E402
 from test_shared_work import response, use  # noqa: E402
-from test_team_core import CustomTeam  # noqa: E402
+from test_team_core import TOOL, CustomTeam, FakeAccount, client  # noqa: E402
 
-from app import brain, bus, channels, jobs, learning, lesson_chat, origin, registry, runner, state  # noqa: E402
+from app import (brain, bus, channels, jobs, learning, lesson_access, lesson_chat, origin, registry,  # noqa: E402
+                 runner, state, work)
 
 LESSON = {"lesson": "Ask who signs before sending a second offer follow-up.",
           "why": "Second follow-ups stall when the wrong person has the offer.",
@@ -184,7 +185,8 @@ class LessonChat(CustomTeam):
 
     def test_pending_lesson_from_another_connection_stays_hidden(self):
         row = self.propose()
-        self.assertTrue(origin.held_by(row["result"]))
+        self.assertTrue(lesson_access.of(row["payload"]))
+        self.assertFalse(origin.elsewhere(row, row["payload"]))
         with patch.dict(os.environ, DATASIFT_API_KEY="offline-two"):
             self.turn("Show me pending lessons.", response(use("list_lesson_proposals")), response("None."))
             self.assertEqual(json.loads(self.result()["content"])["proposals"], [])
@@ -243,6 +245,181 @@ class LessonChat(CustomTeam):
             self.assertFalse(learning._load(kind))
         self.assertEqual(self.facts(), [])
 
+    def identity(self, text):
+        (self.folder / "sage" / "brain" / "identity.yaml").write_text(text, encoding="utf-8")
+
+    def losses(self):
+        return ({"COMPANY_ID": "other"}, {"LEARNING_REVIEWERS": "someone=Sales lead"},
+                {"DATASIFT_API_KEY": "offline-two"})
+
+    def unsent(self):
+        return self.turn("Propose a lesson from the offers we discussed.",
+                         response(use("propose_lesson", **LESSON)), response(LESSON["lesson"]), deliver=False)
+
+    def enqueue(self, text):
+        task, = self.send(text, room=channels.room_for("sage"), uid=self._id())
+        return task
+
+    def test_access_lost_before_delivery_withholds_everything(self):
+        for change in self.losses():
+            with self.subTest(change=change):
+                row = self.unsent()
+                self.post.reset_mock()
+                with patch.dict(os.environ, change):
+                    self.post.return_value = self._id()
+                    self.delivered(row)
+                self.assertEqual(self.posted(), [lesson_access.WITHHELD])
+                self.assertNotIn("question", self.row(row)["result"])
+        row = self.unsent()
+        self.identity("id: sage_stable\nreviewer: Owner\n")
+        self.post.reset_mock()
+        self.post.return_value = self._id()
+        self.assertEqual(self.delivered(row), [lesson_access.WITHHELD])
+
+    def test_access_lost_during_a_delivery_retry_withholds(self):
+        row = self.unsent()
+        self.post.side_effect = RuntimeError("offline")
+        self.assertFalse(harness.dispatcher.deliver(row))
+        self.post.side_effect = None
+        self.post.reset_mock()
+        self.post.return_value = self._id()
+        harness.Replay.change(self, row, available_at=bus._now(-5))
+        with patch.dict(os.environ, COMPANY_ID="other"):
+            self.assertEqual(self.delivered(self.row(row)), [lesson_access.WITHHELD])
+
+    def test_history_keeps_lessons_only_while_access_holds(self):
+        self.propose()
+        self.turn("Tell me about the market in Duval County", response("Echo: " + LESSON["lesson"]))
+        self.assertIn(LESSON["lesson"], str(self.seen[-1]["messages"]))
+        for change in self.losses():
+            with self.subTest(change=change), patch.dict(os.environ, change):
+                self.turn("What did you just say")
+                self.assertNotIn(LESSON["lesson"], self.posted()[-1])
+                self.turn("Tell me more about the market in Duval County " + next(iter(change)))
+                self.assertNotIn(LESSON["lesson"], str(self.seen[-1]["messages"]))
+        self.identity("id: someone_else\nreviewer: Sales lead\n")
+        self.turn("Tell me about the market in Orange County")
+        self.assertNotIn(LESSON["lesson"], str(self.seen[-1]["messages"]))
+
+    def test_parked_work_and_its_branches_keep_the_binding(self):
+        self.give("sage")
+        self.enterContext(patch.object(client, "Account", FakeAccount))
+        self.enqueue("Run the example tag report and propose a lesson.")
+        parked = self.handle("sage", response(use("propose_lesson", **LESSON)),
+                             response("Checking.", use(TOOL, limit=3)))
+        self.assertEqual(parked["status"], "waiting", self.seen[-1]["messages"][-1])
+        with bus.transaction() as tx:
+            child, = tx.children(parked["id"])
+        self.assertEqual(lesson_access.of(child["payload"]), lesson_access.of(parked["payload"]))
+        self.assertTrue(lesson_access.of(child["payload"]))
+        with patch.dict(os.environ, LEARNING_REVIEWERS=""):
+            self.handle("sage", response("unused"))
+            before = len(self.seen)
+            done = self.handle("sage", response("unused"))
+            self.assertEqual(len(self.seen), before)
+            self.assertEqual(done["result"]["text"], lesson_access.WITHHELD)
+
+    def test_handoff_keeps_the_binding(self):
+        self.propose()
+        row = self.turn("Hand this off to Maple.", response(use("hand_off", teammate="maple",
+                                                                 request="Look at " + LESSON["lesson"])),
+                        response("Passing it on."), deliver=False)
+        self.assertTrue(row["result"].get("handoff"), self.seen[-1]["messages"][-1])
+        self.post.return_value = self._id()
+        self.delivered(row)
+        with patch.dict(os.environ, LEARNING_REVIEWERS=""):
+            before = len(self.seen)
+            done = self.handle("maple", response("unused"))
+            self.assertEqual(len(self.seen), before)
+            self.assertEqual(done["result"]["text"], lesson_access.WITHHELD)
+
+    def test_queued_work_stays_with_its_company(self):
+        self.enqueue(f"Remember that {FACT}.")
+        with patch.dict(os.environ, COMPANY_ID="other"):
+            row = self.handle("sage", response(use("update_brain", page="learned", fact=FACT),
+                                               use("propose_lesson", **LESSON), use("list_lesson_proposals")),
+                              response("Ordinary answer."))
+            self.assertTrue(all(r["is_error"] for r in self.seen[-1]["messages"][-1]["content"]))
+            self.assertEqual((self.facts(), learning.pending()), ([], []))
+            self.post.return_value = self._id()
+            self.assertEqual(self.delivered(row), ["Ordinary answer."])
+        self.assertEqual(self.facts(), [])
+        task = self.enqueue(f"Remember that {FACT} and Pasco.")
+        unstamped = {k: v for k, v in task["payload"].items() if k != lesson_access.COMPANY}
+        harness.Replay.change(self, task, payload=unstamped)
+        self.handle("sage", response(use("update_brain", page="learned", fact=FACT + " and Pasco")),
+                    response("Done."))
+        self.assertEqual(self.facts(), [])
+
+    def test_a_retried_save_is_kept_once(self):
+        task = self.enqueue(f"Remember that {FACT}.")
+        started = work.start(self.claim("sage"))
+        args = {"page": "learned", "fact": FACT}
+        self.assertTrue(lesson_chat.brain_tool(self.agent(), started).run(args)["ok"])
+        again = lesson_chat.brain_tool(self.agent(), {**started, "task_id": "retry"}).run(args)
+        self.assertEqual(again["persisted"], "kv_state")
+        self.assertEqual(self.facts(), [FACT + "."])
+        mirror = (self.base / "brain" / learning.learned_file()).read_text(encoding="utf-8")
+        self.assertEqual(mirror.count(FACT), 1)
+        self.assertEqual(self.row(task)["status"], "running")
+
+    def test_stale_work_reads_no_learned_knowledge(self):
+        self.save(f"Remember that {FACT}.")
+        self.propose()
+        self.turn("Yes")
+        self.enterContext(patch.object(runner, "_shared_context", side_effect=lambda agent, extra=(): [
+            brain.render(), learning.prompt_for(agent)]))
+        task = self.enqueue("Tell me about the market in Duval County")
+        harness.Replay.change(self, task, payload={**task["payload"], lesson_access.COMPANY: "other"})
+        search = response(use("brain_search", query="single family homes"))
+        row = self.handle("sage", search, response("Ordinary answer."))
+        self.post.return_value = self._id()
+        self.delivered(row)
+        seen = self.seen[-1]["system"] + str(self.result())
+        self.assertNotIn(FACT, seen)
+        self.assertNotIn(LESSON["lesson"], seen)
+        self.turn("Tell me about the market in Orange County", search, response("Ordinary answer."))
+        self.assertIn(FACT, str(self.result()))
+        self.assertIn(LESSON["lesson"], self.seen[-1]["system"])
+
+    def test_repeated_calls_save_once_and_a_later_request_saves_again(self):
+        call = use("update_brain", page="learned", fact=FACT)
+        self.turn(f"Remember that {FACT}.", response(call), response({**call, "id": "again"}), response("Done."))
+        self.assertEqual(len(self.facts()), 1)
+        self.save(f"Remember that {FACT}.")
+        self.assertEqual(len(self.facts()), 2)
+
+    def test_broken_identity_never_falls_back(self):
+        self.identity("id: sage\nreviewer: Sales lead\n")
+        self.propose()
+        proposal, = learning.pending()
+        for broken in ("id: [", "", "- sage", "id: sage", "reviewer: Operator", "id: sage\nreviewer: [Operator]",
+                       "id: Not Valid!\nreviewer: Operator", None):
+            with self.subTest(broken=broken):
+                if broken is None:
+                    (self.folder / "sage" / "brain" / "identity.yaml").unlink()
+                else:
+                    self.identity(broken)
+                self.assertFalse(learning.identity_ready(self.agent()))
+                self.assertEqual(learning.pending_for_reviewer("Operator"), [])
+                self.assertFalse(learning.decide(proposal["id"], "approve", reviewer="Operator")["ok"])
+                self.assertFalse(learning.chat_operator(self.agent(), "boss"))
+        self.turn("Review the next pending lesson for this market.",
+                  response(use("list_lesson_proposals", review="next")), response("Closed."), operator="boss")
+        self.assertTrue(self.result()["is_error"])
+
+    def test_legacy_default_and_valid_reassignment_still_work(self):
+        self.turn("Propose a lesson from the offers we discussed.", response(use("propose_lesson", **LESSON)),
+                  response("Here is one idea."), who="maple", operator="boss")
+        self.turn("Yes", who="maple", operator="boss")
+        self.assertEqual(self.kept("maple"), [LESSON["lesson"]])
+        self.propose()
+        self.identity("id: sage_stable\nreviewer: Operator\n")
+        self.turn("Review the next pending lesson.", response(use("list_lesson_proposals", review="next")),
+                  response("One is waiting."), operator="boss")
+        self.turn("Yes", operator="boss")
+        self.assertEqual(self.kept(), [LESSON["lesson"]])
+
     def test_a_new_hire_can_learn_through_chat(self):
         made = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "create_agent.py"), "casey",
                                "--role", "Follow-up coach", "--job", "Review supplied replies.",
@@ -278,6 +455,18 @@ class LessonChatPostgres(LessonChat):
         self.assertEqual(self.kept("maple"), [])
         with patch.dict(os.environ, COMPANY_ID="other"):
             self.assertEqual(self.kept(), [])
+
+    def test_queued_save_after_a_restart_as_another_company(self):
+        task = self.enqueue(f"Remember that {FACT}.")
+        bus._pool.close()
+        bus._pool, bus._pool_url = None, ""
+        registry.forget()
+        self.assertEqual(self.row(task)["payload"][lesson_access.COMPANY], "acme")
+        with patch.dict(os.environ, COMPANY_ID="other"):
+            self.handle("sage", response(use("update_brain", page="learned", fact=FACT)), response("Done."))
+            self.assertTrue(self.result()["is_error"])
+            self.assertEqual(self.facts(), [])
+        self.assertEqual(self.facts(), [])
 
 
 if __name__ == "__main__":

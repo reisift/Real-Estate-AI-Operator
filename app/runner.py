@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import asks, batch, brain, chat, config, datasets, evidence, intent, jobs, learning, lesson_chat, llm, objectives, origin, privacy, quotes, registry, scope, skills, spend, timings, usage
+from . import asks, batch, brain, chat, config, datasets, evidence, intent, jobs, learning, lesson_access, lesson_chat, llm, objectives, origin, privacy, quotes, registry, scope, skills, spend, timings, usage
 from .hello import order_for
 from .registry import Agent, load_agents, playbook_path
 
@@ -1133,7 +1133,6 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
         )
 
     saved_feedback = False
-    shared_lessons = bool(checkpoint.get("shared_lessons"))
     asked = [] if assignment.managed else _consulting(agent, payload, heard)
     advice = not assignment.managed and _advice(payload, heard)
 
@@ -1179,7 +1178,6 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
         parked = result("", children=children, checkpoint={
             "prompt": prompt, "tail": messages[first:], "rounds": rounds, "skill": skill, "attachments": attachments,
             "reviews": reviews, "inline_reads": assignment.reads, "calculation": assignment.spec,
-            **({"shared_lessons": True} if shared_lessons else {}),
             **({"earlier": assignment.kept()} if assignment.kept() else {}),
             **({"seal": assignment.began} if assignment.sealing else {}),
             "seen": {"findings": list(findings), "questions": len(payload.get("questions", [])),
@@ -1323,13 +1321,9 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                 models, current_skill = [agent.model_spec], ""
                 continue
             done = finish(text, gaps)
-            if "ask_approval" in by_name and not done.evidence.get("withheld"):
-                done.question = jobs.question_for(payload)
-            elif learns and "propose_lesson" in by_name and not done.evidence.get("withheld") and jobs.lesson_asked(payload):
-                done.question = jobs.question_for(payload)
-            if learns and "propose_lesson" in by_name and not done.evidence.get("withheld") and (
-                    shared_lessons or jobs.lesson_asked(payload)):
-                done.evidence.setdefault("origin", {"scope": assignment.began})  # Rechecked before delivery.
+            if not done.evidence.get("withheld") and (
+                    "ask_approval" in by_name or learns and "propose_lesson" in by_name and jobs.lesson_asked(payload)):
+                done.question = lesson_chat.question(payload, jobs.question_for(payload))
             return done
 
         if rounds >= limit:
@@ -1429,8 +1423,6 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                         if learns and jobs.lesson_asked(payload):
                             jobs.drop_lesson(payload, "another change was previewed")
                         op = jobs.record_preview(payload, tool.name, inp, out, revision=_revision(agent, tool))
-                    if tool.name in lesson_chat.TOOLS and not is_error:
-                        shared_lessons = True
                 assignment.record(tool, inp, out, is_error)
                 if tool.name == "update_brain" and not is_error:
                     saved_feedback = json.loads(out).get("persisted") == "kv_state"
@@ -2646,12 +2638,19 @@ def _skill_job(agent: Agent, payload: dict) -> RunResult:
 async def run_agent(agent: Agent, task_type: str, payload: dict) -> RunResult:
     incoming = payload
     payload = dict(payload or {})
-    if origin.adrift(payload):  # Built from protected information this connection can't verify.
-        stopped = origin.stop(payload)
+    moved_company = lesson_access.COMPANY in payload and (payload.get("checkpoint") or {}).get("prompt") \
+        and payload[lesson_access.COMPANY] != lesson_access.company()
+    if origin.adrift(payload) or moved_company:  # Built from protected information this connection can't verify.
+        stopped = origin.stop(payload) if origin.foreign(payload.get("drew_on"), payload) \
+            else origin.stopped_lesson(payload)
         return RunResult(text=stopped["error"], reply=stopped["error"], evidence=stopped, text_only=True)
     # The turn's paid-usage rule holds for every tool, child step and worker thread below it.
-    with skills.trusted_turn(payload), usage.scope(payload) as allowance:
-        result = await _run_agent(agent, task_type, payload)
+    try:
+        with skills.trusted_turn(payload), usage.scope(payload) as allowance, lesson_access.reading(payload):
+            result = await _run_agent(agent, task_type, payload)
+    finally:
+        if isinstance(incoming, dict):
+            lesson_access.keep(incoming, payload)
     if payload.get("refused_skills"):
         incoming["refused_skills"] = list(payload["refused_skills"])
         if isinstance(result.evidence, dict):

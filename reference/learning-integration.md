@@ -31,9 +31,25 @@ The runtime records the proposal as a preview in the existing approval path (`ap
 
 A proposal made in chat keeps the account and connection it came from. It is hidden and cannot be decided in chat on another connection.
 
+## Access after a lesson is shown
+
+`app/lesson_access.py` holds the one check. A turn that shows lesson text records who saw it: the user, the reviewer role, the employee and its stable id, the company, and the DataSift account and connection. Each is checked separately. For a proposal from someone without reviewer authority, the role is empty and only that sender's own text is covered.
+
+The record travels with the task into its branches, handoffs, repeats, parked work and later turns that read it as history or saved context. It is checked again before delivery, before each part of a delivery and on every retry. When any part changed, the whole answer and its question are replaced by a short notice, and later turns leave that text out. Messages already posted stay where they are.
+
+## Company at intake
+
+Intake records the company on every message. Branches, handoffs and retries keep it. Before a proposal, a listing, a decision or a direct save, it must match the company configured now. Work from another company, or with no company recorded, reads no learned facts or lessons and saves nothing. Ordinary chat still answers. Parked work whose saved prompt came from another company is withheld.
+
 ## Direct facts
 
 `update_brain` saves only when the whole message is an explicit request, such as `Remember that <fact>` or `Save to the brain: <fact>`. The sender must hold the `Operator` role or be that employee's reviewer. The saved text is the operator's own. Quotes, questions, conditions, reworded facts and scheduled runs save nothing.
+
+One instruction saves once per company, in `kv_state` and in the Markdown mirror, however often the tool or the task runs. A later message with the same words is a new instruction.
+
+## Release
+
+Stage `LEARNING_REVIEWERS` before rollout. After release, check an authorized yes, a decline and an unauthorized attempt in chat.
 
 ## Tests
 

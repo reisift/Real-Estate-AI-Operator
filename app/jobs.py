@@ -1768,6 +1768,15 @@ def lesson_asked(payload: dict) -> bool:
     return any(i.get("tool") == LESSON_TOOL and i.get("turn_id") == _turn_id(payload) for i in _mine_waiting(payload))
 
 
+def lesson_in(payload: dict, question: dict | None) -> dict | None:
+    """The lesson a question covers, or None when it covers anything else."""
+    ops = (question or {}).get("ops") or []
+    if not ops:
+        return None
+    return next((dict(i.get("lesson") or {}) for i in _previews(payload)
+                 if i.get("op") in ops and i.get("tool") == LESSON_TOOL), None)
+
+
 def drop_lesson(payload: dict, reason: str) -> None:
     """Take this turn's lesson question back. The proposal itself stays pending."""
     for item in _mine_waiting(payload):

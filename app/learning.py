@@ -25,7 +25,7 @@ from typing import Any
 
 import yaml
 
-from . import bus, config, privacy, state
+from . import bus, config, lesson_access, privacy, state
 from .registry import Agent
 
 COMPANY_ENV = "COMPANY_ID"
@@ -173,21 +173,33 @@ def blocked_reason(*parts: str, require_evidence: bool = False, evidence: str = 
     return ""
 
 
+def _identity(root: Path | None) -> dict[str, str] | None:
+    """The configured identity. None when there is no file, {} when the file can't be trusted."""
+    if not root:
+        return None
+    path = root / "brain" / "identity.yaml"
+    if not (path.exists() or path.is_symlink()):
+        return None
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    stored, reviewer = data.get("id"), data.get("reviewer")
+    if not isinstance(stored, str) or not isinstance(reviewer, str):
+        return {}
+    stored, reviewer = stored.strip().lower(), reviewer.strip()
+    return {"id": stored, "reviewer": reviewer} if _ID.fullmatch(stored) and reviewer else {}
+
+
 def agent_id(agent: Agent | None = None, *, folder: Path | None = None, name: str = "") -> str:
-    """Stable id from identity.yaml, else the current folder/name. Existing teams need no migration."""
+    """Stable id from identity.yaml, else the current folder/name. Existing teams need no migration.
+    A broken or incomplete identity file has no id."""
     root = folder or (agent.cwd if agent else None)
     fallback = (agent.name if agent else name) or (root.name if root else "")
-    if root:
-        path = root / "brain" / "identity.yaml"
-        if path.is_file():
-            try:
-                data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-            except (OSError, yaml.YAMLError):
-                data = {}
-            stored = str(data.get("id") or "").strip().lower()
-            if _ID.fullmatch(stored):
-                return stored
-    return fallback
+    found = _identity(root)
+    return fallback if found is None else found.get("id", "")
 
 
 def _agent_roots() -> list[Path]:
@@ -214,28 +226,32 @@ def identity_conflict(folder: Path, stable_id: str) -> bool:
     return False
 
 
+def _lost_identity(folder: Path, stable_id: str, company: str | None = None) -> bool:
+    """The identity file is gone, but lessons were recorded under it. That is not a legacy employee."""
+    if _identity(folder) is not None:
+        return False
+    try:
+        rows = [*_inbox(company).values(), *_approved(company)]
+    except CompanyError:
+        return False
+    return any(r.get("configured") and r.get("agent_id") == stable_id for r in rows)
+
+
 def identity_ready(agent: Agent) -> bool:
-    """False when this employee has no unique stable id. Private knowledge stays closed."""
+    """False when this employee has no unique, trustworthy stable id. Private knowledge stays closed."""
     stable = agent_id(agent)
-    return bool(stable) and not identity_conflict(agent.cwd, stable)
+    return bool(stable) and not identity_conflict(agent.cwd, stable) and not _lost_identity(agent.cwd, stable)
 
 
 def reviewer_for(agent: Agent | None = None, *, folder: Path | None = None) -> str:
     root = folder or (agent.cwd if agent else None)
     if root:
-        for rel in ("brain/identity.yaml", "brain/learning.md"):
-            path = root / rel
-            if not path.is_file():
-                continue
+        found = _identity(root)
+        if found is not None:
+            return found.get("reviewer", "")
+        path = root / "brain" / "learning.md"
+        if path.is_file():
             text = path.read_text(encoding="utf-8")
-            if rel.endswith(".yaml"):
-                try:
-                    data = yaml.safe_load(text) or {}
-                except yaml.YAMLError:
-                    data = {}
-                value = str(data.get("reviewer") or "").strip()
-                if value:
-                    return value
             match = re.search(r"(?im)^\s*[-*]*\s*\**Reviewer\**\s*[—:-]\s*(.+)$", text)
             if match:
                 return match.group(1).strip()
@@ -388,7 +404,7 @@ def propose(
         return {"ok": False, "error": reason}
 
     if not identity_ready(agent):
-        return {"ok": False, "error": "Duplicate agent identity. Lessons stay closed until ids are unique."}
+        return {"ok": False, "error": "This employee's identity is missing, invalid or duplicated. Lessons stay closed until it is fixed."}
     stable = agent_id(agent)
 
     cited = []
@@ -420,6 +436,8 @@ def propose(
     }
     # A model-supplied reviewer name is ignored. The identity file owns the reviewer.
     proposal["fingerprint"] = fingerprint(proposal)
+    if _identity(agent.cwd):
+        proposal["configured"] = True
     if source:
         proposal["source"] = source  # The connection whose evidence it was drawn from.
 
@@ -461,6 +479,8 @@ def proposal_identity_matches(proposal: dict[str, Any]) -> bool:
     wanted = str(proposal.get("agent_id") or "").strip().lower()
     if not wanted or not folder.is_dir():
         return False
+    if proposal.get("configured") and _identity(folder) is None:
+        return False
     return agent_id(folder=folder, name=folder.name) == wanted
 
 
@@ -497,7 +517,7 @@ def decide(
             return _denied("No proposal with that id in this company.")
         folder = Path(str(proposal.get("agent_cwd") or ""))
         if folder and identity_conflict(folder, str(proposal.get("agent_id") or "")):
-            return _denied("Duplicate agent identity. Lessons stay closed until ids are unique.")
+            return _denied("This employee's identity is missing, invalid or duplicated. Lessons stay closed until it is fixed.")
         if not proposal_identity_matches(proposal):
             return _denied("This proposal belongs to a different employee identity.")
         designated = current_reviewer(proposal)
@@ -545,6 +565,7 @@ def decide(
                 "goal_version": proposal.get("goal_version") or "",
                 "fingerprint": proposal["fingerprint"],
                 "at": decided["decided_at"],
+                **({"configured": True} if proposal.get("configured") else {}),
             })
             tx.put(approved_key, approved[-200:])
         return {
@@ -583,6 +604,8 @@ def pending_for_reviewer(actor: str, company: str | None = None) -> list[dict[st
 
 
 def approved_for(agent: Agent | None = None, *, company: str | None = None) -> list[dict[str, Any]]:
+    if not lesson_access.readable():
+        return []
     rows = _approved(company)
     if agent is None:
         return [row for row in rows if row.get("audience") == "company"]
@@ -622,7 +645,7 @@ def prompt_for(agent: Agent) -> str:
         except OSError:
             learning = ""
     notes = [
-        row for row in _approved()
+        row for row in (_approved() if lesson_access.readable() else [])
         if row.get("audience") == "agent" and row.get("agent_id") == agent_id(agent)
     ]
     if not learning and not notes:
@@ -659,7 +682,7 @@ def tools(agent: Agent, actor: str | None = None):
 
     def list_pending(args: dict) -> dict:
         if not identity_ready(agent):
-            return {"ok": False, "proposals": [], "error": "Duplicate agent identity. Lessons stay closed until ids are unique."}
+            return {"ok": False, "proposals": [], "error": "This employee's identity is missing, invalid or duplicated. Lessons stay closed until it is fixed."}
         who = os.environ.get("LEARNING_ACTOR", "").strip() if actor is None else actor.strip()
         if not _same_reviewer(who, reviewer_for(agent)):
             return {"ok": False, "proposals": [], "error": "Only the designated reviewer can list pending lessons."}
@@ -730,12 +753,16 @@ def chat_roles(sender: str) -> list[str]:
 
 def chat_reviewer(agent: Agent, sender: str) -> str:
     """This employee's designated reviewer when the sender holds that role, else ""."""
+    if not chat_roles(sender) or not identity_ready(agent):
+        return ""
     designated = reviewer_for(agent)
     return designated if any(_same_reviewer(role, designated) for role in chat_roles(sender)) else ""
 
 
 def chat_operator(agent: Agent, sender: str) -> bool:
     """Whether this sender may save a company fact directly: the company operator or this employee's reviewer."""
+    if not chat_roles(sender) or not identity_ready(agent):
+        return False
     return bool(chat_reviewer(agent, sender)) or any(_same_reviewer(r, COMPANY_REVIEWER) for r in chat_roles(sender))
 
 

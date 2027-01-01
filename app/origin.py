@@ -13,7 +13,7 @@ import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from . import evidence, privacy
+from . import evidence, lesson_access, privacy
 
 # Fields in which DataSift rows, or rows handed to this runtime, name their owner.
 FIELDS = {"account": ("account_id", "account_uuid", "account"), "operator": ("operator_id",)}
@@ -120,18 +120,19 @@ def stopped(row):
 
 def adrift(payload):
     """True when this work was given protected information whose owner it can no longer verify."""
-    return foreign((payload or {}).get("drew_on"), payload)
+    return foreign((payload or {}).get("drew_on"), payload) or lesson_access.lost(payload)
 
 
 def derive(payload):
     """What work written from this turn carries, so it stays tied to the same owner."""
-    return {"drew_on": payload["drew_on"]} if (payload or {}).get("drew_on") else {}
+    return lesson_access.keep({"drew_on": payload["drew_on"]} if (payload or {}).get("drew_on") else {}, payload)
 
 
 def elsewhere(row, payload):
     """True when a stored task, or its result, belongs to an owner other than `payload`'s."""
     data = row.get("payload") or {}
-    return any(foreign(owner, payload) for owner in (held_by(row.get("result")), held(data), data.get("drew_on")))
+    return lesson_access.lost(data, payload or {}) or any(
+        foreign(owner, payload) for owner in (held_by(row.get("result")), held(data), data.get("drew_on")))
 
 
 def withheld():
@@ -142,6 +143,10 @@ def withheld():
 def stop(payload):
     """The stored result that replaces one whose owner is in doubt."""
     return {**withheld(), "origin": {"scope": scope(payload)}}
+
+
+def stopped_lesson(payload):
+    return {**stop(payload), "error": lesson_access.WITHHELD}
 
 
 def _named(row):
@@ -419,12 +424,16 @@ def release(row):
     """Replace a stored answer whose owner changed before it was delivered. True when it did."""
     result, data = row.get("result") or {}, row.get("payload") or {}
     nxt = (result.get("handoff") or {}).get("payload") or {}
-    if not (foreign(held_by(result), data) or stale(data) or foreign(data.get("drew_on"), data)
-            or stale({**nxt, "operator_id": data.get("operator_id"), **carry(data)})):
+    moved = (foreign(held_by(result), data) or stale(data) or foreign(data.get("drew_on"), data)
+             or stale({**nxt, "operator_id": data.get("operator_id"), **carry(data)}))
+    if not (moved or lesson_access.lost(data)):
         return False
-    said = evidence.WITHHELD + "."
+    notice = stop(data) if moved else stopped_lesson(data)
+    said = notice["error"]
     row["result"] = {**{k: v for k, v in result.items() if k in ("turns", "calls")},
-                     "text": said, "reply": said, "evidence": stop(data), "text_only": True}
+                     "text": said, "reply": said, "evidence": notice, "text_only": True}
+    if data.pop(lesson_access.FIELD, None):
+        data.pop("brief", None)
     goal = data.get("objective")
     if isinstance(goal, dict):
         data["objective"] = {**{k: v for k, v in goal.items() if k not in ("awaiting", "offer", "errors")},

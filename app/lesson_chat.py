@@ -5,10 +5,11 @@ decided only by the answer to a question the approval path in app/jobs.py delive
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import replace
 
-from . import asks, brain, jobs, learning, origin, quotes, registry, usage
+from . import asks, brain, jobs, learning, lesson_access, origin, quotes, registry, usage
 from .registry import Agent
 
 TOOLS = frozenset({"propose_lesson", "list_lesson_proposals"})
@@ -81,16 +82,50 @@ def about_learning(payload: dict, text: str) -> bool:
     return bool(stated_fact(text) or _ABOUT.search(quotes.without_examples(quotes.own_words(text))))
 
 
+_STALE = "This request wasn't made for the company configured now, so no lesson or fact was read or saved. Ask again."
+
+
+def _share(payload: dict, binding: dict) -> None:
+    lesson_access.keep(payload, {lesson_access.FIELD: [binding]})
+
+
 def brain_tool(agent: Agent, payload: dict):
     """update_brain, carrying the operator's explicit instruction when this turn has one."""
     text = str(payload.get("text") or "")
+    plain = brain.update_tool(agent.name)
     fact = stated_fact(text) if learning.chat_operator(agent, _sender(payload)) else ""
     if not fact or payload.get("additions") or payload.get("original") or usage.moved(payload):
-        return brain.update_tool(agent.name)
+        return plain
     if {"start", "post"} & (set(jobs.held_back(payload)) | asks.awaiting(text, "")):
-        return brain.update_tool(agent.name)
-    return brain.update_tool(agent.name, {"authorized": True, "explicit": True, "fact": fact,
-                                          "source": f"operator said ({_sender(payload)})"})
+        return plain
+    sent = str(payload.get("first_message_id") or payload.get("task_id") or "")
+    if not sent:
+        return plain
+    once = hashlib.sha256("\0".join((str(payload.get("conversation_id") or payload.get("channel_id") or ""),
+                                     _sender(payload), sent, fact)).encode()).hexdigest()[:24]
+    trusted = brain.update_tool(agent.name, {
+        "authorized": True, "explicit": True, "fact": fact, "source": f"operator said ({_sender(payload)})",
+        "company": payload.get(lesson_access.COMPANY) or "", "once": once})
+
+    def run(args: dict) -> dict:
+        if not lesson_access.same_company(payload):
+            return {"ok": False, "saved": False, "error": _STALE}
+        if not learning.chat_operator(agent, _sender(payload)):
+            return plain.run(args)
+        return trusted.run(args)
+
+    return replace(trusted, run=run)
+
+
+def question(payload: dict, asked: dict | None) -> dict | None:
+    """An approval question to post. One about a lesson goes out only while its reader still has access."""
+    shown = jobs.lesson_in(payload, asked)
+    if shown is None:
+        return asked
+    if not lesson_access.same_company(payload) or not lesson_access.holds(shown.get("access"), payload):
+        return None
+    _share(payload, shown["access"])
+    return asked
 
 
 def _shown(row: dict) -> dict:
@@ -101,6 +136,7 @@ def _ask(agent: Agent, payload: dict, row: dict, reviewer: str) -> dict:
     return jobs.ask_lesson(payload, {
         "proposal": row["id"], "company": row["company"], "agent_id": row["agent_id"],
         "fingerprint": row["fingerprint"], "reviewer": reviewer, "source": _source(payload),
+        "access": lesson_access.bind(agent, payload, reviewer),
         "lesson": row["lesson"], "why": row["why"], "evidence": row["evidence"],
         "audience_label": "the whole company" if row["audience"] == "company" else f"{agent.label} only",
     })
@@ -111,10 +147,13 @@ def tools(agent: Agent, payload: dict, trusted=lambda: True) -> list:
     propose_tool, list_tool = learning.tools(agent, actor="")
 
     def closed() -> dict | None:
+        if not lesson_access.same_company(payload):
+            return {"ok": False, "error": _STALE}
         if not trusted() or usage.moved(payload) or origin.stale(payload) or origin.adrift(payload):
             return {"ok": False, "error": "The evidence on this turn can't be verified for this account. No lesson."}
         if not learning.identity_ready(agent):
-            return {"ok": False, "error": "Duplicate agent identity. Lessons stay closed until ids are unique."}
+            return {"ok": False, "error": "This employee's identity is missing, invalid or duplicated. "
+                                          "Lessons stay closed until it is fixed."}
         return None
 
     def propose(args: dict) -> dict:
@@ -126,11 +165,12 @@ def tools(agent: Agent, payload: dict, trusted=lambda: True) -> list:
         made = learning.propose(
             agent, lesson=str(args.get("lesson") or ""), why=str(args.get("why") or ""),
             evidence=str(args.get("evidence") or ""), audience=str(args.get("audience") or "agent"),
-            source=_source(payload),
+            source=_source(payload), company=payload[lesson_access.COMPANY],
         )
         if not made.get("ok"):
             return made
         row = made["proposal"]
+        _share(payload, lesson_access.bind(agent, payload, reviewer))
         if not reviewer:
             return {"ok": True, "saved": False, "proposal_id": row["id"],
                     "note": (f"Queued for {row['reviewer']}. The person here can't approve it, so don't ask them. "
@@ -149,7 +189,10 @@ def tools(agent: Agent, payload: dict, trusted=lambda: True) -> list:
         found = learning.tools(agent, actor=reviewer)[1].run({})
         if not found.get("ok"):
             return found
-        rows = [row for row in found["proposals"] if _usable(payload, row)]
+        rows = [row for row in found["proposals"]
+                if _usable(payload, row) and row.get("company") == payload[lesson_access.COMPANY]]
+        if rows:
+            _share(payload, lesson_access.bind(agent, payload, reviewer))
         out = {"ok": True, "proposals": [_shown(row) for row in rows], "note": found["note"]}
         wanted = str(args.get("review") or "").strip()
         if not wanted:
@@ -193,7 +236,7 @@ def settle(agent: Agent, payload: dict, heard: str) -> str:
     decision, shown = answer
 
     def decide() -> dict:
-        if not available() or learning.company_id() != shown.get("company"):
+        if not lesson_access.same_company(payload) or learning.company_id() != shown.get("company"):
             return {"ok": False, "error": "This lesson belongs to another company."}
         if not learning.identity_ready(agent) or learning.agent_id(agent) != shown.get("agent_id"):
             return {"ok": False, "error": "This lesson belongs to a different employee identity."}
@@ -201,7 +244,8 @@ def settle(agent: Agent, payload: dict, heard: str) -> str:
         if not reviewer or reviewer != shown.get("reviewer"):
             return {"ok": False, "error": "Only the designated reviewer can decide this lesson."}
         row = learning.proposal(shown.get("proposal"))
-        if shown.get("source") != _source(payload) or not _usable(payload, row):
+        if shown.get("source") != _source(payload) or not _usable(payload, row) \
+                or not lesson_access.holds(shown.get("access"), payload):
             return {"ok": False, "error": "The connected account changed after this lesson was shown."}
         done = learning.decide(shown["proposal"], decision, reviewer=reviewer, actor=reviewer,
                                lesson=shown["lesson"], company=shown["company"], sender=_sender(payload),
