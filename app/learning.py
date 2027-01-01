@@ -156,8 +156,8 @@ def fingerprint(proposal: dict[str, Any]) -> str:
 def blocked_reason(*parts: str, require_evidence: bool = False, evidence: str = "") -> str:
     """Why this text cannot become company or agent knowledge. Empty means it may proceed."""
     blob = " ".join(part for part in parts if part)
-    if _PHONE.search(blob):
-        return "Keep phone numbers and seller contact details out of lessons."
+    if privacy.has_contact(blob) or _PHONE.search(blob):
+        return "Keep phone numbers, email addresses and seller contact details out of lessons."
     if _ADDRESS.search(blob):
         return "Keep individual property details on the record, not in a lesson."
     if _AUTHORITY.search(blob):
@@ -444,6 +444,18 @@ def _same_reviewer(given: str, designated: str) -> bool:
     return bool(given and designated and given.strip().casefold() == designated.strip().casefold())
 
 
+def current_reviewer(proposal: dict[str, Any]) -> str:
+    """Designated reviewer from the employee's current identity file. Empty if it cannot be established."""
+    folder = Path(str(proposal.get("agent_cwd") or ""))
+    if not folder.is_dir():
+        return ""
+    return reviewer_for(folder=folder)
+
+
+def _denied(error: str) -> dict[str, Any]:
+    return {"ok": False, "saved": False, "error": error}
+
+
 def decide(
     proposal_id: str,
     decision: str,
@@ -456,9 +468,9 @@ def decide(
     """Approve or refuse one proposal. Approval copies only the stored lesson text."""
     decision = (decision or "").strip().lower()
     if decision not in {"approve", "refuse"}:
-        return {"ok": False, "saved": False, "error": "decision must be approve or refuse"}
+        return _denied("decision must be approve or refuse")
     if actor is not None and not _same_reviewer(actor, reviewer):
-        return {"ok": False, "saved": False, "error": "The actor does not match the designated reviewer."}
+        return _denied("The actor does not match the designated reviewer.")
 
     cid = company_id(company)
     inbox_key, approved_key = _key("inbox", cid), _key("approved", cid)
@@ -468,18 +480,21 @@ def decide(
         approved = _as_list(tx.get(approved_key, lock=True))
         proposal = inbox.get(str(proposal_id))
         if not proposal:
-            return {"ok": False, "saved": False, "error": "No proposal with that id in this company."}
-        if proposal.get("status") != "pending":
-            return {"ok": False, "saved": False, "error": "That proposal is already decided.", "proposal": proposal}
+            return _denied("No proposal with that id in this company.")
         folder = Path(str(proposal.get("agent_cwd") or ""))
         if folder and identity_conflict(folder, str(proposal.get("agent_id") or "")):
-            return {"ok": False, "saved": False, "error": "Duplicate agent identity. Lessons stay closed until ids are unique."}
-        if not _same_reviewer(reviewer, str(proposal.get("reviewer") or "")):
-            return {"ok": False, "saved": False, "error": "Only the designated reviewer can decide this lesson."}
+            return _denied("Duplicate agent identity. Lessons stay closed until ids are unique.")
+        designated = current_reviewer(proposal)
+        if not _same_reviewer(reviewer, designated):
+            return _denied("Only the designated reviewer can decide this lesson.")
+        if actor is not None and not _same_reviewer(actor, designated):
+            return _denied("Only the designated reviewer can decide this lesson.")
+        if proposal.get("status") != "pending":
+            return _denied("That proposal is already decided.")
         if lesson is not None:
             supplied = _exact(lesson)
             if supplied != proposal.get("lesson"):
-                return {"ok": False, "saved": False, "error": "Approval applies only to the exact proposed lesson."}
+                return _denied("Approval applies only to the exact proposed lesson.")
 
         decided = {
             **proposal,
@@ -541,7 +556,7 @@ def pending_for_reviewer(actor: str, company: str | None = None) -> list[dict[st
         folder = Path(str(row.get("agent_cwd") or ""))
         if folder and identity_conflict(folder, str(row.get("agent_id") or "")):
             continue
-        if _same_reviewer(actor, str(row.get("reviewer") or "")):
+        if _same_reviewer(actor, current_reviewer(row)):
             visible.append(row)
     return visible
 
@@ -624,6 +639,9 @@ def tools(agent: Agent):
     def list_pending(args: dict) -> dict:
         if not identity_ready(agent):
             return {"ok": False, "proposals": [], "error": "Duplicate agent identity. Lessons stay closed until ids are unique."}
+        actor = os.environ.get("LEARNING_ACTOR", "").strip()
+        if not _same_reviewer(actor, reviewer_for(agent)):
+            return {"ok": False, "proposals": [], "error": "Only the designated reviewer can list pending lessons."}
         rows = pending(agent=agent)
         return {"ok": True, "proposals": rows, "note": "Pending lessons are not company knowledge."}
 

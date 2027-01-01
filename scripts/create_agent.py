@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import shutil
 import sys
 from pathlib import Path
 from string import Template
@@ -12,7 +13,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app import config  # noqa: E402
-from app.learning import ensure_identity  # noqa: E402
+from app.learning import ensure_identity, identity_conflict  # noqa: E402
 from app.registry import load_agents  # noqa: E402
 
 
@@ -43,6 +44,8 @@ def main() -> None:
         parser.error("Keep agent profiles outside the shared brain. Check AGENTS_DIR.")
     if dest.exists() or dest.is_symlink():
         parser.error(f"{dest} already exists. No files changed.")
+    if identity_conflict(dest, name):
+        parser.error("That identity is already used by another employee. No files changed.")
     for other in load_agents().values():
         names = {other.name.casefold(), (other.display_name or "").casefold()}
         if names & {name, display.casefold()} or (other.channel or "").lstrip("#").casefold() == name:
@@ -59,21 +62,25 @@ def main() -> None:
     profile = Template((template / "brain" / "learning.md").read_text(encoding="utf-8")).substitute(
         question=args.learn, measure=args.measure, reviewer=args.reviewer,
     )
-    # Publish the manifest last. The registry ignores a folder without one.
+    # Validate identity before publishing. The registry ignores a folder without agent.yaml.
     files = {
         "CLAUDE.md": persona,
         "brain/learning.md": profile,
         "agent.yaml": yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True),
     }
+    published = False
     try:
         dest.mkdir(parents=True, exist_ok=False)
+        published = True
         (dest / "brain").mkdir()
+        ensure_identity(dest, name, args.reviewer)
         for rel, text in files.items():
             with (dest / rel).open("x", encoding="utf-8") as handle:
                 handle.write(text)
-        ensure_identity(dest, name, args.reviewer)
-    except OSError as exc:
-        parser.error(f"Could not finish creating {dest}. Inspect the folder before retrying. {exc}")
+    except (OSError, ValueError) as exc:
+        if published and dest.exists():
+            shutil.rmtree(dest, ignore_errors=True)
+        parser.error(f"Could not finish creating {dest}. No files changed. {exc}")
     print(f"Created {dest} (chat only). Review agent.yaml, CLAUDE.md and brain/.")
     print("No skills or schedules added. Follow guides/HOW_TO_ADD_AN_AGENT.md from step 2.")
 

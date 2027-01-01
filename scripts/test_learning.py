@@ -253,7 +253,8 @@ class LearningFoundation(unittest.TestCase):
         proposal = self.propose()["proposal"]
         listing = next(tool for tool in learning.tools(birch) if tool.name == "list_lesson_proposals").run({})
         self.assertNotIn(proposal["lesson"], str(listing))
-        own = next(tool for tool in learning.tools(self.casey) if tool.name == "list_lesson_proposals").run({})
+        with patch.dict(os.environ, LEARNING_ACTOR="Sales lead"):
+            own = next(tool for tool in learning.tools(self.casey) if tool.name == "list_lesson_proposals").run({})
         self.assertIn(proposal["lesson"], str(own))
 
     def test_duplicate_identity_fails_closed(self):
@@ -294,6 +295,62 @@ class LearningFoundation(unittest.TestCase):
         self.assertEqual(learning.pending_for_reviewer("Other", company=self.company), [])
         visible = learning.pending_for_reviewer("Sales lead", company=self.company)
         self.assertEqual([row["id"] for row in visible], [proposal["id"]])
+
+    def test_unauthorized_listing_and_rejected_retry_hide_private_details(self):
+        proposal = self.propose()["proposal"]
+        for actor in ("", "Other"):
+            with self.subTest(actor=actor):
+                with patch.dict(os.environ, LEARNING_ACTOR=actor):
+                    listing = next(
+                        tool for tool in learning.tools(self.casey) if tool.name == "list_lesson_proposals"
+                    ).run({})
+                self.assertNotIn(proposal["lesson"], str(listing))
+                self.assertNotIn(proposal["evidence"], str(listing))
+        self.assertTrue(learning.decide(
+            proposal["id"], "refuse", reviewer="Sales lead", actor="Sales lead", company=self.company,
+        )["ok"])
+        retry = learning.decide(
+            proposal["id"], "refuse", reviewer="Other", actor="Other", company=self.company,
+        )
+        self.assertFalse(retry["ok"])
+        self.assertNotIn(proposal["lesson"], str(retry))
+        self.assertNotIn(proposal["evidence"], str(retry))
+
+    def test_reassigned_reviewer_loses_access(self):
+        proposal = self.propose()["proposal"]
+        (self.casey.cwd / "brain" / "identity.yaml").write_text(
+            "id: casey\nreviewer: Other lead\n", encoding="utf-8",
+        )
+        self.assertEqual(learning.reviewer_for(self.casey), "Other lead")
+        self.assertEqual(learning.pending_for_reviewer("Sales lead", company=self.company), [])
+        former = learning.decide(
+            proposal["id"], "approve", reviewer="Sales lead", actor="Sales lead",
+            lesson=proposal["lesson"], company=self.company,
+        )
+        self.assertFalse(former["ok"])
+        self.assertNotIn(proposal["lesson"], str(former))
+        self.assertNotIn(proposal["lesson"], learning.prompt_for(self.casey))
+        visible = learning.pending_for_reviewer("Other lead", company=self.company)
+        self.assertEqual([row["id"] for row in visible], [proposal["id"]])
+        saved = learning.decide(
+            proposal["id"], "approve", reviewer="Other lead", actor="Other lead",
+            lesson=proposal["lesson"], company=self.company,
+        )
+        self.assertTrue(saved["ok"] and saved["saved"])
+        self.assertIn(proposal["lesson"], learning.prompt_for(self.casey))
+
+    def test_email_addresses_stay_out_of_lessons_and_facts(self):
+        contact = "The seller's personal email is sample.seller@example.invalid."
+        for field in ("lesson", "why", "evidence"):
+            with self.subTest(field=field):
+                result = self.propose(**{field: contact})
+                self.assertFalse(result["ok"], result)
+        self.assertEqual(learning.pending_for_reviewer("Sales lead", company=self.company), [])
+        blocked = brain.record(
+            "casey", "learned", contact, instruction=_instruction(contact),
+        )
+        self.assertFalse(blocked["ok"])
+        self.assertNotIn(contact, brain.render())
 
     def test_long_or_prefixed_lesson_is_rejected(self):
         sentence = "The lead manager reviews follow-up windows before publishing the daily list. "

@@ -10,7 +10,7 @@ Five stores stay separate.
 | Verified outcomes | Company-scoped outcome rows with a trusted source | Reviewers and the proposing employee |
 | Temporary conversation context | The current chat turn | Nobody as durable knowledge |
 
-`scripts/create_agent.py` builds a new employee from `templates/agent/`. `scripts/init_agent_brain.py` adds a missing identity to an existing employee and leaves configuration alone.
+`scripts/create_agent.py` builds a new employee from `templates/agent/`. It validates the stable id before publishing the hire. A failed creation leaves the existing roster intact. `scripts/init_agent_brain.py` adds a missing identity to an existing employee and leaves configuration alone.
 
 ## Review path
 
@@ -18,7 +18,9 @@ An inferred lesson is proposed, then approved or refused. `update_brain` does no
 
 A lesson cannot grant a skill, raise spending or change a playbook. Seller details and individual property facts stay on the record. Keep them out of the lesson, the reason and the evidence.
 
-The designated reviewer comes from the employee's identity file. A model-supplied name or a CLI `--reviewer` flag is not authority. Listing pending lessons requires that reviewer. A missing or unrelated reviewer sees nothing. Duplicate stable ids close private reads, prompt rendering, proposals and decisions. A display rename keeps the same id. Chat tools stay unwired until the integration owner has the real actor and the delivered question.
+The designated reviewer comes from the employee's current identity file. Listing, tool responses and decisions re-read that file. A previous reviewer loses access when the reviewer is reassigned. A model-supplied name or a CLI `--reviewer` flag is not authority. A missing or unrelated reviewer sees nothing, including on a rejected retry. Duplicate stable ids close private reads, prompt rendering, proposals and decisions. A display rename keeps the same id. Chat tools stay unwired until the integration owner has the real actor and the delivered question.
+
+Phone numbers and email addresses stay out of lessons, reasons, evidence and direct Brain facts. Shared privacy checks reject them.
 
 A lesson, reason or evidence that exceeds the length limit is rejected. Approval compares the exact stored lesson. Text is never truncated to make a match.
 

@@ -650,7 +650,7 @@ def update_tool(agent_name: str):
                 "Save a durable operator-stated fact only when the runtime has already established "
                 "an authorized explicit instruction for that exact content. Model conclusions, guesses "
                 "and inferred lessons must go through propose_lesson for review. Do NOT save one-off "
-                "seller records, property details, full phone numbers, or guesses. "
+                "seller records, property details, full phone numbers, email addresses, or guesses. "
                 "Do not rewrite brain/datasift/ from this tool — that pack is course content."
             ),
             "input_schema": {

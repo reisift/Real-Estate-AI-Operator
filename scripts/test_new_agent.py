@@ -196,6 +196,27 @@ assert "# Your agent profile" not in " ".join(runner._shared_context())
             self.create(name, "New", learn, ok=False)
         self.assertEqual(list(self.base.iterdir()), [])
 
+    def test_identity_conflict_does_not_publish_or_lock_existing_hire(self):
+        self.create("birch", "Birch", "Which questions help?")
+        folder = self.base / "birch"
+        (folder / "brain" / "identity.yaml").write_text("id: cedar\nreviewer: Sales lead\n", encoding="utf-8")
+        self.create("cedar", "Cedar", "Which reminders help?", ok=False)
+        self.assertFalse((self.base / "cedar").exists())
+        probe = """
+import sys
+sys.path[:0] = ["clients", "scripts"]
+from app.learning import identity_ready
+from app.registry import load_agents
+team = load_agents()
+assert "cedar" not in team
+assert identity_ready(team["birch"])
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", probe], cwd=ROOT, env=self.env,
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr[-1500:])
+
 
 if __name__ == "__main__":
     unittest.main()

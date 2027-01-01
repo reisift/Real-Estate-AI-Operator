@@ -21,6 +21,10 @@ _WRITTEN = re.compile(
     r"(?<!\w)(?:\+?1[ .-]?)?(?:\(\d{3}\) ?|\d{3}[ .-])\d{3}[ .-]\d{4}(?!\w)"  # 865-555-0100, (865) 555-0100
     r"|(?<![\w+])\+?1?[2-9]\d{2}[2-9]\d{6}(?!\w)"  # 8655550100, +18655550100
 )
+_EMAIL = re.compile(
+    r"(?<![\w.+-])[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}(?![\w-])",
+    re.I,
+)
 
 
 def mask_number(value: Any) -> Any:
@@ -40,6 +44,19 @@ def _is_phone_key(key: str) -> bool:
 
 def mask_text(text: str) -> str:
     return _WRITTEN.sub(lambda m: mask_number(m.group(0)), text)
+
+
+def has_phone(text: str) -> bool:
+    return bool(_WRITTEN.search(text or ""))
+
+
+def has_email(text: str) -> bool:
+    return bool(_EMAIL.search(text or ""))
+
+
+def has_contact(text: str) -> bool:
+    """True when text contains a phone number or email address."""
+    return has_phone(text) or has_email(text)
 
 
 def mask_phones(value: Any, _in_phones: bool = False) -> Any:

@@ -31,7 +31,7 @@ Run this from the repo root in the project environment. Use a short lowercase ID
 python scripts/create_agent.py casey --display-name "Casey Lee" --role "Follow-up coach" --job "Review seller replies supplied in chat and suggest one question. Leave calls to the lead manager." --learn "Which follow-up questions lead to appointments?" --measure "Appointments per 100 eligible seller conversations, by question type." --reviewer "Sales lead"
 ```
 
-The command uses the active agents directory (`AGENTS_DIR`, normally `agents/`) and the clean template. It refuses to replace existing files. Review these files before connecting chat.
+The command uses the active agents directory (`AGENTS_DIR`, normally `agents/`) and the clean template. It refuses to replace existing files, and it refuses a stable id another employee already holds. A failed creation leaves the existing roster unchanged. Review these files before connecting chat.
 
 | File under `agents/casey/` | What to review |
 |---|---|
