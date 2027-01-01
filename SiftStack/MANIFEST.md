@@ -45,6 +45,18 @@ Build a new app with `guides/HOW_TO_CREATE_AN_APP.md`. Each app ships `API.md` a
 | `apps/SiftEmail` | FastAPI email simulation only. No list building or live sends. See `START_HERE.md` |
 | `apps/SiftPhone` | SiftPhone. After `START_HERE.md`, the AI creates the Supabase project, builds the database, then the Fly app. Follow `SETUP.md`. Click-to-call is Settings, Chrome |
 
+## Guides
+
+Reading, not skills. Nothing here runs on its own.
+
+| Guide | What it covers |
+|---|---|
+| `docs/direct-mail-swipe-file.md` | Letter, postcard and check mailer copy for each list, with the legal wording and the DataSift merge fields |
+| `docs/setup/no-api-playbook.md` | How to do each paid step by hand |
+| `docs/curative-title.md` | A house still in a dead owner's name: rank, research the heirs, check phones, load the board |
+| `docs/api/` | What Trestle, the skip trace vendors and OpenWeb Ninja really do, and the traps |
+| `sops/` | Step-by-step runbooks: take sold houses out of marketing, and size a county's lists by doors per deal |
+
 ## Where the files sit
 
 The rest of the catalog, still in the old folders. Start from the playbook and the skill table above. These are not a second shelf.
