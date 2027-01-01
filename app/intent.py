@@ -39,9 +39,13 @@ _STOP_PLACE = {
     "a", "an", "the", "our", "my", "this", "that", "these", "those", "market", "analysis",
     "buy", "box", "farm", "rank", "single", "family", "county", "state",
 }
+_COUNTS = {word: n for n, word in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve".split()
+)}
+_UNKNOWN_WINDOW = ("unknown", 0)
 _WINDOW = re.compile(
-    r"\b(\d+)\s*[- ]\s*(days?|weeks?|months?|years?)\b"
-    r"|\b(?:last|past|previous|prior)\s+(day|week|month|year)\b",
+    r"\b((?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)[ -])?[a-z]+|\d+)"
+    r"\s*[- ]\s*(days?|weeks?|months?|years?)\b",
     re.I,
 )
 _DATE_FIELD = re.compile(r"(?:sale|sold|close|closing|record(?:ed|ing)?).{0,12}date|date.{0,12}(?:sale|sold)", re.I)
@@ -356,11 +360,14 @@ def mentioned_states(text: str | None, county: str | None = "") -> list[str]:
     place = _norm_county(county)
     if place:
         scan = re.sub(rf"\b{re.escape(place)}\s+county\b", " ", scan, flags=re.I)
-        if hit := re.search(rf"\b{re.escape(place)}\s+county\b(?:\s*,)?\s+({_STATE_TOKEN})\b", words, re.I):
-            token = hit.group(1)
-            if len(token) != 2 or token.isupper():
-                if code := state_code(token):
-                    found.append(code)
+        # In a geographic suffix, accept natural casing without turning every "in" into Indiana.
+        suffix = rf"\b{re.escape(place)}(?:\s+county\b\s*,?|\s*,)\s+({_STATE_TOKEN})\b"
+        for hit in re.finditer(suffix, words, re.I):
+            token = hit[1]
+            if token in {"in", "or", "In", "Or"} and re.match(r"\s+\w", words[hit.end():]):
+                continue
+            if code := state_code(token):
+                found.append(code)
     for match in re.finditer(rf"\b(?:{_STATE_NAME})\b", scan, re.I):
         if code := state_code(match.group(0)):
             found.append(code)
@@ -378,10 +385,16 @@ def windows(text: str | None) -> set[tuple[str, int]]:
     """Time windows named in the request, normalized so 1 year and 12 months compare."""
     found: set[tuple[str, int]] = set()
     for match in _WINDOW.finditer(live(text) or ""):
-        if match.group(1):
-            count, unit = int(match.group(1)), match.group(2).casefold().rstrip("s")
+        token, unit = match[1].casefold(), match[2].casefold().rstrip("s")
+        if token in {"last", "past", "previous", "prior"} and not match[2].lower().endswith("s"):
+            count = 1
+        elif token.isdecimal() and len(token) <= 5:
+            count = int(token)
         else:
-            count, unit = 1, match.group(3).casefold()
+            count = _COUNTS.get(token, 0)
+        if not count:
+            # A window we cannot resolve is not permission to repeat the previous search.
+            return {_UNKNOWN_WINDOW}
         if unit == "year":
             found.add(("month", count * 12))
         else:
@@ -516,7 +529,7 @@ def same_scope(text: str | None, original: str | None = "") -> bool:
     if filters and filters != before:
         return False
     asked, had = windows(words), windows(prior)
-    if asked and asked != had:
+    if _UNKNOWN_WINDOW in asked or (asked and asked != had):
         return False
     return True
 
@@ -583,6 +596,8 @@ def covers(text: str | None, table: dict | None, where: dict | None = None) -> b
     if named.get("state") and query.get("state") and state_code(named["state"]) != state_code(query.get("state")):
         return False
     asked, held = windows(words), dataset_windows(table)
+    if _UNKNOWN_WINDOW in asked:
+        return False
     if asked:
         if held and asked == held:
             pass

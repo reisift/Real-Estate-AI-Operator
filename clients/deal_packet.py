@@ -32,6 +32,18 @@ CLOSE_MONTHS = 1
 DEFAULT_MARKET_MONTHS = 2
 REHAB_MONTHS = {"lipstick": 1, "medium": 2, "full_gut": 4}
 TIER_TAG = {"lipstick": "UW-LIPSTICK", "medium": "UW-MEDIUM", "full_gut": "UW-FULL-GUT"}
+# Used only when a rehab result carries no price-book terms (results saved before the price book).
+DEFAULT_TERMS = {"arv_pct": ARV_PCT, "wholesale_fee": WHOLESALE_FEE, "sell_closing_pct": SELL_PCT,
+                 "buy_closing_pct": BUY_PCT, "monthly_carrying": CARRY_MONTH, "interest_rate_apr": APR}
+
+
+def max_offer(arv: float, rehab_total: float, terms: dict) -> int:
+    """MAO = ARV × ARV% − rehab − wholesale fee. Rehab, its note, underwrite and the PDF all use this."""
+    return round(float(arv) * float(terms["arv_pct"]) - float(rehab_total) - float(terms["wholesale_fee"]))
+
+
+def percent(value: float) -> str:
+    return f"{float(value) * 100:.4g}%"
 
 
 def normalize_address(address: str) -> str:
@@ -128,9 +140,15 @@ def _anchor(bucket) -> float | None:
     return _num(bucket.get("anchor_value")) if isinstance(bucket, dict) else None
 
 
-def offer(comps: dict, rehab: dict, *, arv: float | None = None, fee: float = WHOLESALE_FEE,
+def offer(comps: dict, rehab: dict, *, arv: float | None = None, fee: float | None = None,
           profit_pct: float = PROFIT_PCT) -> dict:
-    """Rough MAO (70% rule) and the full flipper picture with holding, financing and closing."""
+    """Rough MAO and the full flipper picture, on the same price-book terms as the rehab."""
+    terms = {**DEFAULT_TERMS, **(rehab.get("deal_terms") or {})}
+    if fee is not None:
+        terms["wholesale_fee"] = fee
+    fee = float(terms["wholesale_fee"])
+    sell_pct, buy_pct = float(terms["sell_closing_pct"]), float(terms["buy_closing_pct"])
+    apr, carry_month = float(terms["interest_rate_apr"]), float(terms["monthly_carrying"])
     subject = comps.get("subject") or {}
     arv_source = "operator"
     if not _num(arv):
@@ -160,6 +178,9 @@ def offer(comps: dict, rehab: dict, *, arv: float | None = None, fee: float = WH
         "capex_all": capex_all or None,
         "rehab_all_capex": rehab_all_capex,
         "fee": round(fee),
+        "arv_pct": float(terms["arv_pct"]),
+        "contingency_pct": terms.get("contingency_pct", scenario.get("contingency_pct")),
+        "price_revision": rehab.get("price_revision"),
         "flags": [],
     }
     if not arv:
@@ -167,19 +188,19 @@ def offer(comps: dict, rehab: dict, *, arv: float | None = None, fee: float = WH
         return out
     if arv_source == "estimate":
         out["flags"].append("ARV is the SiftMap estimated value, not a verified after-repair value.")
-    out["rough_mao"] = round(arv * ARV_PCT - rehab_total - fee)
+    out["rough_mao"] = max_offer(arv, rehab_total, terms)
     if rehab_all_capex is not None:
-        out["rough_mao_all_capex"] = round(arv * ARV_PCT - rehab_all_capex - fee)
+        out["rough_mao_all_capex"] = max_offer(arv, rehab_all_capex, terms)
     dom = _num(out["dom_days"])
     market = round(dom / 30, 1) if dom else DEFAULT_MARKET_MONTHS
     if not dom:
         out["flags"].append(f"No days on market from comps; assumed {DEFAULT_MARKET_MONTHS} months to sell.")
     months = REHAB_MONTHS.get(tier, 2) + market + CLOSE_MONTHS
-    rate = APR * months / 12
-    carry = CARRY_MONTH * months
-    sell = arv * SELL_PCT
+    rate = apr * months / 12
+    carry = carry_month * months
+    sell = arv * sell_pct
     profit = arv * profit_pct
-    flipper_max = (arv - sell - profit - rehab_total * (1 + rate + POINTS) - carry) / (1 + BUY_PCT + rate + POINTS)
+    flipper_max = (arv - sell - profit - rehab_total * (1 + rate + POINTS) - carry) / (1 + buy_pct + rate + POINTS)
     flipper_max = max(0.0, flipper_max)
     out["full"] = {
         "months": months,
@@ -188,14 +209,14 @@ def offer(comps: dict, rehab: dict, *, arv: float | None = None, fee: float = WH
         "carry": round(carry),
         "interest": round((flipper_max + rehab_total) * rate),
         "points": round((flipper_max + rehab_total) * POINTS),
-        "buy_closing": round(flipper_max * BUY_PCT),
+        "buy_closing": round(flipper_max * buy_pct),
         "sell_costs": round(sell),
         "profit": round(profit),
         "flipper_max": round(flipper_max),
         "wholesale_mao": round(flipper_max - fee),
         "assumptions": (
-            f"Sell {SELL_PCT:.0%} of ARV, buy {BUY_PCT:.0%} of price, {APR:.0%} APR + {POINTS:.0%} points on price "
-            f"and rehab, ${CARRY_MONTH}/mo carrying, flipper profit {profit_pct:.0%} of ARV."
+            f"Sell {percent(sell_pct)} of ARV, buy {percent(buy_pct)} of price, {percent(apr)} APR + {percent(POINTS)} "
+            f"points on price and rehab, ${carry_month:,.0f}/mo carrying, flipper profit {percent(profit_pct)} of ARV."
         ),
     }
     wholesale = out["wholesale_anchor"]
@@ -222,7 +243,9 @@ def note(address: str, mode: str, numbers: dict, buyers: dict | None, *, agent: 
         f"ARV {_money(numbers.get('arv'))} ({arv_from}). As-is {_money(numbers.get('as_is'))}. "
         f"Flippers paid {_money(numbers.get('wholesale_anchor'))}."
     )
-    capex = f", with {_money(numbers['capex_add_on'])} CapEx" if numbers.get("capex_add_on") else ""
+    capex = f", {_money(numbers['capex_add_on'])} CapEx already included" if numbers.get("capex_add_on") else ""
+    if numbers.get("contingency_pct") is not None:
+        capex += f", {percent(numbers['contingency_pct'])} contingency on the interior"
     assumes = f" ({numbers['rehab_note']})" if numbers.get("rehab_note") else ""
     lines.append(f"Rehab: {numbers['rehab_tier'].replace('_', ' ')} {_money(numbers['rehab_total'])}{capex}{assumes}.")
     if numbers.get("rehab_all_capex") is not None:
@@ -233,7 +256,7 @@ def note(address: str, mode: str, numbers: dict, buyers: dict | None, *, agent: 
             f"plumbing, electrical, junk): rehab {_money(numbers['rehab_all_capex'])}{worst_mao}."
         )
     if numbers.get("rough_mao") is not None:
-        lines.append(f"Rough MAO {_money(numbers['rough_mao'])} (ARV x 70% - rehab - {_money(numbers['fee'])} fee).")
+        lines.append(f"Rough MAO {_money(numbers['rough_mao'])} (ARV x {percent(numbers['arv_pct'])} - rehab - {_money(numbers['fee'])} fee).")
     full = numbers.get("full")
     if mode == "full" and full:
         lines.append(
@@ -319,13 +342,18 @@ def render_pdf(path: Path, *, address: str, mode: str, numbers: dict, comps: dic
     for scenario in rehab.get("scenarios") or []:
         pick = " (recommended)" if scenario.get("scenario") == numbers["rehab_tier"] else ""
         row(f"{str(scenario.get('scenario')).replace('_', ' ').title()}{pick}", _money(scenario.get("buffered")))
+    if rehab.get("scenarios"):
+        buffer = (f" with {percent(numbers['contingency_pct'])} contingency" if numbers.get("contingency_pct") is not None else "")
+        para(f"These are the interior only{buffer}. " + (
+            "The CapEx below is not in them. It is added once, in the rehab used in the offer."
+            if numbers.get("capex_add_on") else "No CapEx is in them or in the offer."))
     if numbers.get("capex_add_on"):
-        row("CapEx the record flagged", _money(numbers["capex_add_on"]))
+        row("CapEx add-on", _money(numbers["capex_add_on"]))
     row("Rehab used in the offer", _money(numbers["rehab_total"]), bold=True)
 
     heading("Offer math")
     if numbers.get("rough_mao") is not None:
-        row("Rough MAO: ARV x 70% - rehab - fee", _money(numbers["rough_mao"]), bold=True)
+        row(f"Rough MAO: ARV x {percent(numbers['arv_pct'])} - rehab - fee", _money(numbers["rough_mao"]), bold=True)
     full = numbers.get("full")
     if full:
         row(f"Hold: {full['rehab_months']} rehab + {full['market_months']:g} market + 1 closing months", f"{full['months']:g} months")
@@ -359,8 +387,8 @@ def render_pdf(path: Path, *, address: str, mode: str, numbers: dict, comps: dic
 
     heading("Read before offering")
     caveats = list(numbers.get("flags") or []) + list((comps.get("caveats") or [])[:4])
-    caveats.append("Rough MAO leaves out holding, financing and closing. The full MAO uses default costs; "
-                   "replace them with your real numbers.")
+    caveats.append("Rough MAO leaves out holding, financing and closing. The full MAO uses the costs "
+                   "listed under Offer math; replace any that aren't yours.")
     caveats.append("Walk the property and write a real scope of work. A person states the offer.")
     for caveat in caveats:
         para(f"- {caveat}")

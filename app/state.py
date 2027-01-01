@@ -85,6 +85,17 @@ def update(key: str, decide: Callable[[Any], tuple[Any, Any]]) -> Any:
     return result
 
 
+def keys(prefix: str) -> list[str]:
+    """Every stored key that starts with `prefix`. Used to see whether a price book exists for another connection."""
+    if bus._use_memory():
+        with _lock:
+            return [str(key) for key in _mem if str(key).startswith(prefix)]
+    with _conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("select key from kv_state where starts_with(key, %s)", (prefix,))
+            return [str(row["key"]) for row in cur.fetchall()]
+
+
 def put(key: str, value: Any) -> None:
     if bus._use_memory():
         with _lock:

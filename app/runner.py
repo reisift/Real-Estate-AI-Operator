@@ -780,6 +780,8 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
             return refused
         if intent.waiting_choice(heard):
             return "Waiting for your choice. Nothing was sent."
+    if tool.name == "rehab_price_book":
+        return _price_book_permission(args, payload, heard, managed=managed)
     name = (args.get("tool") or "analysis") if tool.name == "delegate" else tool.name
     if tool.name == "delegate" and offline and teammate in _consulted(payload, heard):
         return ""
@@ -865,6 +867,14 @@ def _revision(agent: Agent | None, tool) -> str:
     return skills.revision(fresh, tool.skill) if fresh and tool.skill else ""
 
 
+def _says_stale(out: str) -> bool:
+    try:
+        found = json.loads(out)
+    except ValueError:
+        return False
+    return isinstance(found, dict) and found.get("stale") is True
+
+
 def _run_commit(tool, inp: dict, payload: dict, attachments=None, agent: Agent | None = None) -> tuple[str, bool]:
     """An approved commit runs at most once per preview, whatever task or worker asks, and only
     while it still resolves to exactly what the operator saw."""
@@ -881,6 +891,9 @@ def _run_commit(tool, inp: dict, payload: dict, attachments=None, agent: Agent |
                                                       "operator approved. Nothing was sent. Preview it again.")}), True
         recheck = {k: v for k, v in inp.items() if k not in ("commit", "confirm")}
         fresh_out, fresh_error = skills.run_tool(tool, recheck)
+        if fresh_error and _says_stale(fresh_out):
+            jobs.retire_write(payload, tool.name, inp, "stale", "what it was based on changed after approval")
+            return fresh_out, True
         if fresh_error:
             return json.dumps({"ok": False, "error": "Couldn't recheck the change against DataSift just now. "
                                                      "Nothing was sent; try again shortly."}), True
@@ -920,6 +933,15 @@ def _run_commit(tool, inp: dict, payload: dict, attachments=None, agent: Agent |
     stale = is_error and "is not the change that was approved" in out
     jobs.finish_write(payload, tool.name, inp, out, is_error, status="stale" if stale else "done")
     return out, is_error
+
+
+def _price_book_permission(args, payload, heard, *, managed=False):
+    """Showing prices is a read. A change is the operator's own previewed, later-approved edit. Never an estimate."""
+    if str(args.get("action") or "show").strip().lower() in ("show", "interview"):
+        return ""
+    if managed or _not_operator(payload):
+        return "Only the operator can change the price book, in their own words. Showing prices is fine."
+    return jobs.check_write_approval(payload, heard, "rehab_price_book", args, managed=managed)
 
 
 def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None = None) -> RunResult:
@@ -1524,9 +1546,11 @@ _COMPS_EXECUTE = re.compile(
     r"|\b(?:comps?|comping|arv)\s+(?:on|for)\s+",
     re.I,
 )
+# Naming the price book requests a configuration tool, not the property estimator.
+_REHAB_NOUN = r"\brehab\b(?![\s_-]+(?:price[\s_-]*book|prices?|pricing|rates?)\b)"
 _REHAB_EXECUTE = re.compile(
     r"\b(?:check|pull|run|execute|do|get|build|give)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+|that\s+|this\s+|another\s+)?"
-    r"(?:rehab|renovation(?:\s+budget)?|scope of work|sow|repair\s+estimate)\b"
+    rf"(?:{_REHAB_NOUN}|renovation(?:\s+budget)?|scope of work|sow|repair\s+estimate)\b"
     r"|\brehab\s+(?:on|for|this|that)\b",
     re.I,
 )
@@ -1623,7 +1647,7 @@ _SKILL_NAMED = {
     "closed-deal-overlay": re.compile(r"closed[- ]deal|overlay.{0,20}(?:deals?|closings?)", re.I),
     "leads-overlay": re.compile(r"leads?\s+overlay|overlay.{0,20}leads?|rank.{0,20}leads?", re.I),
     "real-estate-comping": re.compile(r"\b(?:comps?|comping|arv)\b", re.I),
-    "rehab-estimator": re.compile(r"\brehab\b", re.I),
+    "rehab-estimator": re.compile(_REHAB_NOUN, re.I),
     "lead-management-kpi-qa": re.compile(r"\b(?:kpi|lead\s+management(?!\s+hygiene))\b", re.I),
     "kpi-engine": re.compile(r"\b(?:kpis?|business\s+brief|scorecard|business\s+numbers)\b", re.I),
     "lm-hygiene-audit": re.compile(r"\b(?:lm\s+hygiene|lead\s+management\s+hygiene|lm\s+board)\b", re.I),
@@ -2524,7 +2548,7 @@ async def run_agent(agent: Agent, task_type: str, payload: dict) -> RunResult:
         stopped = origin.stop(payload)
         return RunResult(text=stopped["error"], reply=stopped["error"], evidence=stopped, text_only=True)
     # The turn's paid-usage rule holds for every tool, child step and worker thread below it.
-    with usage.scope(payload) as allowance:
+    with skills.trusted_turn(payload), usage.scope(payload) as allowance:
         result = await _run_agent(agent, task_type, payload)
     if payload.get("refused_skills"):
         incoming["refused_skills"] = list(payload["refused_skills"])

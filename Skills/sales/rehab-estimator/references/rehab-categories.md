@@ -88,7 +88,9 @@ Pricing includes **labor + materials** unless noted. Low/Mid/High reflect qualit
 | Item | Unit | Low $/Unit | Mid $/Unit | High $/Unit | Notes |
 |------|------|-----------|-----------|------------|-------|
 | Furnace — Replace (gas) | EA | $2,000 | $2,600 | $4,000 | 80-96% AFUE. VERIFIED: $2,600 cheat sheet |
-| A/C Condenser — Replace | EA | $2,000 | $2,800 | $4,500 | 2-3 ton. VERIFIED: $2,800 cheat sheet |
+| A/C Condenser — Replace (straight swap) | EA | $2,000 | $2,500 | $3,500 | Same size, same location. VERIFIED: $2,500 cheat sheet low |
+| A/C Condenser — Replace (with ductwork mod) | EA | $2,800 | $3,500 | $4,500 | Ductwork modification or pad relocation. Default $2,800 when details unknown and system >15 yrs |
+| A/C Condenser — New install/upgrade | EA | $3,500 | $4,500 | $6,000 | New install where none existed, or significant capacity upgrade (e.g., 2-ton to 3.5-ton) |
 | Full HVAC System (furnace + A/C) | EA | $4,500 | $7,000 | $10,000 | Package deal saves |
 | Heat Pump System | EA | $4,000 | $6,500 | $10,000 | Growing in popularity |
 | Ductwork — Repair | EA | $300 | $700 | $1,500 | Sealing, patching, reconnect |
@@ -182,9 +184,9 @@ Pricing includes **labor + materials** unless noted. Low/Mid/High reflect qualit
 
 | Item | Unit | Low $/Unit | Mid $/Unit | High $/Unit | Notes |
 |------|------|-----------|-----------|------------|-------|
-| LVP (Luxury Vinyl Plank) | SF | $3.50 | $5.50 | $8.00 | Most popular flip flooring. VERIFIED: $5.50/SF Tier 2 (Lifeproof) |
+| LVP (Luxury Vinyl Plank) | SF | $3.50 | $5.50 | $8.00 | Most popular flip flooring. Cheat sheet standard: $3.50/SF. VERIFIED: $5.50/SF Tier 2 (Lifeproof premium, use only when ARV > $300K and comps show premium brands) |
 | Laminate | SF | $2.50 | $4.00 | $6.00 | Budget alternative to LVP |
-| Carpet — Replace | SF | $2.50 | $4.25 | $6.00 | Installed with pad. VERIFIED: $4.25/SF Tier 2 |
+| Carpet — Replace | SF | $2.50 | $4.25 | $6.00 | Installed with pad. Cheat sheet standard: $3.00/SF. VERIFIED: $4.25/SF Tier 2 (premium, use only when ARV > $300K) |
 | Hardwood — Refinish | SF | $3.00 | $5.00 | $8.00 | Sand, stain, 3 coats poly |
 | Hardwood — Install New | SF | $6.00 | $9.00 | $14.00 | Engineered or solid |
 | Tile — Ceramic/Porcelain | SF | $5.00 | $8.00 | $14.00 | Installed with grout |
@@ -207,6 +209,13 @@ Pricing includes **labor + materials** unless noted. Low/Mid/High reflect qualit
 | Texture Match/Repair | SF | $1.50 | $3.00 | $5.00 | Orange peel, knockdown, skip trowel |
 
 **PAINT SCOPING RULE**: Real contractors quote paint as total paintable SF at a single all-in rate (labor + material for walls, trim, and ceilings combined). Do NOT break into 3 separate line items. Calculate paintable SF as: GLA x 3.5 (wall area formula). Add primer at HALF the total SF only if needed (dark paint, stains, smoke damage).
+
+**GLA definition for paint estimation:**
+- **GLA = Gross Living Area** = above-grade finished living space (appraisal standard)
+- **Includes:** all finished rooms, closets, hallways, laundry if finished
+- **Excludes:** unfinished basement, garage, covered porches, attic, crawlspace
+- **Paint formula:** GLA x 3.5 = approximate paintable wall SF (accounts for 8-9 ft ceilings, window and door deductions, closet interiors)
+- Example: 1,900 SF GLA x 3.5 = 6,650 paintable SF x $3.00/SF = $19,950 all-in paint
 
 ## 11. Drywall & Walls
 
@@ -331,6 +340,8 @@ Pricing includes **labor + materials** unless noted. Low/Mid/High reflect qualit
 ### Appliance Scoping Rules:
 - **Full rehab**: ALWAYS include SS package ($2,950) unless comps show W/B is acceptable in the market
 - **Wholetail**: Clean existing. Replace ONLY if broken or missing. Budget W/B package ($1,800) if replacement needed.
-- **ARV > $200K**: Default to SS package
-- **ARV < $150K**: W/B package is acceptable
+- **ARV > $200K**: Default to SS package. Bucket B comps almost always show stainless at this price point
+- **ARV $150K-$200K**: Check Bucket B comps. If comps show SS, use SS. If mixed or W/B, use W/B
+- **ARV < $150K**: W/B package is acceptable (rental-grade or budget flip market)
+- **Rental prep**: W/B package only if replacing. Cleaning the existing set is preferred for rental ROI
 - **Never skip appliances** just because existing ones "work" — in a flip, mismatched or dated appliances undermine the entire kitchen renovation

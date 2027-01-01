@@ -230,6 +230,30 @@ class IntentTests(unittest.TestCase):
         self.assertFalse(intent.place_mismatch("run the Maple example tag report",
                                                {"county": "Maple", "state": "NC"}))
 
+    def test_market_suffix_case_does_not_change_usage(self):
+        for state in ("FL", "fl", "Fl", "Florida", "florida"):
+            text = f"Run a market analysis for orange county {state}"
+            with self.subTest(state=state):
+                self.assertTrue(intent.place_mismatch(text, {"county": "Orange", "state": "CA"}))
+                self.assertFalse(intent.place_mismatch(text, {"county": "Orange", "state": "FL"}))
+        self.assertFalse(intent.place_mismatch("Run a market analysis for Orange County in Florida",
+                                               {"county": "Orange", "state": "FL"}))
+
+    def test_window_words_are_not_format_only(self):
+        prior = "Show me properties sold in the last 12 months"
+        self.assertEqual(intent.windows("last three months"), intent.windows("last 3 months"))
+        self.assertEqual(intent.windows("last twelve months"), intent.windows("last year"))
+        for span in ("three months", "six months", "twenty-four months", "few months"):
+            text = f"Show me the same list as a csv for only the last {span}"
+            self.assertFalse(intent.reuses_saved(text, prior), span)
+            self.assertFalse(intent.saved_covers(text, [{"id": "list", "scope": {"last_months": 12}}],
+                                                 {"dataset": "list"}, prior), span)
+
+    def test_price_book_read_does_not_ask_for_an_estimate(self):
+        for text in ("Show my rehab price book", "Get the rehab prices", "Pull my rehab pricing"):
+            self.assertFalse(runner.skill_was_requested(text, "rehab-estimator"), text)
+        self.assertTrue(runner.skill_was_requested("Run rehab for 12 Oak St", "rehab-estimator"))
+
     def test_spelled_out_states_bind_the_complete_market(self):
         missed, rejected = [], []
         for code, name in scope.STATE_NAMES.items():

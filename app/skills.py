@@ -8,6 +8,7 @@ written by `scripts/ab_test_skill.py --apply`. A skill without `model.primary` s
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import importlib.util
 import json
 import re
@@ -15,6 +16,8 @@ import sys
 import threading
 import time
 from collections import Counter
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -538,7 +541,7 @@ def _posted_block(result: dict) -> dict:
             "recommended_base", "recommended_buffered", "capex", "capex_costs", "capex_sources",
             "interior_plus_capex_add_on", "scenarios", "flags", "rehab_plan", "arv_source",
             "listings", "dom", "size_adjustment", "comp_analysis", "disclosure", "signals",
-            "estimate_kind", "custom_sow", "search",
+            "estimate_kind", "custom_sow", "search", "price_revision", "deal_terms", "interview_needed",
         ) if k in result},
         "note": (
             "The block under your reply is the message-board note"
@@ -612,6 +615,357 @@ def _real_estate_comping(agent: Agent) -> Tool:
     )
 
 
+_TURN: ContextVar[dict | None] = ContextVar("trusted_turn", default=None)
+_NOT_DIRECT = ("internal", "delegated", "handed_off_by", "rerun", "correction", "practice_id", "read_only")
+
+
+@contextmanager
+def trusted_turn(payload: dict):
+    """Who asked, from the authenticated task. Tool input can't name a reviewer or another account."""
+    operator = str((payload or {}).get("operator_id") or "")
+    direct = bool(operator) and not any((payload or {}).get(k) for k in _NOT_DIRECT)
+    token = _TURN.set({"operator_id": operator, "direct": direct})
+    try:
+        yield
+    finally:
+        _TURN.reset(token)
+
+
+def trusted() -> dict:
+    return _TURN.get() or {}
+
+
+class PriceBookUnavailable(RuntimeError):
+    """The saved book couldn't be read. Never estimate on defaults in its place."""
+
+
+def _price_account() -> str:
+    """The connected DataSift account, as a one-way id. Never from tool input, never shown."""
+    from throttle import account_id
+
+    return account_id()
+
+
+def _rehab_price_book_key(account: str | None = None) -> str:
+    # One book per DataSift account, the same for reads, edits and estimates.
+    return f"rehab:price_book:{(_price_account() if account is None else account) or 'none'}"
+
+
+def _book_revision(pb: ModuleType, overrides: dict | None, account: str) -> str:
+    """The prices and whose they are. Two accounts with the same prices still get different revisions,
+    so a change previewed on one can't be saved to the other."""
+    return hashlib.sha256(f"{account}:{pb.revision(overrides)}".encode()).hexdigest()[:16]
+
+
+_HELD_BOOK = (
+    "This connection has no saved rehab prices, and a saved price book is on file for another connection. "
+    "Nothing was estimated. Reconnect the key that saved those prices, or approve starting this connection "
+    "on the starter prices. Prices are never copied just because the operator or the machine is the same."
+)
+
+
+def _foreign_price_book(account: str) -> bool:
+    """True when some other connection already saved a book. Never returns that book's prices."""
+    prefix, mine = "rehab:price_book:", _rehab_price_book_key(account)
+    try:
+        found = state.keys(prefix)
+    except Exception as exc:  # noqa: BLE001 — storage errors may carry connection details
+        raise PriceBookUnavailable(
+            "Couldn't read your saved rehab prices, so nothing was estimated. Try again in a minute."
+        ) from exc
+    for key in found:
+        if key == mine or str(key).endswith(":none"):
+            continue
+        try:
+            val = state.get(key)
+        except Exception as exc:  # noqa: BLE001
+            raise PriceBookUnavailable(
+                "Couldn't read your saved rehab prices, so nothing was estimated. Try again in a minute."
+            ) from exc
+        if isinstance(val, dict):
+            return True
+    return False
+
+
+def _load_rehab_overrides(account: str | None = None, *, hold: bool = False) -> dict | None:
+    """None means no saved book yet (defaults apply). A failed read raises instead.
+    hold=True stops an estimate when this connection has no book and another connection does."""
+    account = _price_account() if account is None else account
+    try:
+        val = state.get(_rehab_price_book_key(account))
+    except Exception as exc:  # noqa: BLE001 — storage errors may carry connection details
+        raise PriceBookUnavailable(
+            "Couldn't read your saved rehab prices, so nothing was estimated. Try again in a minute."
+        ) from exc
+    if val is None or isinstance(val, dict):
+        if val is None and hold and _foreign_price_book(account or ""):
+            raise PriceBookUnavailable(_HELD_BOOK)
+        return val
+    raise PriceBookUnavailable("Your saved rehab prices are unreadable, so nothing was estimated.")
+
+
+_PRICE_EDITS = ("set", "set_tiers", "reset", "complete_interview", "skip_interview", "use_starter")
+
+
+def _price_plan(pb: ModuleType, action: str, overrides: dict | None, args: dict, reviewer: str) -> dict:
+    if action == "set":
+        return pb.plan_set_items(overrides, args.get("updates") or [], reviewer=reviewer, source="chat",
+                                 force_outlier=args.get("force_outlier") is True)
+    if action == "set_tiers":
+        return pb.plan_set_tiers(overrides, args.get("tier_updates") or {}, reviewer=reviewer, source="chat")
+    if action == "reset":
+        return pb.plan_reset(overrides, args.get("keys") or [])
+    if action == "use_starter":
+        if overrides is not None:
+            return {"ok": False, "error": "This connection already has a price book. Nothing changed."}
+        return {"ok": True, "next_overrides": {}, "changes": [{"key": "starter", "new": True}]}
+    flag = "interview_completed" if action == "complete_interview" else "interview_skipped"
+    return {"ok": True, "next_overrides": {**(overrides or {}), flag: True}, "changes": [{"key": flag, "new": True}]}
+
+
+_ITEM_FIELDS = ("price", "material", "labor", "includes_labor", "unit", "ref_qty", "label", "category")
+_DEAL_FIELDS = ("price",)
+
+
+def _price_change(pb: ModuleType, action: str, plan: dict, overrides: dict | None, args: dict) -> object:
+    """What the operator approves: effective before and after, ignoring bookkeeping and true no-ops."""
+    before = pb.merge_price_book(overrides)
+    after = pb.merge_price_book(plan.get("next_overrides"))
+    if action == "set":
+        return _book_rows(before, after)
+    if action == "set_tiers":
+        asked = args.get("tier_updates") or {}
+        asked = asked if isinstance(asked, dict) else {}
+        changed = {}
+        for key in ("lipstick", "medium", "full_gut"):
+            if not isinstance(asked.get(key), dict):
+                continue
+            row = _tier_row(key, before["tiers"][key], after["tiers"][key])
+            if row:
+                changed[key] = row
+        for row in _book_rows(before, after):
+            if row["key"] not in changed and row["key"] in after.get("tiers", {}):
+                changed[row["key"]] = {
+                    "old_per_sqft": row.get("old_price"), "new_per_sqft": row.get("new_price"),
+                    "old_items": row.get("old_items"), "new_items": row.get("new_items"),
+                    "items": row.get("new_items"),
+                }
+        return changed
+    if action == "reset":
+        keys = plan["reset"]
+        whole = keys == "all" or (isinstance(keys, list) and "all" in keys)
+        changes = _book_rows(before, after)
+        if not whole and isinstance(keys, list):
+            wanted = {str(key).strip().lower() for key in keys}
+            # A keyed reset can also move derived tier rates. Keep those, plus the named rows.
+            changes = [row for row in changes if row["key"] in wanted or row["key"] in (after.get("tiers") or {})]
+        if whole:
+            custom = {str(key) for key in ((overrides or {}).get("custom_items") or {})}
+            changes = [row for row in changes if row["key"] not in custom]
+            changes.extend(_reset_extras(overrides, after))
+        return {"reset": plan["reset"], "changes": changes}
+    return plan["changes"]
+
+
+def _price_moved(action: str, change: object) -> bool:
+    if action == "reset":
+        return bool(isinstance(change, dict) and change.get("changes"))
+    return bool(change)
+
+
+def _same(left: object, right: object) -> bool:
+    if left is None or right is None or isinstance(left, bool) or isinstance(right, bool):
+        return left == right
+    if isinstance(left, (int, float)) or isinstance(right, (int, float)):
+        try:
+            return float(left) == float(right)
+        except (TypeError, ValueError):
+            return left == right
+    return left == right
+
+
+def _fields_differ(old: dict, new: dict, fields: tuple[str, ...]) -> bool:
+    return any(not _same(old.get(field), new.get(field)) for field in fields)
+
+
+def _item_row(key: str, old: dict, new: dict) -> dict | None:
+    if not isinstance(old, dict) or not isinstance(new, dict) or not _fields_differ(old, new, _ITEM_FIELDS):
+        return None
+    row = {"key": key, "old_price": old.get("price"), "new_price": new.get("price"),
+           "unit": new.get("unit") or old.get("unit")}
+    for field, before_key, after_key in (
+        ("unit", "old_unit", "new_unit"), ("ref_qty", "old_ref_qty", "new_ref_qty"),
+        ("includes_labor", "old_includes_labor", "new_includes_labor"),
+        ("material", "old_material", "new_material"), ("labor", "old_labor", "new_labor"),
+        ("label", "old_label", "new_label"), ("category", "old_category", "new_category"),
+    ):
+        if not _same(old.get(field), new.get(field)):
+            row[before_key], row[after_key] = old.get(field), new.get(field)
+    return row
+
+
+def _tier_row(key: str, old: dict, new: dict) -> dict | None:
+    old_items, new_items = list(old.get("items") or []), list(new.get("items") or [])
+    if _same(old.get("per_sqft"), new.get("per_sqft")) and old_items == new_items:
+        return None
+    return {"key": key, "old_price": old.get("per_sqft"), "new_price": new.get("per_sqft"),
+            "old_per_sqft": old.get("per_sqft"), "new_per_sqft": new.get("per_sqft"),
+            "old_items": old_items, "new_items": new_items, "items": new_items}
+
+
+def _book_rows(before: dict, after: dict) -> list[dict]:
+    """Every estimate row that actually changes, including quantity and derived tier rates."""
+    rows = []
+    keys = [*(before.get("items") or {}), *(after.get("items") or {})]
+    seen = set()
+    for key in keys:
+        if key in seen:
+            continue
+        seen.add(key)
+        old, new = (before.get("items") or {}).get(key), (after.get("items") or {}).get(key)
+        if not isinstance(old, dict) and isinstance(new, dict):
+            old = {}
+        if isinstance(old, dict) and not isinstance(new, dict):
+            rows.append({"key": key, "ask": f"{str(key).replace('_', ' ')} removed",
+                         "old_price": old.get("price"), "new_price": None})
+            continue
+        row = _item_row(key, old or {}, new or {})
+        if row:
+            rows.append(row)
+    for key in [*(before.get("deal_defaults") or {}), *(after.get("deal_defaults") or {})]:
+        if key in seen:
+            continue
+        seen.add(key)
+        old, new = (before.get("deal_defaults") or {}).get(key) or {}, (after.get("deal_defaults") or {}).get(key) or {}
+        if _fields_differ(old, new, _DEAL_FIELDS):
+            rows.append({"key": key, "old_price": old.get("price"), "new_price": new.get("price"),
+                         "unit": new.get("unit") or old.get("unit")})
+    for key in ("lipstick", "medium", "full_gut"):
+        row = _tier_row(key, (before.get("tiers") or {}).get(key) or {}, (after.get("tiers") or {}).get(key) or {})
+        if row:
+            rows.append(row)
+    return rows
+
+
+def _reset_extras(overrides: dict | None, starter: dict) -> list[dict]:
+    """Non-price settings a full reset clears. Disclose them so a one-price yes cannot wipe them."""
+    ov = overrides if isinstance(overrides, dict) else {}
+    extras = []
+    if ov.get("interview_completed") or ov.get("interview_skipped"):
+        extras.append({"key": "interview", "ask": "interview back to needed"})
+    ref, base = ov.get("reference_house"), starter.get("reference_house") or {}
+    if isinstance(ref, dict) and any(ref.get(k) is not None and ref.get(k) != base.get(k) for k in ("beds", "baths", "sqft")):
+        extras.append({"key": "reference house", "ask": "reference house back to starter"})
+    custom = ov.get("custom_items") if isinstance(ov.get("custom_items"), dict) else {}
+    for key in custom:
+        extras.append({"key": key, "ask": f"{str(key).replace('_', ' ')} removed"})
+    return extras
+
+
+def _rehab_price_book(agent: Agent) -> Tool:
+    pb_script = agent.skills_dir / "rehab-estimator" / "scripts" / "price_book.py"
+
+    def run(args: dict) -> dict:
+        action = str(args.get("action") or "show").strip().lower()
+        pb = _load_module(pb_script)
+        account = _price_account()  # Read once, so the check and the save can't land on different accounts.
+        try:
+            overrides = _load_rehab_overrides(account)
+        except PriceBookUnavailable as exc:
+            return {"ok": False, "error": str(exc)}
+        current = _book_revision(pb, overrides, account)
+
+        if action in ("show", "interview"):
+            read = pb.show_price_book if action == "show" else pb.build_interview_step
+            shown = read(overrides, category=args.get("category"))
+            return {**shown, "revision": current} if shown.get("ok") else shown
+        if action not in _PRICE_EDITS:
+            return {"ok": False, "error": "Unknown action. Use show | interview | " + " | ".join(_PRICE_EDITS) + "."}
+
+        turn = trusted()
+        if not turn.get("direct"):
+            return {"ok": False, "error": "Only the operator, asking in their own chat turn, can change the price book. "
+                                          "Nothing changed. Showing prices is still fine."}
+        if not account:
+            return {"ok": False, "error": "No DataSift account is connected, so there's no price book to change. Nothing changed."}
+        base = str(args.get("base_revision") or "").strip()
+        if base != current:
+            return {
+                "ok": False, "stale": True, "revision": current,
+                "error": (f"Revision {base} isn't this account's current price book: the prices changed, or a different "
+                          f"DataSift account is connected. Nothing was saved. Show it again and preview against {current}."
+                          if base else f"Pass base_revision {current} (from show, interview or this reply) to preview a change."),
+            }
+        reviewer = turn["operator_id"]
+        plan = _price_plan(pb, action, overrides, args, reviewer)
+        if not plan.get("ok"):
+            return plan
+        change = _price_change(pb, action, plan, overrides, args)
+        if action in ("set", "set_tiers", "reset") and not _price_moved(action, change):
+            return {"ok": False, "error": "Nothing in the price book would change. Showing prices is still fine."}
+        if args.get("commit") is not True:
+            return {
+                "ok": True, "commit": False, "risk": "low", "revision": current, "action": action,
+                "writes": [{"target": "rehab price book for this DataSift account", "change": change}],
+            }
+
+        def decide(old: dict | None) -> tuple[dict | None, dict]:
+            # Compare and write in one locked step: a concurrent edit makes this one a visible conflict.
+            if _book_revision(pb, old, account) != base:
+                return old, {"ok": False, "conflict": True, "revision": _book_revision(pb, old, account),
+                             "error": "Someone changed the price book after this preview. Nothing was saved. Preview again."}
+            fresh = _price_plan(pb, action, old, args, reviewer)
+            if not fresh.get("ok"):
+                return old, fresh
+            nxt = fresh["next_overrides"]
+            return nxt, {"ok": True, "committed": True, "action": action, "reviewer": reviewer,
+                         "previous_revision": base, "revision": _book_revision(pb, nxt, account),
+                         "change": _price_change(pb, action, fresh, old, args)}
+
+        return state.update(_rehab_price_book_key(account), decide)
+
+    return Tool(
+        name="rehab_price_book",
+        skill="rehab-estimator",
+        schema={
+            "name": "rehab_price_book",
+            "description": (
+                "View or calibrate the operator's local rehab price book (per-sqft, per-LF, per-unit, flat on a "
+                "3/2 1,500 sqft reference house, Light/Medium/Heavy tier recipes, and holding/closing defaults). "
+                "show and interview only read. A change (set, set_tiers, reset, complete_interview, skip_interview, "
+                "use_starter) needs base_revision from the book you showed: preview with commit=false, then commit=true "
+                "with the same inputs after the operator approves on a later turn. use_starter starts this connection "
+                "on the starter prices and never copies another connection's book. This never runs an estimate."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["show", "interview", "set", "set_tiers", "complete_interview", "skip_interview", "reset",
+                                 "use_starter"],
+                    },
+                    "category": {"type": "string", "description": "Optional category filter for show or interview"},
+                    "updates": {
+                        "type": "array",
+                        "description": "List of {key, price | material+labor, includes_labor, unit, ref_qty, add_custom, label, category} for action=set",
+                    },
+                    "tier_updates": {
+                        "type": "object",
+                        "description": "For action=set_tiers: {lipstick|medium|full_gut: {items: [...], per_sqft?: number}}",
+                    },
+                    "keys": {"description": "For action=reset: list of item keys or 'all'"},
+                    "force_outlier": {"type": "boolean", "description": "Allow >3x or <1/3x default price after operator confirms"},
+                    "base_revision": {"type": "string", "description": "Revision of the book the change is based on (from show, interview or a preview)"},
+                    "commit": {"type": "boolean", "description": "False to preview, true to save after operator says yes"},
+                },
+                "required": ["action"],
+            },
+        },
+        run=run,
+    )
+
+
 def _rehab_estimator(agent: Agent) -> Tool:
     script = agent.skills_dir / "rehab-estimator" / "scripts" / "rehab.py"
 
@@ -641,6 +995,10 @@ def _rehab_estimator(agent: Agent) -> Tool:
         if scope is not None and not isinstance(scope, dict):
             return {"ok": False, "exit_code": 1, "error": "scope must be an object."}
         commit_map = args.get("commit_map") is True
+        try:
+            overrides = _load_rehab_overrides(hold=True)
+        except PriceBookUnavailable as exc:
+            return {"ok": False, "exit_code": 1, "error": str(exc)}
         with rehab.Account.detail_budget(agent.detail_opens_per_pull if commit_map else 0):
             result = rehab.run_safely(
                 address,
@@ -657,6 +1015,7 @@ def _rehab_estimator(agent: Agent) -> Tool:
                 photo_notes=(str(args.get("photo_notes") or "").strip() or None),
                 dropbox_url=(str(args.get("dropbox_url") or "").strip() or None),
                 scope=scope,
+                price_book_overrides=overrides,
             )
         _keep_for_underwrite(address, "rehab", result)
         return _posted_block(result)
@@ -1350,6 +1709,10 @@ def _underwrite(agent: Agent) -> Tool:
         except (TypeError, ValueError):
             arv = None
         spend = usage.may_spend(args, default=False)
+        try:
+            overrides = _load_rehab_overrides(hold=True)
+        except PriceBookUnavailable as exc:
+            return {"ok": False, "exit_code": 1, "error": str(exc)}
         with Account.detail_budget(agent.detail_opens_per_pull if spend else 0):
             return _load_module(script).run_safely(
                 address,
@@ -1360,6 +1723,7 @@ def _underwrite(agent: Agent) -> Tool:
                 buyers=args.get("buyers") is not False,
                 agent=agent.label,
                 refresh=args.get("refresh") is True,
+                price_book_overrides=overrides,
             )
 
     return Tool(
@@ -1423,6 +1787,10 @@ _ADAPTERS: dict[str, Callable[[Agent], Tool]] = {
 }
 
 
+# A second tool on the same skill. It gets that skill's assignment, limits and fingerprint.
+_COMPANIONS: dict[str, tuple[Callable[[Agent], Tool], ...]] = {"rehab-estimator": (_rehab_price_book,)}
+
+
 _WRITE_FLAGS = ("commit", "confirm", "post_note", "commit_note", "post")
 
 
@@ -1431,12 +1799,12 @@ def paid_limits(agent: Agent) -> dict[str, int]:
     return {s: agent.opens_for(s) if agent.assigned(s) else 0 for s in agent.installed_skills()}
 
 
-def _assigned_tool(agent: Agent, skill: str) -> Tool:
+def _assigned_tool(agent: Agent, skill: str, build: Callable[[Agent], Tool] | None = None) -> Tool:
     """The adapter as this agent's assignment allows: its own paid ceiling, and no writes when set so.
 
     Every tool runs inside its own limit and its agent's skill gate, so an adapter, a playbook step
     or a shared pull can't open more than the smallest limit that applies to it."""
-    tool = _ADAPTERS[skill](dataclasses.replace(agent, detail_opens_per_pull=agent.opens_for(skill)))
+    tool = (build or _ADAPTERS[skill])(dataclasses.replace(agent, detail_opens_per_pull=agent.opens_for(skill)))
     bare = tool.run
 
     def held(args: dict) -> dict:
@@ -1469,7 +1837,8 @@ def _assigned_tool(agent: Agent, skill: str) -> Tool:
 
 
 def tools_for(agent: Agent, *, require_routing: bool = True) -> list[Tool]:
-    return [_assigned_tool(agent, s) for s in active_skills(agent, require_routing=require_routing) if s in _ADAPTERS]
+    active = [s for s in active_skills(agent, require_routing=require_routing) if s in _ADAPTERS]
+    return [_assigned_tool(agent, s, build) for s in active for build in (_ADAPTERS[s], *_COMPANIONS.get(s, ()))]
 
 
 def revision(agent: Agent, skill: str) -> str:
