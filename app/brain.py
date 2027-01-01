@@ -18,7 +18,10 @@ does not override the page it links to.
 `open_for` pulls the pages whose `see_when` phrases match the operator's message, so the
 linked page sits next to the question. `search` finds a page from any words.
 
-Learnings — `kv_state` key `brain:learned` (survives Fly); optional local `brain/learned.md`.
+Learnings — company-scoped `kv_state` key `brain:learned:<company>` (survives Fly); optional local
+Markdown mirror. The unscoped `brain:learned` key and `brain/learned.md` belong only to unconfigured
+local use. An inferred lesson goes through review. An immediate write needs a trusted operator
+instruction established by the runtime.
 
 Never invent company facts. Never store full phone numbers or one-off seller dossiers.
 """
@@ -29,7 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import config, privacy, state
+from . import config, learning, privacy, state
 
 PAGES = ("soul.md", "anti-ai-style.md", "user.md", "voice.md", "roles.md", "bio.md", "business.md")
 PAGE_KEYS = ("soul", "user", "voice", "roles", "bio", "business", "learned")
@@ -60,24 +63,60 @@ def _read(path: Path) -> str:
         return ""
 
 
-def _notes() -> list[dict[str, Any]]:
-    raw = state.get(LEARNED_KEY)
+def _note_list(raw: Any) -> list[dict[str, Any]]:
     if isinstance(raw, list):
         return [n for n in raw if isinstance(n, dict)]
     return []
 
 
+def _company() -> str | None:
+    try:
+        return learning.company_id()
+    except learning.CompanyError:
+        return None
+
+
+def _learned_name() -> str | None:
+    try:
+        return learning.learned_file()
+    except learning.CompanyError:
+        return None
+
+
+def _is_learned_page(rel: str) -> bool:
+    name = Path(rel).name
+    return name == LEARNED_FILE or (name.startswith("learned.") and name.endswith(".md"))
+
+
+def _notes() -> list[dict[str, Any]]:
+    cid = _company()
+    if cid is None:
+        return []
+    notes = _note_list(state.get(learning.learned_key(cid)))
+    if learning.unconfigured_local():
+        seen = {(n.get("at"), n.get("fact")) for n in notes}
+        for note in _note_list(state.get(LEARNED_KEY)):
+            key = (note.get("at"), note.get("fact"))
+            if key not in seen:
+                notes.append(note)
+    return notes
+
+
 def _all_pages() -> list[tuple[str, str]]:
-    """Every markdown file under brain/. index.md first, then the rest. Nothing dropped."""
+    """Every markdown file under brain/. index.md first, then the rest. Other companies' learned files stay hidden."""
     root = _root()
     if not root.is_dir():
         return []
+    current = _learned_name()
     pages: list[tuple[str, str]] = []
     for path in sorted(root.rglob("*.md")):
+        rel = path.relative_to(root).as_posix()
+        if _is_learned_page(rel) and rel != current:
+            continue
         text = _read(path)
         if not text:
             continue
-        pages.append((path.relative_to(root).as_posix(), text))
+        pages.append((rel, text))
     pages.sort(key=lambda item: (item[0] != "index.md", item[0]))
     return pages
 
@@ -151,14 +190,20 @@ def _resolve(target: str) -> Path | None:
     if rel.endswith(".md"):
         rel = rel[:-3]
     direct = root / f"{rel}.md"
-    if direct.is_file():
-        return direct
-    want = f"{rel}.md".lower()
-    if root.is_dir():
-        for path in root.rglob("*.md"):
-            if path.relative_to(root).as_posix().lower() == want:
-                return path
-    return None
+    found = direct if direct.is_file() else None
+    if found is None:
+        want = f"{rel}.md".lower()
+        if root.is_dir():
+            for path in root.rglob("*.md"):
+                if path.relative_to(root).as_posix().lower() == want:
+                    found = path
+                    break
+    if found is None:
+        return None
+    shown = found.relative_to(root).as_posix()
+    if _is_learned_page(shown) and shown != _learned_name():
+        return None
+    return found
 
 
 def broken_links() -> list[str]:
@@ -208,6 +253,37 @@ def search(query: str, limit: int = 6) -> list[dict[str, str]]:
         # A page about all of the words beats a page that repeats one of them.
         if matched:
             ranked.append((score * (matched / len(wanted)) ** 2, rel, text))
+    learned_name = _learned_name() or LEARNED_FILE
+    for note in _notes():
+        fact = str(note.get("fact") or "").strip()
+        if not fact:
+            continue
+        words = _words(fact)
+        score, matched = 0.0, 0
+        for word in wanted:
+            hits = words.count(word)
+            points = min(hits, 5) * 0.6
+            matched += bool(points)
+            score += points
+        if matched:
+            ranked.append((score * (matched / len(wanted)) ** 2, learned_name, fact))
+    try:
+        approved_rows = learning.approved_for()
+    except learning.CompanyError:
+        approved_rows = []
+    for row in approved_rows:
+        fact = str(row.get("lesson") or "").strip()
+        if not fact:
+            continue
+        words = _words(fact)
+        score, matched = 0.0, 0
+        for word in wanted:
+            hits = words.count(word)
+            points = min(hits, 5) * 0.6
+            matched += bool(points)
+            score += points
+        if matched:
+            ranked.append((score * (matched / len(wanted)) ** 2, "approved-lessons", fact))
     ranked.sort(key=lambda item: (-item[0], item[1]))
     results = []
     for _, rel, text in ranked[:limit]:
@@ -355,22 +431,48 @@ def render() -> str:
         if len(lines) > 2:
             chunks.append("\n".join(lines))
 
+    try:
+        approved = learning.render_company()
+    except learning.CompanyError:
+        approved = ""
+    if approved:
+        chunks.append(approved)
+
     return "\n\n".join(chunks)
 
 
-def record(agent: str, page: str, fact: str, source: str = "") -> dict[str, Any]:
-    """Append one durable fact. Returns a tool result dict."""
+def record(agent: str, page: str, fact: str, source: str = "", instruction: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Append one durable fact. Immediate writes need a trusted operator instruction."""
     page = (page or "learned").strip().lower()
     if page.endswith(".md"):
         page = page[:-3]
     if page not in PAGE_KEYS:
         return {"ok": False, "error": f"page must be one of: {', '.join(PAGE_KEYS)}"}
 
-    fact = privacy.mask_text((fact or "").strip())
+    raw = (fact or "").strip()
+    if not learning.trusted_operator_fact(instruction, raw):
+        return {
+            "ok": False,
+            "saved": False,
+            "error": (
+                "Direct brain writes need an authorized operator instruction for this exact fact. "
+                "Propose a lesson for review instead of writing shared memory."
+            ),
+        }
+    if reason := learning.blocked_reason(raw, source or ""):
+        return {
+            "ok": False,
+            "error": reason + " Propose a lesson for review instead of writing shared memory.",
+        }
+    try:
+        cid = learning.company_id()
+    except learning.CompanyError:
+        return {"ok": False, "error": "Invalid company id."}
+    fact = privacy.mask_text(raw)
     if len(fact) < 8:
         return {"ok": False, "error": "fact is too short"}
     if len(fact) > MAX_FACT_CHARS:
-        fact = fact[: MAX_FACT_CHARS - 1] + "…"
+        return {"ok": False, "error": "Ask for a shorter fact. Text is never truncated."}
     source = privacy.mask_text((source or "").strip())[:120]
     agent = (agent or "?").strip().lower() or "?"
 
@@ -380,10 +482,15 @@ def record(agent: str, page: str, fact: str, source: str = "") -> dict[str, Any]
         "page": page,
         "fact": fact,
         "source": source,
+        "company": cid,
     }
-    notes = _notes()
-    notes.append(note)
-    state.put(LEARNED_KEY, notes[-MAX_LEARNED:])
+
+    def insert(old: Any) -> tuple[Any, Any]:
+        notes = _note_list(old)
+        notes.append(note)
+        return notes[-MAX_LEARNED:], note
+
+    state.update(learning.learned_key(cid), insert)
 
     file_ok = _append_learned_file(note)
     return {
@@ -398,7 +505,10 @@ def record(agent: str, page: str, fact: str, source: str = "") -> dict[str, Any]
 
 def _append_learned_file(note: dict[str, Any]) -> bool:
     """Best-effort local append. Fly disks are ephemeral; kv_state is the real store."""
-    path = _root() / LEARNED_FILE
+    name = _learned_name()
+    if not name:
+        return False
+    path = _root() / name
     line = (
         f"- [{note['at'][:10]}] ({note['agent']} → {note['page']}) {note['fact']}"
         + (f" _(source: {note['source']})_" if note.get("source") else "")
@@ -537,10 +647,10 @@ def update_tool(agent_name: str):
         schema={
             "name": "update_brain",
             "description": (
-                "Save a durable fact about this operator or their company into the shared brain "
-                "so every agent remembers it on later turns. Use after a skill run or when the "
-                "operator states something lasting (buy box, markets, team roles, preferences, "
-                "what never to do). Do NOT save one-off seller records, full phone numbers, or guesses. "
+                "Save a durable operator-stated fact only when the runtime has already established "
+                "an authorized explicit instruction for that exact content. Model conclusions, guesses "
+                "and inferred lessons must go through propose_lesson for review. Do NOT save one-off "
+                "seller records, property details, full phone numbers, or guesses. "
                 "Do not rewrite brain/datasift/ from this tool — that pack is course content."
             ),
             "input_schema": {

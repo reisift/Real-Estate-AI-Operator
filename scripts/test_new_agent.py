@@ -73,14 +73,9 @@ class NewEmployee(unittest.TestCase):
         self.before = self.probe_team()
         taken = {p.name for p in (self.copy / "agents").iterdir()} | {k.split("/", 1)[0] for k in self.before["known"]}
         self.hire = next(n for n in ("newhire", *(f"newhire{i}" for i in range(2, 100))) if n not in taken)
-        title = self.hire.title()
-        # Step 1 of the guide.
-        (self.copy / "agents" / self.hire).mkdir()
-        for name in ("agent.yaml", "CLAUDE.md"):
-            text = (self.copy / "templates" / "agent" / name).read_text(encoding="utf-8")
-            (self.copy / "agents" / self.hire / name).write_text(
-                text.replace("name: example", f"name: {self.hire}").replace("Example", title).replace(
-                    "#example", f"#{self.hire}"), encoding="utf-8")
+        self.python("scripts/create_agent.py", self.hire, "--role", "Offer reviewer",
+                    "--job", "Review offer notes supplied in chat.", "--learn", "Which questions unblock offers?",
+                    "--measure", "Written replies per offer reviewed.")
 
     def python(self, *args, ok=True) -> str:
         keep = {k: v for k, v in os.environ.items() if k not in ("AGENTS_DIR", "LIVE_TEAM")
@@ -137,6 +132,69 @@ class NewEmployee(unittest.TestCase):
         after = self.probe_team()["now"]
         self.assertEqual({k: v for k, v in after.items() if not k.startswith(self.hire + "/")}, self.before["now"],
                          "the new hire changed another employee's assignment")
+
+
+class LearningSetup(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        keep = {k: v for k, v in os.environ.items()
+                if not any(mark in k.upper() for mark in ("KEY", "TOKEN", "SECRET", "PASSWORD", "DATABASE_URL"))}
+        self.env = {**keep, "AGENTS_DIR": str(self.base), "PYTHON_DOTENV_DISABLED": "1",
+                    "MEMORY_BUS": "1", "PYTHONIOENCODING": "utf-8"}
+
+    def create(self, name, display, learn, ok=True):
+        cmd = [sys.executable, "scripts/create_agent.py", name, "--display-name", display,
+               "--role", "Follow-up coach", "--job", "Review replies supplied in chat.",
+               "--learn", learn, "--measure", "Replies per 100 conversations.", "--reviewer", "Sales lead"]
+        result = subprocess.run(cmd, cwd=ROOT, env=self.env, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+        if not ok:
+            self.assertIn("error:", result.stderr)
+
+    def test_role_and_learning_are_local_to_the_hire(self):
+        self.create("casey", "Casey Lee", "What drives a second call?")
+        self.create("jules", "Jules", "Which reminders get replies?")
+        # Use the real prompt builder in a fresh process with a custom roster.
+        probe = """
+import sys
+sys.path[:0] = ["clients", "scripts"]
+from app import brain, runner
+from app.registry import load_agents
+team = load_agents()
+for name, a in team.items():
+    profile = ' '.join(runner._shared_context(a))
+    for expected in ('Follow-up coach', 'Review replies supplied in chat.', 'Replies per 100 conversations.', 'Sales lead'):
+        assert expected in profile, expected
+    assert ('What drives a second call?' in profile) == (name == 'casey')
+    assert ('Which reminders get replies?' in profile) == (name == 'jules')
+    assert not a.installed_skills() and not a.schedules and not a.assignments and not a.detail_opens_per_pull
+assert set(team) == {'casey', 'jules'} and team['casey'].display_name == 'Casey Lee'
+assert 'What drives a second call?' not in brain.render()
+assert 'What drives a second call?' not in str(brain.search('second call'))
+# A pre-existing employee without a profile keeps the original prompt.
+from app.registry import Agent
+legacy = Agent(name="legacy", cwd=team["casey"].cwd.parent / "legacy", role="Legacy role")
+assert "# Your agent profile" not in " ".join(runner._shared_context(legacy))
+assert "# Your agent profile" not in " ".join(runner._shared_context())
+"""
+        result = subprocess.run([sys.executable, "-c", probe], cwd=ROOT, env=self.env,
+                                capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr[-1500:])
+
+    def test_no_overwrite_or_ambiguous_identity(self):
+        self.create("casey", "Casey Lee", "What worked?")
+        goal = self.base / "casey" / "brain" / "learning.md"
+        goal.write_text("Keep my edited goal.", encoding="utf-8")
+        self.create("casey", "Replacement", "Another goal", ok=False)
+        self.create("new", "casey lee", "Another goal", ok=False)
+        self.assertEqual(goal.read_text(encoding="utf-8"), "Keep my edited goal.")
+        self.assertTrue((self.base / "casey" / "brain" / "identity.yaml").is_file())
+        self.assertFalse((self.base / "new").exists())
+
+    def test_bad_folder_or_blank_answer_creates_nothing(self):
+        for name, learn in (("../unsafe", "Question"), ("con", "Question"), ("new", "  ")):
+            self.create(name, "New", learn, ok=False)
+        self.assertEqual(list(self.base.iterdir()), [])
 
 
 if __name__ == "__main__":

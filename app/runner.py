@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import batch, brain, chat, config, datasets, jobs, llm, objectives, privacy, scope, skills, spend, timings, usage
+from . import batch, brain, chat, config, datasets, jobs, learning, llm, objectives, privacy, scope, skills, spend, timings, usage
 from .hello import CHAIN
 from .registry import Agent, load_agents, playbook_path
 
@@ -1905,6 +1905,11 @@ def _shared_context(agent: Agent | None = None, extra: tuple[str, ...] = ()) -> 
     lane = brain.render_lane(_lane(agent, extra))
     if lane:
         parts.append("# Your lane pages (brain)\n\n" + lane)
+    if agent:
+        # Per-agent setup lives outside the searchable company brain. Existing teams can opt in.
+        profile = learning.prompt_for(agent)
+        if profile:
+            parts.append(profile)
     books = _playbooks(agent)
     if books:
         parts.append(books)

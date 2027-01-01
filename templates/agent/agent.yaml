@@ -1,5 +1,5 @@
 # A new employee starts with nothing it can spend or run on its own.
-# Copy to agents/<name>/agent.yaml and follow guides/HOW_TO_ADD_AN_AGENT.md.
+# Use scripts/create_agent.py to create the job, persona and brain/learning.md together.
 name: example
 display_name: Example
 channel: "#example"
