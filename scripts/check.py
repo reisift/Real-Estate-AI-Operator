@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from skill_paths import find_skill_dir, iter_skill_dirs  # noqa: E402
 
 APP_MODULES = [
-    "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.privacy", "app.brain", "app.skills", "app.runner",
+    "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.privacy", "app.brain", "app.skills", "app.runner", "app.asks",
     "app.scheduler", "app.dispatcher", "app.hello", "app.spend", "app.main", "app.channels", "app.chat", "app.inbox",
     "app.gateway", "app.discord_api", "app.discord_gateway", "app.slack_api", "app.slack_gateway", "app.lookups", "app.late_limits", "app.delegable",
     "app.supervisor", "app.discord_audio", "app.listening", "app.rooms", "app.conversation", "app.work", "app.jobs",
@@ -1300,6 +1300,7 @@ def check_replays() -> None:
         "test_team_core",
         "test_comm_intel",
         "test_usage_policy",
+        "test_quoted_requests",
         "test_property_resolver",
         "test_skill_dependencies",
         "test_assignments",

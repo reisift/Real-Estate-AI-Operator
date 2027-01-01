@@ -10,7 +10,7 @@ Every write and every paid pull needs the operator's yes. This page says what co
 | A batch | A later message that is nothing but a yes to the whole plan, or its code. Anything else in it ("just the first ten", "run it by the team") starts nothing. One message starts one plan; with two waiting, only a code picks one, and the question says so. A code in a pasted quote doesn't count. A yes under a quote of a different amount or plan starts nothing, and the app asks about the current one. A different amount is a new plan and a new yes. The app writes the question from the saved plan (what, where, how many, the usage, the time and the code), and only that question counts, once all of it is posted. A plain yes has to be typed as the next thing said after it, by Discord or Slack's own order. After anything else is said there, it takes the code, a Discord reply to the question, or asking again. A yes that starts a job never also saves an account change | `app/batch.py` `ask`, `_consents`, `_quote_problem`, `approval_problem`, `start`, and `app/runner.py` `_permission` |
 | Turn a sequence on | Its own preview and yes. A new one is always saved off | `clients/datasift_account.py` |
 | Comps or rehab note on a record | The operator asking for that post, for that address, in the same message | `app/jobs.py` `approvals` |
-| **Underwrite, buyer list** | **The request itself** (below) | `app/jobs.py` `direct_grants` |
+| **Underwrite, buyer list, market analysis** | **The request itself** (below) | `app/jobs.py` `direct_grants` |
 | Anything on a schedule | Nothing does. Scheduled runs can't write or spend | `app/runner.py` |
 | A teammate's request or handoff | Nothing does. It carries no permission | `app/jobs.py` `scoped_args`, `direct_grants` |
 
@@ -47,7 +47,45 @@ The reply is read once, before the first write, and every write on that turn get
 
 ## The one that's different: underwrite
 
-Asking Roma to underwrite an address, in the operator's own words, approves two things at once: spending property usage on the comps, and posting the note, the tags and (on full) the PDF to that record. "Don't post" or "don't spend" in the same message holds that part back. Asking for a buyer list approves its paid opens and posts nothing to DataSift.
+Asking Roma to underwrite an address, in the operator's own words, approves two things at once: spending property usage on the comps, and posting the note, the tags and (on full) the PDF to that record. "Don't post" or "don't spend" in the same message holds that part back. Asking for a buyer list or a market analysis approves its paid opens and posts nothing to DataSift.
+
+"In the operator's own words" leaves out anything they quoted or pasted: lines starting with `>`, everything after `>>>`, code blocks, and a request or permission in quotation marks, single or double. A quoted request runs nothing. An address or place that only a quote names is asked about first, and one split across a quote doesn't count. "Don't post" and "don't spend" work the other way: they hold back wherever they are, quoted or not.
+
+A refusal asks for nothing. "Don't post the underwrite for 12 Oak St" starts no underwrite, while "Underwrite 12 Oak St but don't post it" runs one and leaves the record alone. Spending and posting are read separately, so holding one back says nothing about the other. When a message brings up posting or usage without clearly saying yes or no ("maybe post it later"), nothing runs and the agent asks.
+
+Asking to be asked isn't a yes. "Ask me before you spend anything", "wait for my approval before you underwrite it", "don't start until I say so" and "let me sign off first" leave that decision with the operator, before or after the request. What waits depends on what they named:
+
+| They want to decide | What happens |
+|---|---|
+| Starting | Nothing runs. The agent says what it would do and asks one question. |
+| Spending | No property usage is spent. An underwrite, a buyer list or a market analysis needs it, so the agent asks first. Comps and rehab can still run on free data. |
+| Posting | The result comes back in the chat and nothing goes on the record. |
+
+Somebody else's go-ahead waits the same way: "only if my manager approves", "check with my partner first". So does "I have not approved this yet". What the seller, the bank or the court still has to decide is about the deal, so it holds nothing unless they say "only".
+
+"Only if it's free", "it must be free", "just the free data" and "my budget is zero" mean no spending. "My rehab budget is zero" is about the house and holds nothing. "Keep this in chat", "No changes to DataSift" and "don't touch the CRM" mean no note, tags or PDF. The yes has to name the request again ("Go ahead and underwrite 12 Oak St with credits, and post it"). A plain request with no condition still needs no second yes.
+
+**A rule stays until they lift it.** "Ask me before you spend or post anything", sent on its own, holds for every later request, however much is said in between and through a restart. So do "Don't spend credits" and "Don't post to DataSift". One about a single job ("don't post it", "don't use credits on the buyer list") stays with that job. One that came with an underwrite, comps, rehab, buyer list or market request belongs to that request, unless they say "from now on".
+
+| They say | What it does |
+|---|---|
+| "Go ahead and underwrite 12 Oak St" | A yes to that one job, spend and post. The rule stays for the next one. |
+| "Go ahead and run comps on 44 Pine St. Underwrite 12 Oak St" | A yes to the comps on 44 Pine St only. The agent asks about 12 Oak St. |
+| "I approve credits for the buyer list. Underwrite 12 Oak St" | A yes to spending on the buyer list only. |
+| "Underwrite 12 Oak St, no need to ask me before posting it" | Not a yes to spending. The agent asks about the credits, and its question covers the post too. |
+| "Go ahead and explain the filters", "I approve the tag", "What are my approved lists?" | Nothing. It's a yes to something else, or no yes at all. |
+| "Go ahead from now on", "You don't have to ask me before you post anymore" | Lifts the rule, or the part they named. |
+
+- **Which job a yes is for:** the work it names, or the work it's said with, at the address or place they named, and only the action they named. "Go ahead" with nothing after it counts when the message asks for one job. When it isn't clear which job a yes is for, the agent asks.
+- **Whose it is:** the person who said it, in that room and thread. A second operator there isn't held by it and can't lift it.
+- **Which account:** the rule follows the person to another DataSift account. Lifting it counts only for the account it was lifted on. Every request, preview and batch also keeps a one-way ID of the account it was asked on, never the key. If another account is connected by the time it would spend or post, nothing runs and the agent asks again.
+- **Work that hasn't started:** a limit sent right after a request reaches it if it's still waiting to start. It takes a new yes after that. It can't call back work that's already running.
+- **Handoffs and queued jobs** carry the rule, and the worker checks it again before it runs.
+- **A batch** can still be sized under "ask me first", because sizing is free and the plan asks for a yes. "Don't spend anything" plans nothing.
+
+Intake saves the rule in the same step as the message (`_rules` in `app/conversation.py`). `held_back` in `app/jobs.py` decides what still waits for each job, and everything that queues, runs, spends or posts asks it. `app/usage.py` applies the answer to every paid skill.
+
+`app/quotes.py` finds what was quoted. `app/asks.py` works out what they asked for, turned down and limited. The first check, the queued job and the worker all use it for every skill, so a new one doesn't need its own rule.
 
 That fits one company running its own team, where the person asking owns the account and the bill. `assignments:` still wins: `writes: false` or a lower `paid_opens_per_pull` holds whatever the message says.
 

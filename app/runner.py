@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import batch, brain, chat, config, datasets, evidence, intent, jobs, llm, objectives, origin, privacy, registry, scope, skills, spend, timings, usage
+from . import asks, batch, brain, chat, config, datasets, evidence, intent, jobs, llm, objectives, origin, privacy, quotes, registry, scope, skills, spend, timings, usage
 from .hello import order_for
 from .registry import Agent, load_agents, playbook_path
 
@@ -447,6 +447,11 @@ def _operator_message(agent, payload, heard, background):
                      + json.dumps(carried, ensure_ascii=False, default=str))
         return note
     prefix = background + "\n" if background else ""
+    if rules := asks.reminder(payload.get("standing")):
+        prefix += f"Said earlier by the operator and still in force: {' '.join(rules.splitlines())}"
+        if set(jobs.held_back(payload)) != set(payload["standing"]):
+            prefix += " This message gives a go-ahead. It covers only the job and the action it names, so don't ask about that part again."
+        prefix += "\n"
     if payload.get("kind") == "specialist":
         prefix += ("Private specialist request. Return findings to the owner, not a public reply. "
                    "Use only these inputs and the brain; no live pulls. State missing facts. "
@@ -538,7 +543,7 @@ def _restore(payload, messages, attachments):
             messages[-1]["content"] += "\n\n" + note
 
 
-from . import lookups, quotes  # noqa: E402
+from . import lookups  # noqa: E402
 
 
 def _consult_words(payload: dict, heard: str) -> str:
@@ -766,9 +771,11 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
         ):
             return ("Neighborhoods use free map-search with county, state and the typed neighborhood. "
                     "Ask for missing geography. Do not open property detail or use street autocomplete.")
+        if action == "map-detail" and usage.moved(payload):
+            return f"No detail opened: {usage.MOVED}. Say so, and ask whether to open it on the account that's connected now."
         # A correction or rerun can arrive before the original job has even been saved.
         if action == "map-detail" and (payload.get("rerun") or payload.get("correction") or _NO_USAGE.search(heard)
-                                       or not detail_asked(heard, prior)):
+                                       or not detail_asked(heard, prior, payload.get("standing"))):
             return "No detail opened. Use a free search or ask for a fresh direct request before spending property usage."
     if managed and tool.name == "update_brain":
         return "Only return findings. A read objective is not permission to update shared memory."
@@ -798,6 +805,10 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
     skill = (jobs.skill_of(str(name)) if tool.name == "delegate" else tool.skill)
     if narrowed:
         heard = lookups.unscoped(heard)
+    if name in jobs._DIRECT or name in jobs._ESTIMATES:
+        inputs = args if tool.name == name else args.get("inputs") if isinstance(args.get("inputs"), dict) else {}
+        if held := jobs.on_hold(_direct_operator(payload, name, heard, prior, inputs), inputs, name):
+            return held
     if skill in _SKILL_NAMED and not skill_was_requested(heard, skill, prior=prior):
         if not (payload.get("correction") and skill_was_requested(payload["original"], skill)):
             return _HELD_SKILL
@@ -813,17 +824,31 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
             and not payload.get("correction") and not (managed and tool.name == "datasift_account")):
         return _HELD_SKILL
     if tool.name in _BOARD_NOTE_TOOLS:
-        grants = [] if managed else jobs.approvals(payload, args, tool.name)
+        grants = [] if managed else jobs.approvals(_direct_operator(payload, tool.name, heard, prior, args), args, tool.name)
         if "post_note" not in grants:
             args.update(post_note=False, commit_note=False)
         if args.get("commit_map") and "commit_map" not in grants:
             return "Opening property detail needs the operator's explicit usage approval for this address."
     if tool.name in jobs._DIRECT:
-        operator = _direct_operator(payload, tool.name, heard, prior)
+        operator = _direct_operator(payload, tool.name, heard, prior, args)
         grants = [] if managed else jobs.direct_grants(operator, args, tool.name)
         if intent.place_mismatch(operator.get("text") or heard, args):
             grants = [g for g in grants if g != "commit_map"]
         args.update(jobs.apply_direct(tool.name, args, grants))
+        asked = "" if managed or _not_operator(payload) else operator.get("text") or ""
+        place = jobs.stray_place(asked, args, tool.name)
+        if place and tool.name != "underwrite":
+            return f"Only their quote names {place}, or something they said not to do. Nothing ran. Ask whether that's the place they want."
+        if asked and asks.spending(asked) == "ask":
+            return ("They brought up usage without saying yes to it. Nothing ran. Ask whether to use property usage for this, "
+                    "and to say it with the whole request in one message.")
+        wanted = tool.name == "underwrite" and bool(asked) and asks.wants(asked, jobs._DIRECT[tool.name])
+        if wanted and asks.posting(asked, str(args.get("address") or "")) == "ask":
+            return ("It isn't clear whether they want this posted. Nothing ran. Ask whether to post it to the record or just show it "
+                    f"here, and to say it in one message, like \"Underwrite {args.get('address')} and post it\".")
+        if wanted and "commit_map" not in grants and asks.spending(asked):
+            return ("They asked for this without spending, and an underwrite needs property usage. Nothing ran. Say so and ask one "
+                    "question: use credits for it, or run comps or rehab alone on free data?")
         if tool.name == "underwrite" and "commit_map" not in grants:
             return ("Underwrite runs only when the operator asks for it in their own words and names the address. "
                     "Ask them to confirm the address, or run comps or rehab alone.")
@@ -889,6 +914,10 @@ def _run_commit(tool, inp: dict, payload: dict, attachments=None, agent: Agent |
             jobs.retire_write(payload, tool.name, inp, "stale", "skill or its settings changed after approval")
             return json.dumps({"ok": False, "error": ("The skill, or this agent's settings for it, changed after the "
                                                       "operator approved. Nothing was sent. Preview it again.")}), True
+        if usage.moved(entry) or usage.moved(payload):
+            jobs.retire_write(payload, tool.name, inp, "stale", "the DataSift account changed after approval")
+            return json.dumps({"ok": False, "error": ("The DataSift account changed after the operator saw or approved this. "
+                                                      "Nothing was sent. Preview it again on this account.")}), True
         recheck = {k: v for k, v in inp.items() if k not in ("commit", "confirm")}
         fresh_out, fresh_error = skills.run_tool(tool, recheck)
         if fresh_error and _says_stale(fresh_out):
@@ -1344,7 +1373,7 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                 else:
                     private_read = read_batch and (tool.name == "datasift_account" or tool.name in _BOARD_NOTE_TOOLS)
                     owner_detail = owner_map_detail(payload, heard, prior, str(inp.get("action") or ""))
-                    operator = _direct_operator(payload, tool.name, heard, prior)
+                    operator = _direct_operator(payload, tool.name, heard, prior, inp)
                     job = jobs.branch(agent, tool, inp, operator.get("text") or heard, operator=operator, delegated=bool(
                         narrowed or (private_read or payload.get("internal") or payload.get("delegated")) and not owner_detail
                     ))
@@ -1785,32 +1814,35 @@ _WHEN_A_SKILL = (
 _BOARD_NOTE_TOOLS = frozenset({"real_estate_comping", "rehab_estimator"})
 _NO_USAGE = re.compile(
     r"\b(?:no|not|don['’]?t|never|without|avoid)\b[^.!?;\n]{0,48}"
-    r"\b(?:spend\w*|charg\w*|credits?|usage|paid|open\w* (?:the )?details?)\b"
+    r"\b(?:spend\w*|charg\w*|credits?|usage|paid|open\w* (?:the )?details?|" + usage.BILLED_US + r")\b"
     r"|\bfree (?:searches?|lookups?|reads?) only\b",
     re.I,
 )
-_DETAIL_ASK = re.compile(
-    r"\b(?:open|show|pull)\b.{0,90}\b(?:details?|price history|those|them)\b"
-    r"|\b(?:read|get)\b.{0,60}\b(?:details?|price history)\b"
-    r"|\bprice history\b"
-    r"|\bopen (?:up )?(?:all|every|those|them|\d+)\b"
-    r"|\bread those\b"
-    r"|\b(?:allowed to|should be able to) read\b",
-    re.I,
-)
+_DETAIL_ASK = jobs.DETAIL_ASK
 _DETAIL_GO = re.compile(
     r"\b(?:yes|yeah|yep|ok|okay|continue|go ahead|do it|that's fine|thats fine|open them)\b",
     re.I,
 )
 
 
-def detail_asked(heard: str, prior: str = "") -> bool:
-    """True when this turn, or a continue after a prior open, asks to spend a detail pull."""
-    if _NO_USAGE.search(heard or ""):
-        return False
-    if _DETAIL_ASK.search(heard or ""):
+def _answers_last(heard: str, prior: str) -> bool:
+    """A short answer goes with the last thing we said. A quote of anything else means they're answering that instead."""
+    if not quotes.cited(heard):
         return True
-    return bool(prior and _DETAIL_ASK.search(prior) and _DETAIL_GO.search(heard or ""))
+    turns = re.split(r"(?m)^(?=(?:You|Operator): )", prior or "")
+    ours = [turn[5:] for turn in turns if turn.startswith("You: ")]
+    return bool(ours) and not quotes.mismatch(heard, ours[-1], [turn for turn in ours[:-1] if turn.strip() != ours[-1].strip()])
+
+
+def detail_asked(heard: str, prior: str = "", standing: list | None = None) -> bool:
+    """True when this turn, or a continue after a prior open, asks to spend a detail pull."""
+    held = {"text": heard, "standing": _standing({"standing": standing}, heard, prior)}
+    if (usage.refuses(heard or "") or usage.billing_open(heard or "") or _NO_USAGE.search(heard or "")
+            or asks.holds_spending(heard) or {"start", "spend"} & set(jobs.held_back(held, {"action": "map-detail"}, "datasift_account"))):
+        return False
+    if any(_DETAIL_ASK.search(part) for part in asks.said(heard, asks.named)):
+        return True
+    return bool(prior and _DETAIL_ASK.search(prior) and _DETAIL_GO.search(quotes.own_words(heard)) and _answers_last(heard, prior))
 
 
 def owner_map_detail(payload: dict, heard: str, prior: str, action: str) -> bool:
@@ -1822,12 +1854,13 @@ def owner_map_detail(payload: dict, heard: str, prior: str, action: str) -> bool
         and not payload.get("delegated")
         and not payload.get("rerun")
         and not payload.get("correction")
-        and detail_asked(heard, prior)
+        and detail_asked(heard, prior, payload.get("standing"))
     )
 
 
-def _prior_operator_text(talk: list | None) -> str:
-    """The live thread, both sides. A follow-up has to see what was just said."""
+def _prior_operator_text(talk: list | None, *, whole: bool = False) -> str:
+    """The live thread, both sides. A follow-up has to see what was just said. What the operator quoted isn't a
+    request, so it's left out unless the whole thread is for reading."""
     chunks: list[str] = []
     for turn in (talk or [])[-8:]:
         role = turn.get("role")
@@ -1839,6 +1872,8 @@ def _prior_operator_text(talk: list | None) -> str:
         ).strip()
         if not content:
             continue
+        if role != "assistant" and not whole:
+            content = quotes.own_words(content) or "(only a quote)"
         who = "You" if role == "assistant" else "Operator"
         chunks.append(f"{who}: {content}")
     return "\n".join(chunks)
@@ -1873,21 +1908,41 @@ def _answered_request(heard: str, prior: str) -> str:
     """The operator request a short answer completes: our last line asked them one question."""
     before, _, last = (prior or "").rpartition("You: ")
     request = before.rsplit("Operator: ", 1)[-1].strip()
-    if not before or "?" not in last or "Operator: " in last or "?" in heard:
+    if not before or "?" not in last or "Operator: " in last or not _answers_last(heard, prior):
+        return ""
+    heard = quotes.own_words(heard)
+    if "?" in heard:
         return ""
     if _location_answer(heard, last) or _type_answer(heard, last) or _GO_AHEAD.fullmatch(heard.strip()):
         return request
     return ""
 
 
-def _direct_operator(payload: dict, tool_name: str, heard: str, prior: str) -> dict:
-    """A market analysis asked for, then a county or type answer, is one request for approval purposes."""
+def _standing(payload: dict, heard: str, prior: str) -> list[str]:
+    """What they told us earlier to check with them about, if they haven't lifted it. Intake works it out and saves it with
+    the turn. A turn queued before that was added still reads it from the recent messages."""
+    if payload.get("standing") is not None:
+        return payload["standing"]
+    turns = re.split(r"(?m)^(?=(?:You|Operator): )", prior or "")
+    earlier = [turn[10:].strip() for turn in turns if turn.startswith("Operator: ")]
+    return asks.standing(earlier, heard, (jobs._DIRECT | jobs._ESTIMATES).values())
+
+
+def _direct_operator(payload: dict, tool_name: str, heard: str, prior: str, args: dict | None = None) -> dict:
+    """The operator's request with what came before it that still counts: a condition they set and haven't said yes to for
+    this job (jobs.held_back), or the market analysis a county or type answer belongs to."""
+    if tool_name not in jobs._DIRECT and tool_name not in jobs._ESTIMATES:
+        return payload
+    if not _not_operator(payload):
+        asked = {**payload, "text": payload.get("text") or heard, "standing": _standing(payload, heard, prior)}
+        if held := asks.reminder(jobs.held_back(asked, args, tool_name)):
+            payload = {**payload, "text": f"{held}\n{asked['text']}"}
     if tool_name != "market_analysis":
         return payload
     request = _answered_request(heard, prior)
     if not request or not jobs._DIRECT["market_analysis"].search(" ".join(request.casefold().split())):
         return payload
-    return {**payload, "text": f"{request} {heard}"}
+    return {**payload, "text": f"{request}\n{payload.get('text') or heard}"}
 
 
 def _location_answer(heard, question):
@@ -1955,9 +2010,8 @@ def _ask_matches(text: str, skill: str) -> bool:
     if skill in ("", "leads-overlay") and not wondering and _LEADS_EXECUTE.search(text):
         return True
     if skill in ("", "underwrite", "siftmap-buyer-finder") and not wondering:
-        folded = " ".join((text or "").replace("’", "'").casefold().split())
         names = ("underwrite", "siftmap_buyer_finder") if skill == "" else (skill.replace("-", "_"),)
-        if any(jobs._DIRECT[name].search(folded) for name in names):
+        if any(asks.wants(text, jobs._DIRECT[name]) for name in names):
             return True
     if skill in ("", "datasift-record-lookup") and _RECORD_ASK.search(text) is not None:
         return True
@@ -1987,11 +2041,12 @@ def skill_was_requested(heard: str, skill: str = "", *, prior: str = "") -> bool
     """Ideation is not a skill run. Executing the named deliverable is.
 
     'What do you think about comps in Wake' stays a conversation.
-    'Run comps on 12 Main' runs the skill. 'Run it' after they named comps does too.
+    'Run comps on 12 Main' runs the skill. 'Run it' after they named comps does too. A quoted example does not.
     """
-    heard = intent.live(heard)
+    raw = heard or ""
+    heard = intent.live(raw)
     prior = prior or ""
-    if not heard or spend.is_question(heard):
+    if not heard or spend.is_question(quotes.doubts(raw)):
         return False
     noun = _noun(skill) if skill else ""
     if noun and intent.declined(heard, noun):
@@ -2001,12 +2056,13 @@ def skill_was_requested(heard: str, skill: str = "", *, prior: str = "") -> bool
     named = _SKILL_NAMED.get(skill)
     if named is None and skill and (custom := _custom_named(skill)):
         named = re.compile(rf"\b{custom}\b", re.I)
-    if named and _EXECUTE_IT.search(heard) and prior and named.search(prior) and not _wondering(heard):
+    asked = prior if _answers_last(raw, prior) else ""  # What a short answer can complete.
+    if named and _EXECUTE_IT.search(heard) and asked and named.search(asked) and not _wondering(heard):
         return True
-    if named and prior:
+    if named and asked:
         # Only complete the immediately preceding request for a missing field or confirmation.
         # A bare yes after some unrelated exchange is not an instruction to rerun a report.
-        before, _, last = prior.rpartition("You: ")
+        before, _, last = asked.rpartition("You: ")
         request = before.rsplit("Operator: ", 1)[-1]
         if before and "?" in last and _ask_matches(request, skill) and "Operator: " not in last:
             if _GO_AHEAD.fullmatch(heard) and named.search(last) and re.search(r"\b(run|pull|execute)\b", last, re.I):
@@ -2020,7 +2076,7 @@ def skill_was_requested(heard: str, skill: str = "", *, prior: str = "") -> bool
                     return True
                 if re.search(r"\b(address|property)\b", last, re.I) and _RECORD_ASK.search(heard):
                     return True
-    elif prior and _GO_AHEAD.fullmatch(heard) and _ask_matches(prior, skill):
+    elif asked and _GO_AHEAD.fullmatch(heard) and _ask_matches(asked, skill):
         return True
     if (
         skill == "datasift-account"
@@ -2467,7 +2523,7 @@ def voice_messages(
     ledger = spend.note(heard, speaker=agent.name)
     opened = brain.opened_note(heard, skip=brain.loaded(agent.brain))
     said = f"They are speaking out loud.\n\nOperator: {heard}"
-    thread = _prior_operator_text(talk)
+    thread = _prior_operator_text(talk, whole=True)
     if thread:
         said = (
             "Active conversation, just spoken. Stay on it. "

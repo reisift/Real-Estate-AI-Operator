@@ -457,6 +457,19 @@ class WriteApprovalGate(unittest.TestCase):
         self.assertFalse(is_error)
         self.assertEqual([c["title"] for c in self.commits], ["Alpha"])
 
+    def test_an_approval_stays_on_the_account_it_was_shown_for(self):
+        with patch.dict("os.environ", {"DATASIFT_API_KEY": "synthetic-account-a"}) as account:
+            self.preview("t1", "Alpha")
+            account["DATASIFT_API_KEY"] = "synthetic-account-b"
+            out, is_error = self.commit("t2", "Yes, create it.", "Alpha")
+            self.assertTrue(is_error)
+            self.assertIn("account changed", out)
+            self.assertEqual(self.commits, [])
+            self.preview("t3", "Alpha")
+            self.assertFalse(self.commit("t4", "Yes, create it.", "Alpha")[1])
+            self.assertNotIn("synthetic-account", json.dumps(self.state._mem, default=str))
+        self.assertEqual([c["title"] for c in self.commits], ["Alpha"])
+
     def test_approval_binds_to_the_displayed_plan_and_named_items(self):
         self.preview("t1", "Alpha")
         self.preview("t2", "Bravo")

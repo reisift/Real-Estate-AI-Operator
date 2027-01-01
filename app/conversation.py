@@ -11,11 +11,15 @@ import time
 import uuid
 from dataclasses import replace
 
-from . import batch, bus, datasets, jobs, late_limits, lookups, objectives, origin, privacy, quotes, rate_queue, registry, rooms
+from . import asks, batch, bus, datasets, jobs, late_limits, lookups, objectives, origin, privacy, quotes, rate_queue, registry, rooms
 from . import intent as reading
 from .channels import named_members
 from .scope import neighborhood_search
 from .talk import conversation_mode
+
+from throttle import account_id  # noqa: E402 (skills puts clients/ on sys.path)
+
+RECENT_LIMITS = 4  # messages that "Don't start yet" and other one-off limits last
 
 _ACTION = re.compile(
     r"\b(?:run|look ?up|search|pull|execute|analy[sz]e|check|open|post|assign|delegate|"
@@ -287,6 +291,41 @@ def _take_up(payload, previous, said=""):
     return True
 
 
+def _rules(tx, scope, text, rows, *, practice):
+    """The limits they've set for good ("Ask me before you spend anything"), kept until they lift them. Saved per operator
+    and place, so they outlast the recent messages and a restart. A limit follows the person. Lifting one only counts for
+    the DataSift account it was lifted on. Returns what's in force for a message, given its words."""
+    account, requests = account_id() or "none", (jobs._DIRECT | jobs._ESTIMATES).values()
+    earlier = ["\n".join([r["payload"].get("text") or "", *r["payload"].get("additions", [])])
+               for r in sorted(rows, key=lambda r: bus.timestamp(r["created_at"]))
+               if r["task_type"] in ("operator_message", "team_chat") and not r["payload"].get("rerun")]
+    key = f"standing:{scope}"
+    saved = tx.get(key)
+    held = saved or {"rules": [], "lifted": {}}
+    if not practice:
+        # The first message after this shipped picks up a rule that's still in the recent messages.
+        for said in [*(earlier if saved is None else []), text]:
+            sets, lifts = asks.changes(said, requests)
+            lifted = {who: sorted(set(names) - sets) for who, names in held["lifted"].items()}
+            rules = set(held["rules"]) | sets
+            lifted[account] = sorted((set(lifted.get(account, [])) | lifts) & rules - sets)
+            held = {"rules": sorted(rules), "lifted": {who: names for who, names in lifted.items() if names}}
+        if held != (saved or {"rules": [], "lifted": {}}):
+            tx.put(key, held)
+    kept = set(held["rules"]) - set(held["lifted"].get(account, []))
+    return lambda words: asks.standing(earlier[-RECENT_LIMITS:], words, requests, kept)
+
+
+def _hold_unstarted(tx, opened, names):
+    """A limit they add seconds later reaches work that's still waiting to start. Nothing has been spent or posted yet.
+    It came after whatever that work was asked with, so only a yes they give from here on (`since`) settles it."""
+    for row in opened if names else ():
+        for job in (row, *tx.children(row["id"])):
+            if job["status"] == "pending" and not job["payload"].get("resume"):
+                job["payload"].update(held=[n for n in asks.NAMES if n in names or n in job["payload"].get("held", [])], since="")
+                tx.save(job)
+
+
 def _resolve(candidates, line, ref):
     """An explicit reply wins; otherwise require one matching address or county."""
     if ref:
@@ -349,6 +388,10 @@ def _link_replies(data, payload):
 def _join(data, payload):
     """Another message becomes part of this turn. Keep when it was sent and what it replied to."""
     data["text"] = quotes.sealed(quotes.closed(data["text"])) + "\n" + payload["text"]
+    if "standing" in payload:  # One turn now, under the rules as they are after the last message.
+        data["standing"] = payload["standing"]
+    if data.get("held"):
+        data["since"] = f"{data.get('since') or ''}\n{payload['text']}".strip()
     data.setdefault("joined", []).append({k: payload.get(k) for k in ("first_message_id", "reply_ref", "arrived")})
 
 
@@ -455,8 +498,9 @@ def _extend(tx, row, payload, fingerprint, *, question):
         bus.insert_child(tx, row, {
             "target_agent": row["target_agent"], "task_type": "assignment_add",
             "retry_key": str(uuid.uuid5(uuid.NAMESPACE_URL, fingerprint)),
-            "payload": {"text": payload["text"], "original": quotes.joined(data.get("original", ""), data["text"]).strip(),
-                        "safe_retry": True, "delegated": True,
+            "payload": {"text": payload["text"], "asked": payload["text"], "held": [], "account": payload.get("account"),
+                        "original": quotes.joined(data.get("original", ""), data["text"]).strip(),
+                        "safe_retry": True, "delegated": True, "standing": payload.get("standing", []),
                         **(origin.seal(data) if origin.held(data) or (data.get("objective") or {}).get("outcomes")
                            else origin.derive(data))},
         })
@@ -504,7 +548,10 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
         if task_type == "operator_message" and not voice and (guests := _guests(rows, room)):
             room = replace(room, members=home + guests)
             called = payload["called"] = named_members(room, quotes.own_words(text) or text)
+        in_force = _rules(tx, scope, text, rows, practice=bool(payload.get("practice_id")))
+        payload.update(standing=in_force(text), account=account_id())
         opened = [r for r in rows if r["status"] in bus.OPEN]
+        _hold_unstarted(tx, opened, asks.holds_back(text, (jobs._DIRECT | jobs._ESTIMATES).values()))
         history = [r for r in rows if r["status"] == "done"]
         relevant = [r for r in rows if r["task_type"] == "operator_message" and r["target_agent"] in room.members]
         recent = max(relevant, key=lambda r: bus.timestamp(r["created_at"]), default=None)
@@ -539,6 +586,7 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                 target = chosen["target_agent"]
                 text = said = payload["text"] = recent["payload"]["text"]
                 line = words(text, target)
+                payload["standing"] = in_force(text)
         mine = objectives.own_words(said)
         add = _adds_helper(line if mine == said else words(mine, target))
         feedback = bool(active and _FEEDBACK.search(line) and not re.search(r"\b(?:search|pull|run|rank|retrieve)\b", line)

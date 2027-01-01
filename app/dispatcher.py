@@ -170,7 +170,8 @@ def _handoff(tx, row, nxt):
             data["drew_on"] = drew_on[0]
         data.update(delegated=True, assignment=True, operator_id=row["payload"].get("operator_id"),
                     voice=rooms.transfer(tx, row, target), also_typed=row["payload"].get("also_typed", False),
-                    asked=conversation.operator_words(row["payload"]),
+                    asked=conversation.operator_words(row["payload"]), standing=row["payload"].get("standing", []),
+                    **{k: row["payload"][k] for k in ("held", "since", "account") if k in row["payload"]},
                     objective=objectives.open_goal(data.get("text") or ""), carried=carried)
     lookups.stamp(data, row["payload"])
     wait = max(0.0, float(data[lookups.HOLD]["until"]) - time.time()) if lookups.holding(data) else 0
