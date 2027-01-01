@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import yaml
 
-from . import config
+from . import config, registry
 from .registry import load_agents
 
 CHANNELS_FILE = config.REPO_ROOT / "channels.yaml"
@@ -48,7 +48,10 @@ def load() -> dict:
         if os.environ.get(legacy) and norm(os.environ[legacy]) not in channels:
             channels.append(norm(os.environ[legacy]))
     shared = {norm(name): [str(a).lower() for a in (members or [])] for name, members in (data.get("shared") or {}).items()}
-    return {"team": {"channels": channels, "lead": str(team.get("lead") or "atlas").lower()}, "shared": shared}
+    lead = str(team.get("lead") or "").strip().lower()
+    if not lead:  # Nobody chosen: whoever opens the introductions owns unnamed work.
+        lead = next(iter(registry.in_order()), "")
+    return {"team": {"channels": channels, "lead": lead}, "shared": shared}
 
 
 def team_members() -> tuple[str, ...]:
@@ -74,52 +77,38 @@ def room_for(channel_name: str) -> Room:
 _ADDRESS_SKIP = {"hey", "hi", "hello", "yo", "ok", "okay", "and", "please"}
 
 
-def _aliases(room: Room) -> list[tuple[str, set[str]]]:
-    agents = load_agents()
-    rows: list[tuple[str, set[str]]] = []
-    for name in room.members:
-        agent = agents.get(name)
-        aliases = {name}
-        if agent and agent.display_name:
-            aliases.add(agent.display_name.lower())
-        rows.append((name, aliases - {""}))
-    return rows
-
-
-def _member_named(aliases: list[tuple[str, set[str]]], word: str) -> str | None:
-    for name, words in aliases:
-        if word in words:
-            return name
-    return None
+_HELPERS = r"(?:have|ask|get|let|consult|delegate to|send (?:this|it) to|check with|loop in|bring in)"
 
 
 def named_members(room: Room, text: str) -> list[str]:
     """Agents this message is specifically for.
 
-    `@diggs` anywhere, or a name leading the message ("diggs, …" / "hey roma and quinn").
-    A name later in the sentence is about them, not to them: "what did Atlas say?" names nobody.
+    `@name` anywhere, or a name leading the message ("name, …" / "hey one and two").
+    A name later in the sentence is about them, not to them: "what did <name> say?" names nobody.
     A request to have a colleague do work isn't a change of speaker."""
-    lowered = MENTION_TOKEN.sub(" ", (text or "").lower())
-    aliases = _aliases(room)
-    called: list[str] = []
-    # "Atlas, have @Roma ... and @Diggs ..." still belongs to Atlas.
-    direct = re.split(r"\b(?:have|ask|get|let|delegate to|send (?:this|it) to)\s+@?(?="
-                      + "|".join(re.escape(n) + r"\b" for n in room.members) + ")", lowered, maxsplit=1)[0]
-    for match in re.finditer(r"@([a-z0-9_-]+)", direct):
-        name = _member_named(aliases, match.group(1))
-        if name and name not in called:
-            called.append(name)
-    words = re.findall(r"[a-z0-9_-]+", direct)
-    leading = []
-    for word in words:
-        if word in _ADDRESS_SKIP:
-            continue
-        name = _member_named(aliases, word)
-        if name:
-            leading.append(name)
-            continue
-        break
-    return list(dict.fromkeys(leading + called))
+    lowered = MENTION_TOKEN.sub(" ", (text or "").lower().replace("’", "'"))
+    known = registry.names(room.members)
+    if not known:
+        return []
+    anyone = registry.pattern(room.members)
+
+    def who(said: str) -> str:
+        return known.get(" ".join(said.split()), "")
+
+    # "One, have @Two ... and @Three ..." still belongs to One.
+    direct = re.split(rf"\b{_HELPERS}\s+@?(?={anyone}(?![\w-]))", lowered, maxsplit=1)[0]
+    called = [who(m[1]) for m in re.finditer(rf"@({anyone})(?![\w-])", direct)]
+    leading: list[str] = []
+    rest = direct
+    skip = re.compile(rf"[^\w]*(?:{'|'.join(sorted(_ADDRESS_SKIP))})(?![\w-])")
+    name = re.compile(rf"[^\w]*({anyone})(?![\w-])")
+    while True:
+        if hit := name.match(rest):
+            leading.append(who(hit[1]))
+        elif not (hit := skip.match(rest)):
+            break
+        rest = rest[hit.end():]
+    return [n for n in dict.fromkeys(leading + called) if n]
 
 
 def addressed(room: Room, text: str) -> str | None:

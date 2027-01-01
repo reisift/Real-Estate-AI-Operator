@@ -68,6 +68,7 @@ reed:
     the live DataSift record so practice matches the file, then practice with you in chat or by invitation in Discord voice.
     I don't text, call, or write the record. Roma, you're up.
   next_teammate: roma
+  practice: seller
   model: claude-sonnet-5-5
   brain:
   - sales/index

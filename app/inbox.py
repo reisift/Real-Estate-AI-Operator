@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from . import conversation, quotes, spend
 from .channels import Room, named_members
-from .hello import CHAIN, is_hello_trigger, is_pitch_trigger
+from .hello import is_hello_trigger, is_pitch_trigger, order_for
 
 
 def dispatch(
@@ -37,8 +37,8 @@ def dispatch(
             payload.update(voice=voice, speaker=voice["agent"])
         elif is_hello_trigger(text) or is_pitch_trigger(text):
             task_type = "introduce_self" if is_hello_trigger(text) else "pitch_datasift"
-            chain = [a for a in CHAIN if a in room.members] if room.kind == "team" else list(room.members)
-            payload.update(roster=[], chain_full=chain or list(room.members))
+            chain = order_for(room.members) if room.kind == "team" else list(room.members)
+            payload.update(roster=[], chain_full=chain)
         elif spend.is_question(text):
             task_type = "spend"
             if len(called) != 1:

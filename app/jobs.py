@@ -6,11 +6,12 @@ import hashlib
 import json
 import re
 import time
+import uuid
 from typing import Any
 
 from clients import address_match
 
-from . import asks, batch, config, privacy, quotes, skills, state, usage
+from . import asks, batch, config, intent, privacy, quotes, skills, state, usage
 from .registry import Agent, load_agents
 from .scope import STATE_CODES
 
@@ -1730,9 +1731,53 @@ def _args_key(agent_name: str, tool_name: str, args: dict) -> str:
     return hashlib.sha1(raw.encode()).hexdigest()[:20]
 
 
-def scoped_args(tool: skills.Tool, args: dict, *, delegated: bool) -> dict:
+from . import delegable as delegable_reads, lookups  # noqa: E402
+
+_REVIEWED = {
+    "doors_to_deal", "lead_management_kpi_qa", "lm_hygiene_audit", "acq_hygiene_audit",
+    "datasift_record_lookup", "kpi_engine",
+    "market_weather", "property_counts", "value_band", "buy_box", "leads_overlay",
+    "unique_buyers", "demand_score", "farm_rank", "closed_deal_overlay",
+}
+# Shipped account-setup skills. Delegated, they only read or preview, with commit forced off.
+_PREVIEWS = {
+    "records_filter_presets", "siftmap_filter_presets", "account_tags", "account_lists",
+    "task_presets", "siftline", "custom_fields", "account_statuses", "sequences",
+}
+DELEGATED_NO_SPEND = {"refused": True, "cap": 0, "reason": "delegated work can't approve paid property usage"}
+DELEGATED_READ_ONLY = "delegated work only reads and reports"
+
+
+def _built_in(tool_name: str, skill: str) -> bool:
+    """A shipped skill with its own rule below. Another skill reusing the tool's name doesn't inherit it."""
+    known = tool_name in _REVIEWED | _PREVIEWS | set(_ESTIMATES) | set(_DIRECT) | {"datasift_account"}
+    return known and (not skill or skill == tool_name.replace("_", "-"))
+
+
+def needs_entry(tool: skills.Tool) -> bool:
+    """True for a skill that can only be delegated through a reviewed entry in app/delegable.py."""
+    return not _built_in(tool.name, tool.skill)
+
+
+def delegable(agent: Agent, skill: str, tool_name: str) -> bool:
+    return _built_in(tool_name, skill) or delegable_reads.entry(skill, agent.skills_dir) is not None
+
+
+def skill_of(tool_name: str) -> str:
+    """The skill behind a tool name, even when a custom adapter names its tool differently."""
+    guess = tool_name.replace("_", "-")
+    if guess in skills._ADAPTERS or tool_name in ("", "analysis", "read_objective"):
+        return guess
+    return skills.skill_for_tool(tool_name) or guess
+
+
+def scoped_args(tool: skills.Tool, args: dict, *, delegated: bool, agent: Agent | None = None) -> dict:
     """Enforce at both dispatch and execution. A model cannot grant its own approval."""
     args = dict(args)
+    if delegated and needs_entry(tool):
+        if any(args.get(k) for k in ("commit", "confirm", "commit_map")):
+            raise ValueError("That needs the operator's direct approval; no action taken.")
+        return delegable_reads.inputs(tool.skill, args, agent.skills_dir if agent is not None else None)
     if tool.name == "datasift_account" and (args.get("commit") or args.get("confirm")):
         raise ValueError("Shared account access can read and preview only. No CRM change was sent.")
     if not delegated:
@@ -1755,12 +1800,7 @@ def scoped_args(tool: skills.Tool, args: dict, *, delegated: bool) -> dict:
     elif preview_write_tool(tool):
         args["commit"] = False
         args.pop("confirm", None)
-    elif tool.name not in {
-        "doors_to_deal", "lead_management_kpi_qa", "lm_hygiene_audit", "acq_hygiene_audit",
-        "datasift_record_lookup", "kpi_engine",
-        "market_weather", "property_counts", "value_band", "buy_box", "leads_overlay",
-        "unique_buyers", "demand_score", "farm_rank", "closed_deal_overlay",
-    }:
+    elif tool.name not in _REVIEWED:
         raise ValueError("No delegated read policy for this tool.")
     elif tool.name in {"unique_buyers", "demand_score", "farm_rank", "closed_deal_overlay"}:
         args["spend_usage"] = False
@@ -1966,7 +2006,16 @@ def direct_grants(payload: dict, args: dict, tool_name: str) -> list[str]:
     if (not asks.wants(said, pattern) or "start" in asks.awaiting(said, str(args.get("address") or "")) or stray_place(said, args, tool_name)
             or re.search(r"\b(?:how (?:do|does|would|could)|what happens|explain|(?<!where )should (?:we|i))\b", hedged)):
         return []
+    if intent.about(said) or not intent.orders(said, pattern):
+        return []
+    noun = {"market_analysis": r"market\s+(?:analysis|research)",
+            "underwrite": r"underwrit\w*|offer package|quick screen",
+            "siftmap_buyer_finder": r"buyers?"}.get(tool_name, "")
+    if noun and intent.declined(said, noun):
+        return []
     grants = [] if asks.spending(said) else ["commit_map"]
+    if intent.place_mismatch(said, args):
+        grants = [g for g in grants if g != "commit_map"]
     if tool_name == "underwrite":
         address = str(args.get("address") or "")
         own = asks.subjects(said, pattern, _PERMITS)
@@ -2023,7 +2072,7 @@ def approvals(payload: dict, args: dict, tool_name: str) -> list[str]:
 
 
 def branch(agent: Agent, tool: skills.Tool, args: dict, ask: str, *, delegated=False, expected="", operator=None) -> dict:
-    inputs = scoped_args(tool, args, delegated=delegated)
+    inputs = scoped_args(tool, args, delegated=delegated, agent=agent)
     grants = []
     if tool.name in _ESTIMATES and not delegated:
         grants = approvals(operator or {}, inputs, tool.name)
@@ -2162,10 +2211,84 @@ def _summarize(
     return f"I got {label} back but couldn't summarize it.", usage
 
 
+def _run_entry(agent: Agent, tool: skills.Tool, args: dict, attachments: list[dict]) -> tuple[str, bool]:
+    reviewed = skills.Tool(tool.name, tool.skill, {}, lambda given: delegable_reads.run(agent, tool.skill, given))
+    with usage.scope({"usage": DELEGATED_NO_SPEND}), usage.Account.read_only(DELEGATED_READ_ONLY):
+        return skills.run_tool(reviewed, args, attachments, private=True)
+
+
+_GRANTS = ("commit", "confirm", "commit_map", "commit_note", "post_note", "post", "spend_usage", "approvals",
+           "detail_opens_per_pull")
+
+
+def scoped_refusal(scope: dict, tool_name: str, skill: str = "", args: dict | None = None) -> str:
+    """Why a request narrowed by "don't query <one thing>" can't run this call, or "". Only free reads of what
+    they did name get through."""
+    if not scope:
+        return ""
+    args = args if isinstance(args, dict) else {}
+    if lookups.allows(tool_name, skill, args):
+        return ""
+    if tool_name == "delegate":
+        inner = str(args.get("tool") or "analysis")
+        return scoped_refusal(scope, inner, skill_of(inner), args.get("inputs"))
+    if any(args.get(k) for k in _GRANTS):
+        return lookups.SCOPED
+    if tool_name == "datasift_account":
+        action = str(args.get("action") or "").strip()
+        if action not in _READS:
+            return lookups.SCOPED
+        if action == "help":
+            return ""
+        names, given = [action, _OUTCOME.get(action, "")], args.get("args")
+    elif tool_name == "read_dataset":
+        source = str(args.get("source") or "")
+        names, given = [source, _OUTCOME.get(source, "")], args.get("args")
+    elif skill and tool_name != "underwrite" and (
+            _built_in(tool_name, skill) and tool_name not in _PREVIEWS or delegable_reads.entry(skill) is not None):
+        names, given = [tool_name, skill, _OUTCOME.get(tool_name, "")], args
+    else:
+        return lookups.SCOPED
+    given = given if isinstance(given, dict) else {"args": given}
+    return "" if lookups.permits(scope, names, given) else lookups.SCOPED
+
+
+def late_limit(payload: dict) -> str:
+    """A limit or hold the operator added after this job started: "off", "hold", "scoped" or ""."""
+    task_id = payload.get("task_id")
+    if not task_id or not payload.get("conversation_id"):
+        return ""
+    from . import bus
+
+    try:
+        uuid.UUID(str(task_id))
+    except ValueError:
+        return ""
+    with bus.transaction() as tx:
+        row, depth = tx.task(task_id, lock=False), 0
+        state = ""
+        while row and depth < 20:
+            data = row["payload"]
+            if data.get(lookups.FIELD) or lookups.expired(data):
+                return "off"
+            if lookups.holding(data):
+                state = "hold"
+            elif depth == 0 and data.get(lookups.SCOPE) and not payload.get(lookups.SCOPE) and payload.get("tool"):
+                state = "scoped"  # Narrowed after it started. It starts over under the narrower scope.
+            row = tx.task(row["parent_task_id"], lock=False) if row.get("parent_task_id") else None
+            depth += 1
+    return state
+
+
 def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
     """A result is evidence, never an announcement or an instruction."""
     tool_name = str(payload.get("tool") or "")
     skill = str(payload.get("skill") or "")
+    if lookups.off(payload):
+        return {"ok": False, "source": tool_name, "error": lookups.REFUSED}
+    scope = lookups.scope(payload)
+    if scope and (why := scoped_refusal(scope, tool_name, skill, payload.get("args"))):
+        return {"ok": False, "source": tool_name, "error": why}
     tools = {t.name: t for t in skills.tools_for(agent)}
     tool = tools.get(tool_name)
     if tool is None or skill != tool.skill:
@@ -2178,9 +2301,10 @@ def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
             "to run it on the current version.")}
     if payload.get("read_only") and tool.name != "datasift_account":
         return {"ok": False, "error": "Private investigations can only use unmetered account reads."}
-    delegated = bool(payload.get("delegated") or payload.get("read_only"))
+    # A narrowed request runs every read the way delegated work runs: no writes and nothing to spend.
+    delegated = bool(payload.get("delegated") or payload.get("read_only") or scope)
     try:
-        args = scoped_args(tool, payload.get("args") or {}, delegated=delegated)
+        args = scoped_args(tool, payload.get("args") or {}, delegated=delegated, agent=agent)
     except ValueError as exc:
         return {"ok": False, "source": tool_name, "error": str(exc)}
     if tool_name in _DIRECT or tool_name in _ESTIMATES:
@@ -2205,7 +2329,14 @@ def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
             return {"ok": False, "source": tool_name, "error": "Underwrite runs only on the operator's own request naming the address."}
     label = outcome_label(tool, args)
     attachments: list[dict] = []
-    out, is_error = skills.run_tool(tool, args, attachments, private=delegated)
+    if late := late_limit(payload):
+        if late in ("hold", "scoped"):
+            return {"ok": False, "source": tool_name, "error": lookups.REFUSED, "held_back": True}
+        return {"ok": False, "source": tool_name, "error": lookups.REFUSED}
+    if delegated and needs_entry(tool):
+        out, is_error = _run_entry(agent, tool, args, attachments)
+    else:
+        out, is_error = skills.run_tool(tool, args, attachments, private=delegated)
     try:
         facts = json.loads(out)
     except ValueError:  # A long result may have been clipped to the prompt budget.

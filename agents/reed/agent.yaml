@@ -15,6 +15,8 @@ introduction: >
   file, then practice with you in chat or by invitation in Discord voice. I don't
   text, call, or write the record. Roma, you're up.
 next_teammate: roma
+# Training mode practices a seller call from the sales conversation pages.
+practice: seller
 model: claude-sonnet-5-5
 # Brain pages always in Reed's prompt, on top of the core. Other pages open when needed.
 brain:

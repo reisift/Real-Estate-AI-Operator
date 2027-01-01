@@ -17,6 +17,7 @@ Any channel not in this map is ignored, so the employees never butt into other c
 ### One owner or a group discussion?
 
 - `Atlas, analyze 17 Sample Shore.` Then `Have Roma run comps and Diggs check our record.` Atlas keeps the assignment. Roma and Diggs return findings privately. Atlas posts the combined answer, including any gaps, in the original conversation. They can help without being present in the channel.
+- `Atlas, ask Roma and Diggs for advice on ...` works the same way for opinions, with any employees on your team. Each one answers privately and Atlas posts one combined answer that names anyone who didn't reply. If you change your mind (`Actually, just Roma.` or `Leave Diggs out.`), only the people left are asked. Add `no lookups` or `no account access` to keep that request off your live data. The limit stays on through corrections, reruns and any work already queued for it. You can add it after asking (`No lookups for that report.`). If it isn't clear which request you mean, the work waits up to 10 minutes for your answer and then stays off live data. Reads that already ran can't be undone. To look something up afterwards, send a new request. Asking a teammate `what to check` or `how to` handle something gets advice. Say `have Roma run ...` or `ask Roma how many ...` when you want live data. Words you quote or paste never add or drop a teammate. Delegated work can't change the account or spend, and a newly built skill needs a reviewed read-only entry first ([`HOW_TO_CREATE_A_SKILL.md`](HOW_TO_CREATE_A_SKILL.md)).
 - `Roma, what do you think?` addresses Roma directly in a room she's in. `Atlas, hand this to Roma`, in any wording, gives her the job along with the results Atlas already has. She answers in the same channel, and you can reply to her there. A change to your account always comes back as a preview first; answer it with a plain yes. If her bot can't post in that channel, Atlas can relay the answer.
 - `Discuss the pros and cons of that market` in the team chat gets a group discussion without running skills. `hello world` and `how cool is DataSift` still use the team introductions and pitch chains.
 - A question about an active job takes priority over the report. Name the market or address if more than one job could match. Repeating an unanswered question doesn't restart it. An intentional `say that again` replays an answer; `run it again` asks for new work.
@@ -34,7 +35,7 @@ shared:
   # marketing: [atlas, quinn]
 ```
 
-Channel names are lowercase, without `#`.
+Channel names are lowercase, without `#`. Leave `lead` empty to use whoever opens the introductions.
 
 ---
 
