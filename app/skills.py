@@ -25,7 +25,7 @@ from typing import Callable
 
 import yaml
 
-from . import config, privacy, state, timings, usage
+from . import config, privacy, registry, state, timings, usage
 from .registry import Agent, load_agents
 
 _CLIENTS = Path(__file__).resolve().parents[1] / "clients"
@@ -1880,12 +1880,34 @@ def approval_tool(ask: Callable[[list | None, bool], dict]) -> Tool:
     )
 
 
+def _called(name: str, agent: Agent) -> str:
+    """The id to pass, with the name people use when that differs."""
+    return name if str(agent.label).casefold() == name.casefold() else f"{name} [{agent.label}]"
+
+
+def _tool_name(agent: Agent, skill: str) -> str:
+    """The adapter's own tool name. Building a tool runs nothing."""
+    try:
+        return _ADAPTERS[skill](agent).name
+    except Exception:  # noqa: BLE001 — a broken adapter must not take every other agent's turn down
+        return skill.replace("-", "_")
+
+
+def skill_for_tool(tool_name: str) -> str:
+    for agent in registry.roster().values():
+        for skill in active_skills(agent):
+            if skill in _ADAPTERS and _tool_name(agent, skill) == tool_name:
+                return skill
+    return ""
+
+
 def handoff_tool(agent: Agent, sink: dict) -> Tool:
     """Every agent can pass a request to a teammate. The runner turns `sink` into a handoff task."""
     teammates = {name: a for name, a in load_agents().items() if name != agent.name}
 
     def run(args: dict) -> dict:
         target = (args.get("teammate") or "").strip().lower()
+        target = target if target in teammates else registry.resolve(target, teammates) or target
         request = (args.get("request") or "").strip()
         if target not in teammates:
             return {"ok": False, "exit_code": 1, "error": f"Unknown teammate. Pick one of: {sorted(teammates)}"}
@@ -1903,7 +1925,7 @@ def handoff_tool(agent: Agent, sink: dict) -> Tool:
         }
 
     roster = "; ".join(
-        f"{n} ({a.role}): " + ", ".join(s for s in active_skills(a) if s in _ADAPTERS and s != "datasift-account")
+        f"{_called(n, a)} ({a.role}): " + ", ".join(s for s in active_skills(a) if s in _ADAPTERS and s != "datasift-account")
         for n, a in sorted(teammates.items()))
     return Tool(
         name="hand_off",
@@ -1913,7 +1935,7 @@ def handoff_tool(agent: Agent, sink: dict) -> Tool:
             "description": (
                 "Give a teammate the job. They answer the operator in this same channel and can take the "
                 "operator's yes there. Use it when the operator wants a teammate to take something, however "
-                "they word it (send Quinn a task, have Quinn build it, get this to Roma), and when the next "
+                "they word it (send <name> a task, have <name> build it, get this to <name>), and when the next "
                 "step is a change only a teammate's skill can make. Pick the teammate whose skills cover the "
                 "job, even if the operator named someone else, and say so. The teammate gets your saved "
                 "results from this conversation with it. For a finding you need for your own answer, use "
@@ -1943,15 +1965,23 @@ _CHANGE = re.compile(r"(?:create|update|delete|ensure|apply|add|remove|rename|mo
 
 def delegate_tool(agent: Agent, sink: list[dict], *, ancestors=()) -> Tool:
     """Collect written branches. Dispatcher commits the whole set with the owner's checkpoint."""
-    roster = {}
+    from . import delegable, jobs
+
+    roster, called, reviewed = {}, {}, {}
     for name, other in load_agents().items():
         if name != agent.name:
-            roster[name] = [s.replace("-", "_") for s in active_skills(other) if s in _ADAPTERS]
+            roster[name] = []
+            for s in active_skills(other):
+                if s in _ADAPTERS and jobs.delegable(other, s, tool_name := _tool_name(other, s)):
+                    roster[name].append(tool_name)
+                    if s in delegable.ENTRIES:
+                        reviewed[tool_name] = delegable.describe(s)
+            if _called(name, other) != name:
+                called[name] = other.label
 
     def run(args: dict) -> dict:
-        from . import jobs
-
         name = str(args.get("teammate") or "").lower().strip()
+        name = name if name in roster else registry.resolve(name) or name
         request = str(args.get("request") or "").strip()
         expected = str(args.get("expected") or "").strip()
         tool = str(args.get("tool") or "analysis")
@@ -1994,10 +2024,12 @@ def delegate_tool(agent: Agent, sink: list[dict], *, ancestors=()) -> Tool:
                 "IDs: give the goal, known context in inputs, and coverage needed in expected. They discover "
                 "the steps and return verified datasets for your calculations. Example: get every address, "
                 "county, ZIP and phase on a named board. Do not assign one job per phase. "
-                "Use a listed tool for real data, e.g. real_estate_comping with inputs {address: ...}, "
-                "datasift_record_lookup with address or uuid, datasift_account with action and args. "
-                "analysis is advice from their brain, never a live pull. No writes, implicit approvals, "
+                "Use a listed tool for real data, with that tool's own inputs, e.g. datasift_account with "
+                "action and args. analysis is advice from their brain, never a live pull: use it whenever the "
+                "operator asks for a teammate's opinion, advice or judgment. No writes, implicit approvals, "
                 "or usage overrides. If missing inputs ask once. Active tools: " + json.dumps(roster)
+                + (f". Names: {json.dumps(called)}" if called else "")
+                + (f". Inputs for reviewed reads: {json.dumps(reviewed)}" if reviewed else "")
             ),
             "input_schema": {
                 "type": "object",

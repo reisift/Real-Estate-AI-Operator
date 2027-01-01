@@ -6,14 +6,17 @@ import hashlib
 import json
 import re
 import time
+import uuid
 from typing import Any
 
 from clients import address_match
 
-from . import batch, config, privacy, quotes, skills, state, usage
+from . import asks, batch, config, intent, privacy, quotes, skills, state, usage
 from .registry import Agent, load_agents
+from .scope import STATE_CODES
 
 from datasift_account import plan_digest, write_plans  # noqa: E402 — skills puts clients/ on sys.path
+from throttle import account_id  # noqa: E402
 
 MAX_BRANCHES = 8
 
@@ -23,6 +26,8 @@ _INLINE = frozenset({
     "hand_off",
     "delegate",
     "update_brain",
+    "propose_lesson",
+    "list_lesson_proposals",
     "brain_search",
     "brain_list",
     "brain_read",
@@ -183,6 +188,7 @@ _OBJECTS = (
     ("status", r"(?:property )?status"), ("option", r"option"), ("field", r"(?:custom )?field"), ("group", r"(?:field )?group"),
     ("folder", r"folder"), ("board", r"(?:siftline )?board"), ("column", r"column|phase"), ("card", r"card"),
     ("sequence", r"sequence|automation"), ("preset", r"preset"), ("price", r"price book|price|rate|tier"),
+    ("lesson", r"lesson"),
 )
 _CALLED = {  # The same word means something narrower in these tools.
     ("siftmap_filter_presets", "preset"): rf"(?:siftmap |map )?(?:{_FILTER})",
@@ -320,8 +326,12 @@ def record_preview(payload: dict, tool_name: str, args: dict, out: str, *, super
         "plans": material["plans"],
         "digest": material["digest"],
         "revision": revision,
+        "account": account_id(),
         "expires_at": time.time() + APPROVAL_TTL_SECONDS,
     }
+    if tool_name == LESSON_TOOL:
+        # The exact proposal this question is about. Only the runtime reads it back.
+        entry.update(labels={}, does=["create"], old="", new="", spelled={}, lesson=dict(args))
 
     def _add(old):
         items = [i for i in (old if isinstance(old, list) else []) if isinstance(i, dict)]
@@ -851,6 +861,9 @@ def _whole_yes(heard: str, plan: list[dict], about: set[int] | None = None, *, c
     for thing in things:
         asked(rf"(?:{thing})")
     rule(rf"(?:to |for )?{_HOW_MANY}")
+    if plan and all(item.get("tool") == LESSON_TOOL for item in plan):
+        rule(r"(?:i |let's )?(?:remember|keep|accept) (?:it|this|that|(?:the |this |that )?lesson)|"
+             r"(?:i )?(?:approve|accept)|approved|accepted", True)
     if "detail" in " ".join(actions):
         for thing in (*things, r"(?:the |those )?(?:details?|records?|properties)"):
             rule(rf"(?:open|pull) (?:up )?(?:{thing})", True)
@@ -1161,6 +1174,12 @@ def _listed(words: list[str]) -> str:
 
 def _yes_or_no(those: set[int], plan: list[dict], others: bool) -> str:
     """One question a plain yes can answer: every change it covers, by what happens to it, and nothing else."""
+    if len(those) == 1 and plan[min(those)].get("tool") == LESSON_TOOL:
+        shown = plan[min(those)]["lesson"]
+        return (f"Lesson for {shown['audience_label']}: {shown['lesson']}\n"
+                f"Why it matters: {shown['why']}\n"
+                f"Evidence: {shown['evidence']}\n"
+                "Save this lesson? Reply yes to save it or no to decline it.")
     if those and all(plan[n].get("tool") == "rehab_price_book" for n in those):
         count = sum(int(plan[n].get("size") or 1) for n in those)
         lines = [str(plan[n].get("price_ask") or "the price change shown above") for n in sorted(those)]
@@ -1218,6 +1237,8 @@ def _question(those: set[int], plan: list[dict], *, choose: bool = False) -> dic
         those = {n for n in those if _is_waiting(plan[n])}
     if not those or not any(_is_waiting(plan[n]) for n in those):
         return None
+    if (choose or len(those) > 1) and any(plan[n].get("tool") == LESSON_TOOL for n in those):
+        return None  # A lesson is asked about on its own.
     if choose:
         text, postable = _which_one(_Unclear([those]), plan)
         if not postable:
@@ -1227,13 +1248,14 @@ def _question(those: set[int], plan: list[dict], *, choose: bool = False) -> dic
     return {"kind": "choose" if choose else "confirm", "ops": [plan[n]["op"] for n in sorted(those)], "text": text}
 
 
-def ask_approval(payload: dict, changes: list | None = None, choose: bool = False) -> dict:
-    """The agent picks what to ask about. We write the question. It means nothing until it's posted and answered."""
+def ask_approval(payload: dict, changes: list | None = None, choose: bool = False, *, lesson: bool = False) -> dict:
+    """The agent picks what to ask about. We write the question. It means nothing until it's posted and answered.
+    Only the runtime asks about a lesson."""
     op_id, turn = str(payload.get("operator_id") or ""), _turn_id(payload)
     items = state.get(_preview_scope(payload))
     plan = _shown_plan(items if isinstance(items, list) else [], op_id)
     waiting = {i["op"]: n for n, i in enumerate(plan) if _is_waiting(i) and i.get("agent", "") in ("", str(payload.get("owner") or ""))
-               and (i.get("shown") or i.get("turn_id") == turn)}
+               and (i.get("shown") or i.get("turn_id") == turn) and (i.get("tool") == LESSON_TOOL) == lesson}
     if not waiting:
         return {"ok": False, "error": "No previewed change of yours is waiting. Preview it first, then ask."}
     if isinstance(changes, str):
@@ -1701,6 +1723,128 @@ def finish_write(payload: dict, tool_name: str, args: dict, out: str, is_error: 
     state.update(_preview_scope(payload), _done)
 
 
+# ── lessons: one proposal, one delivered question, one answer ───────────────────
+
+LESSON_TOOL = "lesson_review"  # Never offered to a model. The runtime settles it when the answer arrives.
+_THAT = r"(?: (?:it|this|that|(?:the |this |that )?(?:lesson|proposal)))?"
+_DECLINE = (rf"(?:no|nope|nah|no thanks|no thank you|declined?|rejected?|denied|deny|refused?|discard|scrap|skip|"
+            rf"(?:don't|dont|do not) (?:save|remember|keep|approve|add|store|learn)|forget(?: about)?){_THAT}")
+_WHOLE_NO = re.compile(rf"(?:(?:please|i) )*{_DECLINE}(?: (?:please|i|{_DECLINE}))*(?: (?:please|thanks|thank you))?")
+
+
+def _previews(payload: dict) -> list[dict]:
+    items = state.get(_preview_scope(payload))
+    return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+
+
+def _mine_waiting(payload: dict) -> list[dict]:
+    op_id = str(payload.get("operator_id") or "")
+    return [i for i in _previews(payload) if i.get("operator_id") == op_id and _is_waiting(i)]
+
+
+def lesson_blocked(payload: dict) -> str:
+    """Why a lesson can't be asked about now. Asking would replace or mix with another change."""
+    if not _turn_id(payload):
+        return "A lesson needs a saved conversation turn."
+    waiting = _mine_waiting(payload)
+    if any(i.get("tool") != LESSON_TOOL for i in waiting):
+        return "Another change is waiting for approval here. Finish or cancel it before reviewing a lesson."
+    if any(i.get("turn_id") == _turn_id(payload) for i in waiting):
+        return "One lesson per reply. This one is already queued for review."
+    return ""
+
+
+def ask_lesson(payload: dict, lesson: dict) -> dict:
+    """Put one exact proposal on the delivered-question approval path."""
+    if why := lesson_blocked(payload):
+        return {"ok": False, "error": why}
+    op = record_preview(payload, LESSON_TOOL, lesson, json.dumps({"ok": True, "commit": False, "result": lesson}))
+    if not op:
+        return {"ok": False, "error": "Only the operator's own conversation can review a lesson."}
+    return ask_approval(payload, [op], lesson=True)
+
+
+def lesson_asked(payload: dict) -> bool:
+    return any(i.get("tool") == LESSON_TOOL and i.get("turn_id") == _turn_id(payload) for i in _mine_waiting(payload))
+
+
+def drop_lesson(payload: dict, reason: str) -> None:
+    """Take this turn's lesson question back. The proposal itself stays pending."""
+    for item in _mine_waiting(payload):
+        if item.get("tool") == LESSON_TOOL and item.get("turn_id") == _turn_id(payload):
+            retire_write(payload, LESSON_TOOL, item["lesson"], "superseded", reason)
+
+
+def _whole_no(heard: str) -> bool:
+    """The entire reply declines. A quote, a question, a doubt or another request in it doesn't count."""
+    text = str(heard or "").strip()
+    if not text or "?" in text or quotes.cited(text) or quotes.marked(text) or quotes.own_words(text) != text:
+        return False
+    from . import registry
+
+    plain = " ".join(re.sub(r"[,.!;:]+", " ", text.replace("’", "'").casefold()).split())
+    plain = re.sub(rf"^@?(?:{registry.pattern()}) ", "", plain)
+    return bool(_WHOLE_NO.fullmatch(plain))
+
+
+def lesson_answer(payload: dict, heard: str) -> tuple[str, dict] | None:
+    """("approve" | "refuse", the exact proposal shown) when this message answers a delivered lesson question."""
+    question = payload.get("answering")
+    if not isinstance(question, dict) or len(question.get("ops") or []) != 1 or payload.get("voice"):
+        return None
+    op_id = str(payload.get("operator_id") or "")
+    if not op_id or question.get("operator_id") != op_id or question.get("agent") != payload.get("owner"):
+        return None
+    if any(payload.get(k) for k in ("internal", "delegated", "handed_off_by", "rerun", "correction",
+                                    "practice_id", "read_only")):
+        return None
+    item = next((i for i in _previews(payload) if i.get("op") == question["ops"][0]), None)
+    if not item or item.get("tool") != LESSON_TOOL or item.get("operator_id") != op_id:
+        return None
+    lesson = dict(item.get("lesson") or {})
+    if _status(item) == "done":
+        # The same turn ran again after it was settled. Report what happened; nothing else is decided.
+        return (item.get("decision") or "", lesson) if item.get("task_id") == str(payload.get("task_id") or "") else None
+    if not _is_waiting(item) or item.get("turn_id") == _turn_id(payload):
+        return None
+    if not all(_had_seen(m, item) and _had_seen(m, question) for m in _messages(payload)):
+        return None
+    if _moved_on(question, _messages(payload), state.get(_room_posts(payload.get("channel_id"), payload.get("thread")))):
+        return None
+    if batch.answered(heard, payload):
+        return None
+    if _whole_no(heard):
+        return "refuse", lesson
+    if check_write_approval(payload, heard, LESSON_TOOL, {**lesson, "commit": True}):
+        return None
+    return "approve", lesson
+
+
+def settle_lesson(payload: dict, lesson: dict, decision: str, decide) -> dict:
+    """Run the decision once for this question. `decide` is itself atomic and safe to repeat."""
+    claim = reserve_write(payload, LESSON_TOOL, lesson)
+    if claim["status"] == "done":
+        return json.loads(claim["out"])
+    if claim["status"] != "reserved":
+        return {"ok": False, "error": "That lesson question is no longer open."}
+    try:
+        out = decide()
+    except Exception:
+        finish_write(payload, LESSON_TOOL, lesson, "", True, status="previewed")
+        raise
+
+    def _mark(old):
+        items = list(old) if isinstance(old, list) else []
+        for item in items:
+            if isinstance(item, dict) and item.get("op") == claim["op"]:
+                item["decision"] = decision
+        return items, None
+
+    state.update(_preview_scope(payload), _mark)
+    finish_write(payload, LESSON_TOOL, lesson, json.dumps(out), not out.get("ok"))
+    return out
+
+
 def is_background_tool(tool: skills.Tool | None, args: dict | None = None) -> bool:
     """True when this tool should not block chat/voice."""
     if tool is None:
@@ -1727,9 +1871,53 @@ def _args_key(agent_name: str, tool_name: str, args: dict) -> str:
     return hashlib.sha1(raw.encode()).hexdigest()[:20]
 
 
-def scoped_args(tool: skills.Tool, args: dict, *, delegated: bool) -> dict:
+from . import delegable as delegable_reads, lookups  # noqa: E402
+
+_REVIEWED = {
+    "doors_to_deal", "lead_management_kpi_qa", "lm_hygiene_audit", "acq_hygiene_audit",
+    "datasift_record_lookup", "kpi_engine",
+    "market_weather", "property_counts", "value_band", "buy_box", "leads_overlay",
+    "unique_buyers", "demand_score", "farm_rank", "closed_deal_overlay",
+}
+# Shipped account-setup skills. Delegated, they only read or preview, with commit forced off.
+_PREVIEWS = {
+    "records_filter_presets", "siftmap_filter_presets", "account_tags", "account_lists",
+    "task_presets", "siftline", "custom_fields", "account_statuses", "sequences",
+}
+DELEGATED_NO_SPEND = {"refused": True, "cap": 0, "reason": "delegated work can't approve paid property usage"}
+DELEGATED_READ_ONLY = "delegated work only reads and reports"
+
+
+def _built_in(tool_name: str, skill: str) -> bool:
+    """A shipped skill with its own rule below. Another skill reusing the tool's name doesn't inherit it."""
+    known = tool_name in _REVIEWED | _PREVIEWS | set(_ESTIMATES) | set(_DIRECT) | {"datasift_account"}
+    return known and (not skill or skill == tool_name.replace("_", "-"))
+
+
+def needs_entry(tool: skills.Tool) -> bool:
+    """True for a skill that can only be delegated through a reviewed entry in app/delegable.py."""
+    return not _built_in(tool.name, tool.skill)
+
+
+def delegable(agent: Agent, skill: str, tool_name: str) -> bool:
+    return _built_in(tool_name, skill) or delegable_reads.entry(skill, agent.skills_dir) is not None
+
+
+def skill_of(tool_name: str) -> str:
+    """The skill behind a tool name, even when a custom adapter names its tool differently."""
+    guess = tool_name.replace("_", "-")
+    if guess in skills._ADAPTERS or tool_name in ("", "analysis", "read_objective"):
+        return guess
+    return skills.skill_for_tool(tool_name) or guess
+
+
+def scoped_args(tool: skills.Tool, args: dict, *, delegated: bool, agent: Agent | None = None) -> dict:
     """Enforce at both dispatch and execution. A model cannot grant its own approval."""
     args = dict(args)
+    if delegated and needs_entry(tool):
+        if any(args.get(k) for k in ("commit", "confirm", "commit_map")):
+            raise ValueError("That needs the operator's direct approval; no action taken.")
+        return delegable_reads.inputs(tool.skill, args, agent.skills_dir if agent is not None else None)
     if tool.name == "datasift_account" and (args.get("commit") or args.get("confirm")):
         raise ValueError("Shared account access can read and preview only. No CRM change was sent.")
     if not delegated:
@@ -1752,12 +1940,7 @@ def scoped_args(tool: skills.Tool, args: dict, *, delegated: bool) -> dict:
     elif preview_write_tool(tool):
         args["commit"] = False
         args.pop("confirm", None)
-    elif tool.name not in {
-        "doors_to_deal", "lead_management_kpi_qa", "lm_hygiene_audit", "acq_hygiene_audit",
-        "datasift_record_lookup", "kpi_engine",
-        "market_weather", "property_counts", "value_band", "buy_box", "leads_overlay",
-        "unique_buyers", "demand_score", "farm_rank", "closed_deal_overlay",
-    }:
+    elif tool.name not in _REVIEWED:
         raise ValueError("No delegated read policy for this tool.")
     elif tool.name in {"unique_buyers", "demand_score", "farm_rank", "closed_deal_overlay"}:
         args["spend_usage"] = False
@@ -1785,20 +1968,49 @@ _DIRECT = {
         r"|\banalyze (?:the )?(?:market|county)\b|\bwhere (?:should|do) we market\b"
     ),
 }
+# Opening paid property detail through the account skill.
+DETAIL_ASK = re.compile(
+    r"\b(?:open|show|pull)\b.{0,90}\b(?:details?|price history|those|them)\b"
+    r"|\b(?:read|get)\b.{0,60}\b(?:details?|price history)\b"
+    r"|\bprice history\b"
+    r"|\bopen (?:up )?(?:all|every|those|them|\d+)\b"
+    r"|\bread those\b"
+    r"|\b(?:allowed to|should be able to) read\b",
+    re.I,
+)
+# The other skills that can open paid detail. Their own request is enough, unless a rule says to ask first.
+_PAID_READS = {
+    "farm_rank": re.compile(r"\bfarm rank\w*|\brank (?:the |our |my )?farm\b"),
+    "unique_buyers": re.compile(r"\bunique (?:buyers?|investors?)\b"),
+    "demand_score": re.compile(r"\bdemand scores?\b"),
+    "closed_deal_overlay": re.compile(r"\bclosed[- ]deals?\b|\boverlay.{0,20}(?:deals?|closings?)\b"),
+}
+_WORK = {**_DIRECT, **_ESTIMATES, **_PAID_READS}
 _NO_WRITE = re.compile(
     r"\b(?:don't|dont|do not|no|without|never|skip)\b[^.!?;]{0,30}\b(?:post|tag|upload|pdf|board|record|writ\w*|save)\b"
     r"|\b(?:preview|dry run|just show|only show|show me first)\b"
 )
-_NO_SPEND = re.compile(
-    r"\b(?:don't|dont|do not|no|without|never|avoid)\b[^.!?;]{0,40}\b(?:spend\w*|usage|credits?|paid|charg\w*)\b"
-    r"|\bfree (?:records?|opens?|reads?) only\b"
+
+
+_POST_REPORT = re.compile(
+    r"\b(?:post|put|write|save) (?:it |that |the |this |a |my |your |comps? |rehab |"
+    r"report |summary |estimate |results? |on |to |record |message )*(?:board|note)\b"
 )
-
-
+_USE_USAGE = re.compile(
+    r"\b(?:i (?:approve|authorize)|use|spend) (?:the |my |our )?(?:property usage|siftmap usage|credits)\b"
+)
+_PERMITS = (_POST_REPORT, _USE_USAGE)
 _STOP_AFTER_ADDRESS = re.compile(
     r"\b(?:but|without|and|or|please|pls|for|with|using|then|also|today|now|asap|thanks?|"
     r"don t|dont|do not|no|never|skip|quick|full|mode|arv|buyers?)\b"
 )
+
+# The next thing they said, not more of the address, unless it could still be telling us where.
+_NEXT_AFTER_ADDRESS = re.compile(
+    r"\b(?:use|ask|send|let|before|after|once|when|until|if|it|its|i|you|get|check|make|give|only|as|my|wait|hold|nothing|this|that|go|first|pending|keep|leave|show|stay|run|must|has|needs|nobody|just|chat|internal)\b")
+_MAYBE_WHERE = re.compile(
+    r"\d|\b(?:in|near|around)\b(?! (?:datasift|crm|chat|here|discord|slack|th(?:e|is) (?:record|crm|board|account|chat|channel|thread|room)|an? |my |your |it\b))|\b(?:"
+    + "|".join(re.escape(name) for name in STATE_CODES) + r")\b")
 
 
 def _address_matches_operator(operator_text: str, tool_address: str) -> bool:
@@ -1815,31 +2027,143 @@ def _address_matches_operator(operator_text: str, tool_address: str) -> bool:
     stop = _STOP_AFTER_ADDRESS.search(tail)
     if stop:
         tail = tail[:stop.start()].strip()
+    after = _NEXT_AFTER_ADDRESS.search(tail)
+    if after and not _MAYBE_WHERE.search(text[hit.end():].strip()[after.start():]):
+        tail = tail[:after.start()].strip()
     said = f"{street}, {tail}" if tail else street
     return address_match.compare(said, raw_addr) == "match"
 
 
-def direct_grants(payload: dict, args: dict, tool_name: str) -> list[str]:
-    """Underwrite and buyer finder: the operator asking for it in their own words is the approval.
+def _place_words(text: str) -> set[str]:
+    text = str(text or "")
+    words, _ = address_match.locality(text)
+    unit = address_match.unit_of(text)
+    return (words | set(re.findall(r"\b\d{5}\b", text)) | ({f"unit {unit}"} if unit else set())) - {"county"}
 
-    Underwrite gets usage and the record write (note, tags, PDF) unless they hold one back.
-    The buyer finder gets paid opens. A teammate's request or a rerun grants nothing.
+
+def stray_place(text: str, args: dict, tool_name: str) -> str:
+    """The place this would run on, when only a quote or something they turned down named it. One from the conversation
+    is fine."""
+    pattern = _DIRECT.get(tool_name) or _ESTIMATES[tool_name]
+    elsewhere = _place_words(asks.aside(text, pattern, _PERMITS))
+    if not elsewhere:
+        return ""
+    own = _place_words("\n".join(asks.subjects(text, pattern, _PERMITS)))
+    named = False
+    for field in ("address", "zip", "county", "city", "neighborhood", "state"):
+        place = _place_words(args.get(field) or "")
+        if field == "state" and named:
+            continue  # They named the county or address. Its state can come from what they quoted.
+        if place & elsewhere - own:
+            return str(args[field]).strip()
+        named = named or bool(place and place <= own)
+    return ""
+
+
+_AGAIN = {
+    "underwrite": "Go ahead and underwrite {address} with credits, and post it",
+    "market_analysis": "Go ahead and run the market analysis for {county} {state} with credits",
+    "siftmap_buyer_finder": "Go ahead and find buyers for {place} with credits",
+    "real_estate_comping": "Go ahead and run comps for {address}",
+    "rehab_estimator": "Go ahead and run rehab for {address}",
+}
+
+
+def _their_words(payload: dict) -> list[str]:
+    """What the operator typed about this work. A teammate's note or a model's instructions never count."""
+    # Every queued job runs as internal. One that isn't delegated was saved with the operator's own message (branch).
+    theirs = not any(payload.get(k) for k in ("delegated", "handed_off_by")) and (not payload.get("internal") or bool(payload.get("tool")))
+    said = [payload.get("original") if theirs and payload.get("correction") else "", payload.get("text") if theirs else "",
+            payload.get("asked"), *(payload.get("additions") or [])]
+    return [str(part) for part in said if part]
+
+
+def held_back(payload: dict, args: dict | None = None, tool_name: str = "") -> list[str]:
+    """The one decision about an "ask me first" rule: which of start, spend and post still wait for the operator on this
+    job. Everything that queues, runs, spends or posts asks here, so a yes covers the job it was given for and no other.
+    Without a tool it's the whole turn: what no job in it has a yes for."""
+    standing, held = set(payload.get("standing") or []), set(payload.get("held") or [])
+    if not standing | held:
+        return []
+    args = args if isinstance(args, dict) else {}
+    works = _WORK
+    if tool_name == "datasift_account" and args.get("action") == "map-detail":
+        works, tool_name = {**_WORK, "map-detail": DETAIL_ASK}, "map-detail"
+
+    def given(words: str) -> set[str]:
+        if tool_name:
+            return asks.permits(words, tool_name, works, args)
+        everything = {**_WORK, "map-detail": DETAIL_ASK}
+        return set().union(asks.permits(words, "", _WORK), *(asks.permits(words, name, everything) for name in everything))
+
+    left = (standing - given("\n".join(_their_words(payload)))) | (held - given(str(payload.get("since") or "")))
+    return [name for name in asks.NAMES if name in left]
+
+
+def on_hold(payload: dict, args: dict, tool_name: str) -> str:
+    """Why this waits for the operator, or "". Asking us to check with them first isn't a yes, whoever is holding the work."""
+    if not payload.get("operator_id"):
+        return ""
+    # A free estimate can run on any account. Its post and its paid opens can't.
+    if usage.moved(payload) and (tool_name in _DIRECT or payload.get("approvals") or approvals(payload, args, tool_name)):
+        return (f"Nothing ran: {usage.MOVED}, so their yes was for the other one. Say so and ask one question: run it on the "
+                f"account that's connected now? Their yes has to name the request, like \"{_again(args, tool_name)}\"")
+    waiting = set(held_back(payload, args, tool_name)).union(
+        *(asks.awaiting(part, str(args.get("address") or "")) for part in _their_words(payload)))
+    if not waiting & ({"start", "spend"} if tool_name in _DIRECT else {"start"}):
+        return ""
+    again, address = _again(args, tool_name), str(args.get("address") or "")
+    if tool_name == "underwrite" and any(
+            asks.posting(part, address) == "no" and "post" not in asks.awaiting(part, address) | asks.permits(part, tool_name, _WORK, args)
+            for part in _their_words(payload)):
+        again = again.replace("and post it", "but don't post it")  # They already said it stays here.
+    what = "before this starts" if "start" in waiting else "before any property usage is spent"
+    return (f"They want a go-ahead {what}: theirs, or from whoever they said has to approve it. Nothing ran. "
+            "Say what it would do and ask one question: go ahead? "
+            f"Their yes has to name the request, like \"{again}\"")
+
+
+def _again(args: dict, tool_name: str) -> str:
+    place = next((str(args[k]) for k in ("address", "zip", "neighborhood", "city", "county") if args.get(k)), "that place")
+    words = _AGAIN[tool_name].format(address=place, place=place, county=args.get("county") or place, state=args.get("state") or "")
+    return " ".join(words.split())
+
+
+def direct_grants(payload: dict, args: dict, tool_name: str) -> list[str]:
+    """Underwrite, buyer finder and market analysis: the operator asking for it in their own words is the approval.
+
+    Underwrite gets usage and the record write (note, tags, PDF) unless they hold one back or it isn't clear.
+    The other two get paid opens. A teammate's request, a rerun, something they said not to do, or a request or place
+    that is only in a quote grants nothing. app/asks.py does the reading.
     """
     pattern = _DIRECT.get(tool_name)
     if pattern is None or not payload.get("operator_id") or any(payload.get(k) for k in (
         "internal", "delegated", "handed_off_by", "rerun", "correction", "practice_id",
     )):
         return []
-    text = " ".join(str(payload.get("text") or "").replace("’", "'").casefold().split())
-    if not pattern.search(text) or re.search(r"\b(?:how (?:do|does|would|could)|what happens|explain|(?<!where )should we)\b", text):
+    said = str(payload.get("text") or "")
+    hedged = " ".join(quotes.doubts(said).replace("’", "'").casefold().split())
+    if (not asks.wants(said, pattern) or "start" in asks.awaiting(said, str(args.get("address") or "")) or stray_place(said, args, tool_name)
+            or re.search(r"\b(?:how (?:do|does|would|could)|what happens|explain|(?<!where )should (?:we|i))\b", hedged)):
         return []
-    grants = [] if _NO_SPEND.search(text) else ["commit_map"]
+    if intent.about(said) or not intent.orders(said, pattern):
+        return []
+    noun = {"market_analysis": r"market\s+(?:analysis|research)",
+            "underwrite": r"underwrit\w*|offer package|quick screen",
+            "siftmap_buyer_finder": r"buyers?"}.get(tool_name, "")
+    if noun and intent.declined(said, noun):
+        return []
+    grants = [] if asks.spending(said) else ["commit_map"]
+    if intent.place_mismatch(said, args):
+        grants = [g for g in grants if g != "commit_map"]
     if tool_name == "underwrite":
-        if not _address_matches_operator(text, str(args.get("address") or "")):
+        address = str(args.get("address") or "")
+        own = asks.subjects(said, pattern, _PERMITS)
+        if not all(any(_address_matches_operator(part, address) for part in parts) for parts in (own, ["\n".join(own)])):
             return []
         if "commit_map" not in grants:
             return []
-        if not _NO_WRITE.search(text):
+        if not asks.posting(said, address):
             grants.append("post")
     return grants
 
@@ -1868,28 +2192,27 @@ def approvals(payload: dict, args: dict, tool_name: str) -> list[str]:
         "internal", "delegated", "handed_off_by", "rerun", "correction", "practice_id",
     )):
         return []
-    text = " ".join(str(payload.get("text") or "").replace("’", "'").casefold().split())
-    if re.search(r"\b(?:no|not|never|don't|dont|without|should|would|if|unless|avoid|except|maybe|might|"
-                 r"preview|example|explain|how to|how do|how can|what happens|what does|could we)\b", text):
+    said = str(payload.get("text") or "")
+    if re.search(r"\b(?:should|would|if|maybe|might|preview|example|explain|how to|how do|how can|what happens|"
+                 r"what does|could we|unless|except)\b", " ".join(quotes.doubts(said).casefold().split())):
         return []
     # Don't infer which report to publish or expand a partial address to a different city.
-    named = [name for name, pattern in _ESTIMATES.items() if pattern.search(text)]
+    named = [name for name, pattern in _ESTIMATES.items() if asks.wants(said, pattern)]
     address = " ".join(re.findall(r"\w+", str(args.get("address") or "").casefold()))
-    request = " ".join(re.findall(r"\w+", text))
-    if (named != [tool_name] or not re.match(r"\d+\w* \w", address)
-            or f" {address} " not in f" {request} "):
+    requests = [" ".join(re.findall(r"\w+", part.casefold())) for part in asks.subjects(said, _ESTIMATES[tool_name], _PERMITS)]
+    if (named != [tool_name] or "start" in asks.awaiting(said, str(args.get("address") or "")) or not re.match(r"\d+\w* \w", address)
+            or not any(f" {address} " in f" {request} " for request in requests)):
         return []
     grants = []
-    if re.search(r"\b(?:post|put|write|save) (?:it |that |the |this |a |my |your |comps? |rehab |"
-                 r"report |summary |estimate |results? |on |to |record |message )*(?:board|note)\b", text):
+    if asks.covers(said, _POST_REPORT, tool_name, _WORK, args) and not asks.posting(said, str(args.get("address") or "")):
         grants.append("post_note")
-    if re.search(r"\b(?:i (?:approve|authorize)|use|spend) (?:the |my |our )?(?:property usage|siftmap usage|credits)\b", text):
+    if asks.covers(said, _USE_USAGE, tool_name, _WORK, args) and not asks.spending(said):
         grants.append("commit_map")
     return grants
 
 
 def branch(agent: Agent, tool: skills.Tool, args: dict, ask: str, *, delegated=False, expected="", operator=None) -> dict:
-    inputs = scoped_args(tool, args, delegated=delegated)
+    inputs = scoped_args(tool, args, delegated=delegated, agent=agent)
     grants = []
     if tool.name in _ESTIMATES and not delegated:
         grants = approvals(operator or {}, inputs, tool.name)
@@ -1906,6 +2229,7 @@ def branch(agent: Agent, tool: skills.Tool, args: dict, ask: str, *, delegated=F
         target_agent=agent.name, task_type="skill_job", retry_key=_args_key(agent.name, tool.name, inputs),
         payload=usage.stamp(dict(tool=tool.name, skill=tool.skill, args=inputs, text=ask, expected=expected,
                                  safe_retry=safe, delegated=delegated, approvals=grants,
+                                 **{k: operator[k] for k in ("asked", "additions") if (operator or {}).get(k)},
                                  skill_revision=skills.revision(agent, tool.skill) if tool.skill else "")),
     )
 
@@ -2027,10 +2351,84 @@ def _summarize(
     return f"I got {label} back but couldn't summarize it.", usage
 
 
+def _run_entry(agent: Agent, tool: skills.Tool, args: dict, attachments: list[dict]) -> tuple[str, bool]:
+    reviewed = skills.Tool(tool.name, tool.skill, {}, lambda given: delegable_reads.run(agent, tool.skill, given))
+    with usage.scope({"usage": DELEGATED_NO_SPEND}), usage.Account.read_only(DELEGATED_READ_ONLY):
+        return skills.run_tool(reviewed, args, attachments, private=True)
+
+
+_GRANTS = ("commit", "confirm", "commit_map", "commit_note", "post_note", "post", "spend_usage", "approvals",
+           "detail_opens_per_pull")
+
+
+def scoped_refusal(scope: dict, tool_name: str, skill: str = "", args: dict | None = None) -> str:
+    """Why a request narrowed by "don't query <one thing>" can't run this call, or "". Only free reads of what
+    they did name get through."""
+    if not scope:
+        return ""
+    args = args if isinstance(args, dict) else {}
+    if lookups.allows(tool_name, skill, args):
+        return ""
+    if tool_name == "delegate":
+        inner = str(args.get("tool") or "analysis")
+        return scoped_refusal(scope, inner, skill_of(inner), args.get("inputs"))
+    if any(args.get(k) for k in _GRANTS):
+        return lookups.SCOPED
+    if tool_name == "datasift_account":
+        action = str(args.get("action") or "").strip()
+        if action not in _READS:
+            return lookups.SCOPED
+        if action == "help":
+            return ""
+        names, given = [action, _OUTCOME.get(action, "")], args.get("args")
+    elif tool_name == "read_dataset":
+        source = str(args.get("source") or "")
+        names, given = [source, _OUTCOME.get(source, "")], args.get("args")
+    elif skill and tool_name != "underwrite" and (
+            _built_in(tool_name, skill) and tool_name not in _PREVIEWS or delegable_reads.entry(skill) is not None):
+        names, given = [tool_name, skill, _OUTCOME.get(tool_name, "")], args
+    else:
+        return lookups.SCOPED
+    given = given if isinstance(given, dict) else {"args": given}
+    return "" if lookups.permits(scope, names, given) else lookups.SCOPED
+
+
+def late_limit(payload: dict) -> str:
+    """A limit or hold the operator added after this job started: "off", "hold", "scoped" or ""."""
+    task_id = payload.get("task_id")
+    if not task_id or not payload.get("conversation_id"):
+        return ""
+    from . import bus
+
+    try:
+        uuid.UUID(str(task_id))
+    except ValueError:
+        return ""
+    with bus.transaction() as tx:
+        row, depth = tx.task(task_id, lock=False), 0
+        state = ""
+        while row and depth < 20:
+            data = row["payload"]
+            if data.get(lookups.FIELD) or lookups.expired(data):
+                return "off"
+            if lookups.holding(data):
+                state = "hold"
+            elif depth == 0 and data.get(lookups.SCOPE) and not payload.get(lookups.SCOPE) and payload.get("tool"):
+                state = "scoped"  # Narrowed after it started. It starts over under the narrower scope.
+            row = tx.task(row["parent_task_id"], lock=False) if row.get("parent_task_id") else None
+            depth += 1
+    return state
+
+
 def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
     """A result is evidence, never an announcement or an instruction."""
     tool_name = str(payload.get("tool") or "")
     skill = str(payload.get("skill") or "")
+    if lookups.off(payload):
+        return {"ok": False, "source": tool_name, "error": lookups.REFUSED}
+    scope = lookups.scope(payload)
+    if scope and (why := scoped_refusal(scope, tool_name, skill, payload.get("args"))):
+        return {"ok": False, "source": tool_name, "error": why}
     tools = {t.name: t for t in skills.tools_for(agent)}
     tool = tools.get(tool_name)
     if tool is None or skill != tool.skill:
@@ -2043,29 +2441,42 @@ def run_skill_job(agent: Agent, payload: dict) -> dict[str, Any]:
             "to run it on the current version.")}
     if payload.get("read_only") and tool.name != "datasift_account":
         return {"ok": False, "error": "Private investigations can only use unmetered account reads."}
-    delegated = bool(payload.get("delegated") or payload.get("read_only"))
+    # A narrowed request runs every read the way delegated work runs: no writes and nothing to spend.
+    delegated = bool(payload.get("delegated") or payload.get("read_only") or scope)
     try:
-        args = scoped_args(tool, payload.get("args") or {}, delegated=delegated)
+        args = scoped_args(tool, payload.get("args") or {}, delegated=delegated, agent=agent)
     except ValueError as exc:
         return {"ok": False, "source": tool_name, "error": str(exc)}
+    if tool_name in _DIRECT or tool_name in _ESTIMATES:
+        if held := on_hold({**payload, "delegated": delegated}, args, tool_name):
+            return {"ok": False, "source": tool_name, "error": held}
+    # The rules saved with the job count here too, whatever the request text it was queued with says.
+    text = "\n".join(part for part in (asks.reminder(held_back({**payload, "delegated": delegated}, args, tool_name)), payload.get("text")) if part)
     if tool_name in _ESTIMATES:
         # Recheck the saved direct request against the actual job inputs. A delegated
         # instruction, an earlier grant or a changed tool/address cannot authorize a post.
-        request = {"operator_id": payload.get("operator_id"), "text": payload.get("text"), "delegated": delegated}
+        request = {"operator_id": payload.get("operator_id"), "text": text, "delegated": delegated}
         grants = set(payload.get("approvals") or []) & set(approvals(request, args, tool_name))
         if "post_note" not in grants:
             args.update(post_note=False, commit_note=False)
         if args.get("commit_map") and "commit_map" not in grants:
             return {"ok": False, "source": tool_name, "error": "No direct property usage approval for this address."}
     if tool_name in _DIRECT:
-        request = {"operator_id": payload.get("operator_id"), "text": payload.get("text"), "delegated": delegated}
+        request = {"operator_id": payload.get("operator_id"), "text": text, "delegated": delegated}
         grants = set(payload.get("approvals") or []) & set(direct_grants(request, args, tool_name))
         args = apply_direct(tool_name, args, grants)
         if tool_name == "underwrite" and "commit_map" not in grants:
             return {"ok": False, "source": tool_name, "error": "Underwrite runs only on the operator's own request naming the address."}
     label = outcome_label(tool, args)
     attachments: list[dict] = []
-    out, is_error = skills.run_tool(tool, args, attachments, private=delegated)
+    if late := late_limit(payload):
+        if late in ("hold", "scoped"):
+            return {"ok": False, "source": tool_name, "error": lookups.REFUSED, "held_back": True}
+        return {"ok": False, "source": tool_name, "error": lookups.REFUSED}
+    if delegated and needs_entry(tool):
+        out, is_error = _run_entry(agent, tool, args, attachments)
+    else:
+        out, is_error = skills.run_tool(tool, args, attachments, private=delegated)
     try:
         facts = json.loads(out)
     except ValueError:  # A long result may have been clipped to the prompt budget.

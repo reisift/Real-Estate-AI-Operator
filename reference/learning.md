@@ -14,11 +14,11 @@ Five stores stay separate.
 
 ## Review path
 
-An inferred lesson is proposed, then approved or refused. `update_brain` does not publish a model conclusion. An immediate operator fact is saved only when the runtime independently establishes an authorized explicit instruction and the exact content. Until that hook exists, `update_brain` declines and the lesson stays unwritten.
+An inferred lesson is proposed, then approved or refused. `update_brain` does not publish a model conclusion. An immediate operator fact is saved only when the runtime independently establishes an authorized explicit instruction and the exact content. In chat, `app/lesson_chat.py` builds that instruction from the sender's own message. Without it, `update_brain` declines and the lesson stays unwritten.
 
 A lesson cannot grant a skill, raise spending or change a playbook. Seller details and individual property facts stay on the record. Keep them out of the lesson, the reason and the evidence.
 
-The designated reviewer comes from the employee's current identity file. Listing, tool responses and decisions re-read that file and confirm the folder still holds the proposal's original stable id. A previous reviewer loses access when the reviewer is reassigned. A replaced identity cannot list, approve or refuse the previous employee's proposals. A model-supplied name or a CLI `--reviewer` flag is not authority. A missing or unrelated reviewer sees nothing, including on a rejected retry. Duplicate stable ids close private reads, prompt rendering, proposals and decisions. A display rename keeps the same id. Chat tools stay unwired until the integration owner has the real actor and the delivered question.
+The designated reviewer comes from the employee's current identity file. Listing, tool responses and decisions re-read that file and confirm the folder still holds the proposal's original stable id. A previous reviewer loses access when the reviewer is reassigned. A replaced identity cannot list, approve or refuse the previous employee's proposals. A model-supplied name or a CLI `--reviewer` flag is not authority. A missing or unrelated reviewer sees nothing, including on a rejected retry. Duplicate stable ids close private reads, prompt rendering, proposals and decisions. A display rename keeps the same id. In chat, `LEARNING_REVIEWERS` maps the authenticated sender to a reviewer name.
 
 Phone numbers and email addresses stay out of lessons, reasons, evidence and direct Brain facts. Shared privacy checks reject them.
 
@@ -34,6 +34,6 @@ Unverified claims stay in a separate store. Verified outcome collection stays di
 
 ## Local review command
 
-`scripts/review_lesson.py` works against durable `DATABASE_URL` storage. Memory mode keeps the queue in the running process, so a separate CLI cannot see it and exits with an explanation. A restart clears an in-memory queue. Postgres storage survives a restart. Set `LEARNING_ACTOR` to decide. Discord approval stays with the main runtime owner.
+`scripts/review_lesson.py` works against durable `DATABASE_URL` storage. Memory mode keeps the queue in the running process, so a separate CLI cannot see it and exits with an explanation. A restart clears an in-memory queue. Postgres storage survives a restart. Set `LEARNING_ACTOR` to decide. Chat never reads `LEARNING_ACTOR`.
 
-Chat wiring for `propose_lesson` is listed in `reference/learning-integration.md`.
+How chat proposes and decides lessons is in `reference/learning-integration.md`.

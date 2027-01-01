@@ -373,6 +373,7 @@ def propose(
     reviewer: str = "",
     outcome_ids: list[str] | None = None,
     company: str | None = None,
+    source: str = "",
 ) -> dict[str, Any]:
     """Queue one exact lesson for review. Approved knowledge stays unchanged."""
     lesson, why, evidence = _bounded(lesson, MAX_TEXT), _bounded(why, MAX_WHY), _bounded(evidence, MAX_EVIDENCE)
@@ -419,6 +420,8 @@ def propose(
     }
     # A model-supplied reviewer name is ignored. The identity file owns the reviewer.
     proposal["fingerprint"] = fingerprint(proposal)
+    if source:
+        proposal["source"] = source  # The connection whose evidence it was drawn from.
 
     def insert(old: Any) -> tuple[Any, Any]:
         inbox = _as_dict(old)
@@ -473,6 +476,8 @@ def decide(
     lesson: str | None = None,
     company: str | None = None,
     actor: str | None = None,
+    sender: str = "",
+    expected: str = "",
 ) -> dict[str, Any]:
     """Approve or refuse one proposal. Approval copies only the stored lesson text."""
     decision = (decision or "").strip().lower()
@@ -502,6 +507,8 @@ def decide(
             return _denied("Only the designated reviewer can decide this lesson.")
         if proposal.get("status") != "pending":
             return _denied("That proposal is already decided.")
+        if expected and (proposal.get("fingerprint") != expected or fingerprint(proposal) != expected):
+            return _denied("This proposal changed after it was shown.")
         if lesson is not None:
             supplied = _exact(lesson)
             if supplied != proposal.get("lesson"):
@@ -512,6 +519,7 @@ def decide(
             "status": "approved" if decision == "approve" else "refused",
             "decided_at": _now(),
             "decided_by": reviewer.strip(),
+            **({"decided_sender": sender} if sender else {}),
         }
         inbox[proposal["id"]] = decided
         tx.put(inbox_key, inbox)
@@ -629,7 +637,7 @@ def prompt_for(agent: Agent) -> str:
     return "\n\n".join(body)
 
 
-def tools(agent: Agent):
+def tools(agent: Agent, actor: str | None = None):
     """Chat tools for proposing a lesson. Wire these in the runner; do not apply them here.
 
     Listing is limited to this agent's proposals. These tools cannot approve or refuse.
@@ -652,8 +660,8 @@ def tools(agent: Agent):
     def list_pending(args: dict) -> dict:
         if not identity_ready(agent):
             return {"ok": False, "proposals": [], "error": "Duplicate agent identity. Lessons stay closed until ids are unique."}
-        actor = os.environ.get("LEARNING_ACTOR", "").strip()
-        if not _same_reviewer(actor, reviewer_for(agent)):
+        who = os.environ.get("LEARNING_ACTOR", "").strip() if actor is None else actor.strip()
+        if not _same_reviewer(who, reviewer_for(agent)):
             return {"ok": False, "proposals": [], "error": "Only the designated reviewer can list pending lessons."}
         rows = pending(agent=agent)
         return {"ok": True, "proposals": rows, "note": "Pending lessons are not company knowledge."}
@@ -698,6 +706,41 @@ def tools(agent: Agent):
             run=list_pending,
         ),
     ]
+
+
+REVIEWERS_ENV = "LEARNING_REVIEWERS"
+COMPANY_REVIEWER = "Operator"
+
+
+def chat_roles(sender: str) -> list[str]:
+    """Reviewer names the deployment gave this authenticated chat user. `LEARNING_REVIEWERS` holds
+    `<user id>=<reviewer>` pairs separated by semicolons. Unset or malformed authorizes nobody.
+    LEARNING_ACTOR belongs to the local command and is never read here."""
+    sender = str(sender or "").strip()
+    pairs = [part.strip() for part in os.environ.get(REVIEWERS_ENV, "").split(";") if part.strip()]
+    roles: list[str] = []
+    for pair in pairs:
+        user, sep, role = (piece.strip() for piece in pair.partition("="))
+        if not sep or not user or not role:
+            return []
+        if sender and user == sender:
+            roles.append(role)
+    return roles
+
+
+def chat_reviewer(agent: Agent, sender: str) -> str:
+    """This employee's designated reviewer when the sender holds that role, else ""."""
+    designated = reviewer_for(agent)
+    return designated if any(_same_reviewer(role, designated) for role in chat_roles(sender)) else ""
+
+
+def chat_operator(agent: Agent, sender: str) -> bool:
+    """Whether this sender may save a company fact directly: the company operator or this employee's reviewer."""
+    return bool(chat_reviewer(agent, sender)) or any(_same_reviewer(r, COMPANY_REVIEWER) for r in chat_roles(sender))
+
+
+def proposal(proposal_id: str, company: str | None = None) -> dict[str, Any]:
+    return dict(_inbox(company).get(str(proposal_id)) or {})
 
 
 def template_has_customer_knowledge(template_dir: Path | None = None) -> list[str]:

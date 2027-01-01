@@ -11,7 +11,7 @@ import re
 
 import httpx
 
-from . import config
+from . import registry
 from .channels import Room
 from .speech import for_mouth
 
@@ -82,15 +82,21 @@ def _words(text: str) -> list[str]:
     text = re.sub(r"\ball right\b", "alright", text)
     text = re.sub(r"\bim\b", "i'm", text)
     text = re.sub(r"\b(?:vocie|vioce|voise|voic|voce)\b", "voice", text)
-    text = re.sub(r"\b(?:all(?: five| 5)? of you|the (?:whole |entire )?team|you guys)\b", "everyone", text)
+    text = re.sub(r"\b(?:all(?: (?:\w+ )?)?of you|the (?:whole |entire )?team|you guys)\b", "everyone", text)
     text = re.sub(r"\b(?:can|could) we(?: please)?\b", "let's", text)
     text = re.sub(r"\b(?:can|could) i get you to\b", "please", text)
     return re.findall(r"\w+(?:['-]\w+)*", text)
 
 
+def _named_words(text: str) -> tuple[list[str], set[str]]:
+    """The words with each agent's name folded into its id, and every id on the team."""
+    known = registry.team()
+    return registry.fold(_words(text), lambda n: re.findall(r"\w+(?:['-]\w+)*", n), known), set(known.values())
+
+
 def _command_body(text: str) -> str:
-    words = _words(text)
-    addresses = {"and", *config.DISCORD_AGENTS} | _GROUP
+    words, team = _named_words(text)
+    addresses = {"and", *team} | _GROUP
     while words and (words[0] in addresses or words[0] in _PREFIX):
         words.pop(0)
     while words and (words[-1] in addresses or words[-1] in _PLEASE or words[-1] == "thanks"):
@@ -135,8 +141,8 @@ def is_leave(text: str) -> bool:
 
 def invitees(room: Room, text: str, *, listener: str | None = None) -> list[str]:
     """Explicit names narrow a group invitation. Never substitute the lead for a nonmember."""
-    words = _words(text)
-    named = list(dict.fromkeys(w for w in words if w in config.DISCORD_AGENTS))
+    words, team = _named_words(text)
+    named = list(dict.fromkeys(w for w in words if w in team))
     if named:
         return [name for name in named if name in room.members]
     if _GROUP.intersection(words):

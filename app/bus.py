@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from . import config, database_url
+from . import lookups
 
 # Reentrant: enqueue/claim call log() while holding the lock.
 _lock = threading.RLock()
@@ -639,14 +640,19 @@ def insert_child(tx: Transaction, parent: dict, job: dict) -> dict:
     if target != owner:
         ancestors.append(owner)
     retry_key = job["retry_key"]
+    limits = lookups.carried(job["payload"], {**payload, "kind": parent["task_type"]})
+    limits.pop(lookups.HOLD, None)  # A hold lives on the request itself, where one answer releases all of it.
     child_payload = {
-        **job["payload"], "owner": payload.get("owner", owner), "ancestors": ancestors,
+        **job["payload"], **limits, "owner": payload.get("owner", owner), "ancestors": ancestors,
         "operator_id": payload.get("operator_id"), "channel_id": parent["slack_channel"],
         "thread": payload.get("thread"), "room": payload.get("room"), "room_kind": payload.get("room_kind"),
         "delegated": bool(payload.get("delegated") or job["payload"].get("delegated") or target != owner),
         "read_only": bool(restricted or job["task_type"] == "read_objective"),
         "origin": payload.get("origin", parent["source"]),
     }
+    for field in ("standing", "held", "since", "account"):  # The operator's limits, and the account they asked on, hold for whoever does the work.
+        if field in payload:
+            child_payload[field] = job["payload"].get(field, payload[field])
     if version := payload.get("scope_version"):
         child_payload["dependency_key"] = retry_key
         retry_key = f"{version}:{retry_key}"
@@ -655,6 +661,7 @@ def insert_child(tx: Transaction, parent: dict, job: dict) -> dict:
         slack_channel=parent["slack_channel"], slack_thread=parent["slack_thread"], hop=parent["hop"] + 1,
         priority=WORK, conversation_id=parent["conversation_id"], parent_task_id=str(parent["id"]),
         retry_key=retry_key,
+        delay=max(0.0, float(payload[lookups.HOLD]["until"]) - time.time()) if lookups.holding(payload) else 0,
     )
     tx.event(parent["id"], owner, "assigned", {"to": target, "child": str(child["id"])})
     return child
@@ -668,7 +675,9 @@ def wake(tx: Transaction, parent_id) -> None:
         return
     parent["payload"]["resume"] = True
     priority = WORK if parent["parent_task_id"] else LIVE if parent["payload"].get("questions") else REPORT
-    parent.update(status="pending", priority=priority, attempts=0, available_at=_now(), claimed_at=None, claimed_by=None)
+    wait = float(parent["payload"][lookups.HOLD]["until"]) - time.time() if lookups.holding(parent["payload"]) else 0
+    parent.update(status="pending", priority=priority, attempts=0, available_at=_now(max(0.0, wait)),
+                  claimed_at=None, claimed_by=None)
     tx.save(parent)
     tx.event(parent_id, parent["target_agent"], "resumed", {})
 

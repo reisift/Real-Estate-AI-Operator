@@ -1,4 +1,4 @@
-"""Approve or refuse one proposed lesson. Chat wiring is a separate integration step.
+"""Approve or refuse one proposed lesson. In chat, the same decisions go through app/lesson_chat.py.
 
 A refusal saves no lesson. An approval copies only the exact stored lesson text.
 Memory-mode queues live in the running process. This command cannot see them.

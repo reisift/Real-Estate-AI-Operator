@@ -55,7 +55,7 @@ jobs:
         run: python scripts/check.py
 
       - name: Shared task list on a real Postgres
-        run: python -m unittest -v test_shared_work.Postgres
+        run: python -m unittest -v test_shared_work.Postgres test_lesson_chat.LessonChatPostgres
         working-directory: scripts
         env:
           MEMORY_BUS: "1"

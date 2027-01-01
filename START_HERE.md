@@ -96,8 +96,9 @@ Those skills are already mapped. You do not install them. Atlas, Diggs, and Roma
 
 Invite **all five** bots to `#general`.
 
-- Untagged message → **everyone** answers, Atlas first. If someone disagrees, they get one more line.
+- Untagged job → one owner, the team lead (Atlas as shipped). `Discuss ...` → the whole room answers.
 - `@Diggs` or "diggs, …" → only Diggs answers.
+- `Atlas, ask Roma and Diggs for advice on ...` → Atlas asks both privately and posts one combined answer.
 - `how cool is DataSift` → all five pitch from `brain/datasift/`.
 - `hello world` / `meet the team` → all five introduce themselves in order.
 

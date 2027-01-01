@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from . import registry
+
 STATE_NAMES = {
     "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
     "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "FL": "Florida", "GA": "Georgia",
@@ -34,7 +36,6 @@ _DOMAIN = re.compile(
     r"datasift|rei\s?sift|sift\s*map|siftline|sift\s*stack|"
     r"market\s*finder|sold\s+propert\w*|doors?\s+to\s+deal|"
     r"skip\s*trace|phonebook|open\s+api|"
-    r"atlas|diggs|reed|roma|quinn|"
     r"propert\w*|house|houses|deal|deals|lead|leads|seller|sellers|buyer|buyers|"
     r"count(?:y|ies)|market|markets|zip|zips|city|cities|metro|suburb|"
     r"comp(?:s|ing)?|arv|rehab|equity|mortgage|tax|delinquen\w*|probate|foreclos\w*|"
@@ -62,6 +63,8 @@ _DOMAIN = re.compile(
     re.I,
 )
 
+_UNDERWRITING = re.compile(r"\bunderwrit\w*|\b(?:offer\s+package|quick\s+screen)\b", re.I)
+_NOT_A_DEAL = re.compile(r"\b(?:insur\w*|polic(?:y|ies)|bonds?|securities|ipos?|annuit\w*)\b", re.I)
 _GEOGRAPHY = re.compile(r"\b(?:neighborhoods?|advanced\s+geography)\b", re.I)
 _AREA_LOOKUP = re.compile(
     r"\b(?:search|find|look up|pull|list|show|count|check|filter|how many)\b"
@@ -74,7 +77,7 @@ _NO_LOOKUP = re.compile(
     r"what (?:if|do you think)|should (?:i|we)|explain)\b", re.I,
 )
 
-# Housing-market weather is the Atlas skill. Outdoor weather stays out.
+# Housing-market weather is a skill. Outdoor weather stays out.
 _MARKET_WEATHER = re.compile(
     r"\b(?:"
     r"market(?:[\s-]+finder)?[\s-]+weather|"
@@ -139,7 +142,9 @@ def _words(text: str) -> list[str]:
 
 
 def in_scope(text: str) -> bool:
-    return bool(_DOMAIN.search(text or "") or _GEOGRAPHY.search(text or ""))
+    text = text or ""
+    return bool(_DOMAIN.search(text) or _GEOGRAPHY.search(text) or registry.mentioned(text)
+                or _UNDERWRITING.search(text) and not _NOT_A_DEAL.search(text))
 
 
 def neighborhood_search(text: str) -> bool:

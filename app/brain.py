@@ -636,16 +636,23 @@ def navigation_tools():
     ]
 
 
-def update_tool(agent_name: str):
-    """Builtin tool every agent gets — same shape as skills.Tool."""
+def update_tool(agent_name: str, instruction: dict[str, Any] | None = None):
+    """Builtin tool every agent gets — same shape as skills.Tool. Only the runtime supplies `instruction`."""
     from .skills import Tool
 
     def run(args: dict) -> dict:
+        fact, source = str(args.get("fact") or ""), str(args.get("source") or "")
+        if instruction:
+            exact = str(instruction.get("fact") or "")
+            if " ".join(fact.split()).rstrip(".!").casefold() == exact.rstrip(".!").casefold():
+                fact = exact  # What gets saved is always the operator's own text.
+            source = str(instruction.get("source") or "operator said")
         return record(
             agent=agent_name,
             page=str(args.get("page") or "learned"),
-            fact=str(args.get("fact") or ""),
-            source=str(args.get("source") or ""),
+            fact=fact,
+            source=source,
+            instruction=instruction,
         )
 
     return Tool(
@@ -654,8 +661,8 @@ def update_tool(agent_name: str):
         schema={
             "name": "update_brain",
             "description": (
-                "Save a durable operator-stated fact only when the runtime has already established "
-                "an authorized explicit instruction for that exact content. Model conclusions, guesses "
+                "Save a durable fact only when the operator explicitly asked in this message, such as "
+                "'Remember that <fact>'. Copy their fact word for word. Model conclusions, guesses "
                 "and inferred lessons must go through propose_lesson for review. Do NOT save one-off "
                 "seller records, property details, full phone numbers, email addresses, or guesses. "
                 "Do not rewrite brain/datasift/ from this tool — that pack is course content."

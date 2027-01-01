@@ -1,26 +1,40 @@
-# Learning integration patch
+# Learning in chat
 
-This file is for the owner of conversation, approval, dispatch and delegation. Do not treat it as already wired.
+`app/lesson_chat.py` connects `app/learning.py` to the operator's text conversation. `app/runner.py` calls it. The stores are described in `reference/learning.md`.
 
-`app/learning.py` already proposes, stores, approves and refuses lessons. `update_brain` now declines unless the runtime passes a trusted operator instruction for that exact fact. Chat tools for proposing a lesson stay unwired.
+## Who is authorized
 
-## Required hooks
+The sender is the user ID the Discord or Slack gateway supplies. `LEARNING_REVIEWERS` maps that ID to reviewer names:
 
-1. `app/runner.py` `_operator_reply`: after `brain.update_tool`, append `learning.tools(agent)` on operator turns that already receive `update_brain`. Do not add these tools to private, managed or status-only turns.
-2. `app/jobs.py` `_INLINE`: add `propose_lesson` and `list_lesson_proposals` so a proposal stays on the turn.
-3. `app/runner.py` `_permission`: on a managed read, refuse `propose_lesson` the same way `update_brain` is refused.
-4. Prompt text that currently says to call `update_brain` for a durable fact should tell the agent to `propose_lesson` when the fact is an agent conclusion, then ask the reviewer the returned question.
-5. When the operator explicitly states a durable fact, the runtime may call `brain.record(..., instruction={"authorized": True, "explicit": True, "fact": <exact operator text>})`. The model cannot supply that instruction.
-6. Conversational yes/no must bind to the delivered proposal id and exact lesson. Reuse the existing approval owner. Pass the real actor. Do not add a second yes parser in learning.
-7. Voice turns currently omit `update_brain`. Keep lesson proposal on text until voice approval is designed.
-8. Verified outcomes stay disabled until a trusted producer can name company, subject and event.
+```
+LEARNING_REVIEWERS=123456789012345678=Operator;234567890123456789=Sales lead
+```
 
-## Do not change here
+Unset or malformed, it authorizes nobody. `LEARNING_ACTOR` is for the local command only. A model cannot name the sender or the reviewer.
 
-- `app/conversation.py`, `app/dispatcher.py`, delegation, quoted-request parsing, or PR #30 team routing.
-- Existing `app/runner.py` profile loading already calls `learning.prompt_for`. Keep that hook when merging #30's `_shared_context` edits.
-- Do not introduce a second approval system.
+## Tools
 
-## Overlap with #30
+- `propose_lesson` and `list_lesson_proposals` follow `update_brain` on text turns and run inline. They are refused on private, managed, status, feedback, voice, handoff, correction and rerun turns. Lookup limits and guidance-only turns hold them back like `update_brain`.
+- A proposal from the designated reviewer gets an approval question. From anyone else it waits in the inbox, and the reviewer can ask later to review the next pending lesson.
+- Only the designated reviewer can list that employee's pending lessons.
+- Chat cannot cite verified outcomes. That collection stays disabled.
 
-#30 edits `app/runner.py`, `scripts/check.py`, `templates/agent/agent.yaml`, `AGENTS.md` and `guides/HOW_TO_ADD_AN_AGENT.md`. This branch also touches those files for agent creation and the learning profile. Merge the learning profile hook after #30's `_shared_context` and template comments, and keep `test_learning` registered beside `test_team_core`.
+## Deciding a lesson
+
+The runtime records the proposal as a preview in the existing approval path (`app/jobs.py`). The question shows the exact lesson, audience, reason and evidence. It counts only after it is delivered.
+
+- A yes is read by `jobs.check_write_approval`. "Remember it" and "approved" also count for lessons.
+- A no has to be the whole reply, such as "no", "decline" or "don't save it". Anything mixed leaves the lesson pending.
+- The runtime settles the answer when it arrives. No model tool can approve or decline.
+- The question is bound to the sender, company, stable employee id, reviewer, connection and the proposal's fingerprint. All are checked again before deciding.
+- One lesson is asked about at a time. A lesson is not asked about while another change waits for approval, and a later change preview replaces an open lesson question.
+
+A proposal made in chat keeps the account and connection it came from. It is hidden and cannot be decided in chat on another connection.
+
+## Direct facts
+
+`update_brain` saves only when the whole message is an explicit request, such as `Remember that <fact>` or `Save to the brain: <fact>`. The sender must hold the `Operator` role or be that employee's reviewer. The saved text is the operator's own. Quotes, questions, conditions, reworded facts and scheduled runs save nothing.
+
+## Tests
+
+`python scripts/test_lesson_chat.py`. With `TEST_PG_URL` set to a disposable loopback database, the same cases also run on Postgres.

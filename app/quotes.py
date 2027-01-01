@@ -146,6 +146,92 @@ def mismatch(text: str | None, asked: str, others=(), generic=None) -> bool:
     return bool(lines) and (not quotes_from(asked) or any(quotes_from(other) for other in others))
 
 
+_FENCE = re.compile(r"`{3,}|~{3,}")
+_QUOTE_LINE = re.compile(r"\s*(?:>|&gt;)", re.I)
+_ALL_AFTER = re.compile(r"\s*(?:>|&gt;){3}", re.I)
+
+
+def _blank(piece: str) -> str:
+    return re.sub(r"[^\r\n]", " ", piece)
+
+
+def _unfenced(text: str) -> tuple[str, str]:
+    """(the text with ">" lines and code blocks blanked in place, the fence still open at its end)."""
+    out, fence, maybe, at = [], "", "", 0
+    for line in text.splitlines(keepends=True):
+        if not fence and _QUOTE_LINE.match(line):
+            if _ALL_AFTER.match(line):
+                out.append(_blank(text[at:]))
+                return "".join(out), ">>>"
+            marks = _FENCE.findall(line)
+            if len(marks) % 2:
+                maybe = "" if maybe else marks[-1][0]
+            out.append(_blank(line))
+            at += len(line)
+            continue
+        kept, start = [], 0
+        for mark in _FENCE.finditer(line):
+            kind = mark[0][0]
+            if (fence or maybe) and kind != (fence or maybe):
+                continue
+            piece = line[start:mark.start()]
+            kept += [_blank(piece) if fence or maybe else piece, _blank(mark[0])]
+            if maybe:
+                maybe = ""
+            else:
+                fence = "" if fence else kind
+            start = mark.end()
+        piece = line[start:]
+        kept.append(_blank(piece) if fence or maybe else piece)
+        out.append("".join(kept))
+        at += len(line)
+    return "".join(out), fence or maybe
+
+
+def masked(text: str | None, keep=None) -> str:
+    """The same text, same length, with everything quoted blanked: ">" lines, code blocks and quotation marks.
+    `keep(inside)` lets a quoted name stay."""
+    text = str(text or "")
+    if not re.search(r"""[>`~"“”„«'‘’]|&gt;""", text, re.I):
+        return text
+    kept, _ = _unfenced(text)
+
+    def swap(found: re.Match) -> str:
+        inside = _inside(found)
+        if inside and keep and keep(inside):
+            at = found[0].index(inside)
+            return _blank(found[0][:at]) + inside + _blank(found[0][at + len(inside):])
+        return _blank(found[0])
+
+    return _EXAMPLE.sub(swap, kept)
+
+
+def sealed(text: str) -> str:
+    """One message with any quote it leaves open closed, so it can't take in the message after it."""
+    text = str(text or "")
+    if not re.search(r"""[>`~"“”„'‘’]|&gt;""", text, re.I):
+        return text
+    kept, fence = _unfenced(text)
+    if fence == ">>>":
+        lines = text.splitlines()
+        at = next(n for n, line in enumerate(lines) if _ALL_AFTER.match(line))
+        text = "\n".join([*lines[:at], *("> " + re.sub(r"^(?:\s|>|&gt;)+", "", line, flags=re.I) for line in lines[at:])])
+    elif fence:
+        text += "\n" + fence * 3
+    kept, _ = _unfenced(text)
+    for found in reversed(list(_EXAMPLE.finditer(kept))):
+        if found[4] is not None or found[6] is not None:
+            end = found.start() + len(found[0].rstrip())
+            text = text[:end] + ('"' if found[4] is not None else "'") + text[end:]
+    return text
+
+
+def joined(*parts) -> str:
+    """Separate messages read as one. A quote left open in one stays inside it."""
+    parts = [str(p) for p in parts if p]
+    return "\n".join([*map(sealed, parts[:-1]), *parts[-1:]])
+
+
 def closed(text: str) -> str:
     """The same message with a quote that runs to its end closed there, so it can't take in the next one."""
     own, quoted, runs_on = _split(text)
