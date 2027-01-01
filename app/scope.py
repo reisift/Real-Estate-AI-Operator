@@ -62,6 +62,8 @@ _DOMAIN = re.compile(
     re.I,
 )
 
+_UNDERWRITING = re.compile(r"\bunderwrit\w*|\b(?:offer\s+package|quick\s+screen)\b", re.I)
+_NOT_A_DEAL = re.compile(r"\b(?:insur\w*|polic(?:y|ies)|bonds?|securities|ipos?|annuit\w*)\b", re.I)
 _GEOGRAPHY = re.compile(r"\b(?:neighborhoods?|advanced\s+geography)\b", re.I)
 _AREA_LOOKUP = re.compile(
     r"\b(?:search|find|look up|pull|list|show|count|check|filter|how many)\b"
@@ -139,7 +141,8 @@ def _words(text: str) -> list[str]:
 
 
 def in_scope(text: str) -> bool:
-    return bool(_DOMAIN.search(text or "") or _GEOGRAPHY.search(text or ""))
+    text = text or ""
+    return bool(_DOMAIN.search(text) or _GEOGRAPHY.search(text) or _UNDERWRITING.search(text) and not _NOT_A_DEAL.search(text))
 
 
 def neighborhood_search(text: str) -> bool:

@@ -601,7 +601,11 @@ def propose(agent: str, activity_name: str, args: dict, *, limit: int | None, pa
         raise ValueError("args must be an object.")
     from . import usage
 
-    if activity.usage_per_item and (usage.current()["refused"] or usage.refuses(payload.get("text") or "")):
+    # Sizing is free and the plan asks for their yes, so a standing "ask me first" is already being followed.
+    here = usage.current()
+    if activity.usage_per_item and here["reason"] == usage.MOVED:
+        return {"ok": False, "error": f"Not planned: {usage.MOVED}. Ask whether they want it sized on the account that's connected now."}
+    if activity.usage_per_item and (here["refused"] and here["reason"] != usage.ASK_FIRST or usage.refuses(payload.get("text") or "")):
         return {"ok": False, "error": "You said not to spend property usage, so no paid job was planned."}
     found = int(activity.count(args))
     wanted = found if not limit else min(found, int(limit))
@@ -624,7 +628,7 @@ def propose(agent: str, activity_name: str, args: dict, *, limit: int | None, pa
     # A plan saved whole is compared whole at the start. A large one is compared step by step as it runs.
     head = min(HEAD, len(listed)) if large else len(listed)
     saved = {
-        **sized, "id": plan_id, "agent": agent, "args": args, "found": found, "code": code,
+        "account": _clients()[1].account_id(), **sized, "id": plan_id, "agent": agent, "args": args, "found": found, "code": code,
         "status": "proposed", "created": time.time(), "turn": _turn(payload), **_origin(payload),
         "task": str(payload.get("task_id") or ""), "quotes": [],  # the posts that asked about it, filled in once they're up
         "selection": None if large else ids, "blocks": blocks,
@@ -781,7 +785,11 @@ def _reply_problem(place: dict, plan_id: str, payload: dict) -> str:
 
 def _origin_problem(saved: dict, payload: dict) -> str:
     """The plan belongs to the operator, room, thread and conversation that asked for it."""
+    from . import usage
+
     here = _origin(payload)
+    if usage.moved(saved) or usage.moved(payload):
+        return "The DataSift account changed since that plan was made or approved. Nothing started. Size it again on this account."
     if saved.get("operator_id") != here["operator_id"]:
         return "Only the operator who asked for this plan can approve it."
     if saved.get("channel") and saved["channel"] != here["channel"]:
@@ -876,7 +884,7 @@ def _record(agent: str, activity: Activity, saved: dict) -> dict:
         "in_order": saved.get("in_order", True), "signature": saved.get("signature", ""),
         "head": saved.get("head", HEAD),
         "usage_cap": saved.get("usage_cap", saved["total"] * activity.usage_per_item),
-        "revision": saved.get("revision", ""),
+        "revision": saved.get("revision", ""), "account": saved.get("account"),
         "status": "running", "next": 1, "done": [], "processed": 0,
         "failed": 0, "posted": [], "started": time.time(), "quoted": saved["seconds"],
     }
@@ -1163,6 +1171,10 @@ def _revision(agent: str, skill: str) -> str:
 def _preflight(record: dict, activity: Activity, *, frozen: bool) -> str:
     """Before each step: the agent still holds the skill, the items are still the approved ones,
     and the account still has usage. Empty when the step may run."""
+    from . import usage
+
+    if usage.moved(record):
+        return "the DataSift account changed after you approved the job. Plan the rest again on this account"
     try:
         if not _still_assigned(record["agent"], activity.skill):
             return f"{activity.skill} was taken off {record['agent'].capitalize()}"
