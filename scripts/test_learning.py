@@ -339,6 +339,23 @@ class LearningFoundation(unittest.TestCase):
         self.assertTrue(saved["ok"] and saved["saved"])
         self.assertIn(proposal["lesson"], learning.prompt_for(self.casey))
 
+    def test_replaced_identity_cannot_list_or_decide_original_proposals(self):
+        waiting = [self.propose()["proposal"], self.propose(lesson="Review call windows every Tuesday.")["proposal"]]
+        self.assertEqual(len(learning.pending_for_reviewer("Sales lead", company=self.company)), 2)
+        (self.casey.cwd / "brain" / "identity.yaml").write_text(
+            "id: cedar\nreviewer: Other lead\n", encoding="utf-8",
+        )
+        self.assertEqual(learning.pending_for_reviewer("Other lead", company=self.company), [])
+        for decision, proposal in zip(("approve", "refuse"), waiting, strict=True):
+            result = learning.decide(
+                proposal["id"], decision, reviewer="Other lead", actor="Other lead",
+                lesson=proposal["lesson"], company=self.company,
+            )
+            self.assertFalse(result["ok"], result)
+            self.assertNotIn(proposal["lesson"], str(result))
+        self.assertEqual(learning.approved_for(self.casey, company=self.company), [])
+        self.assertEqual(len(learning.pending(self.company)), 2)
+
     def test_email_addresses_stay_out_of_lessons_and_facts(self):
         contact = "The seller's personal email is sample.seller@example.invalid."
         for field in ("lesson", "why", "evidence"):
@@ -474,6 +491,19 @@ class CompanyBoundary(unittest.TestCase):
         os.environ["COMPANY_ID"] = "  "
         with self.assertRaises(learning.CompanyError):
             learning.company_id()
+
+    def test_other_company_learned_files_stay_closed_regardless_of_capitalization(self):
+        vault = brain._root()
+        vault.mkdir(parents=True, exist_ok=True)
+        (vault / "learned.sample_a.md").write_text("Monday morning", encoding="utf-8")
+        (vault / "learned.sample_b.md").write_text("Tuesday afternoon", encoding="utf-8")
+        read = next(tool for tool in brain.navigation_tools() if tool.name == "brain_read")
+        self.assertTrue(read.run({"path": "learned.sample_a.md"})["ok"])
+        for name in ("learned.sample_b.md", "Learned.sample_b.md", "LEARNED.SAMPLE_B.MD"):
+            with self.subTest(name=name):
+                opened = read.run({"path": name})
+                self.assertFalse(opened["ok"], opened)
+                self.assertNotIn("Tuesday afternoon", str(opened))
 
     def test_legacy_learned_facts_belong_only_to_unconfigured_local(self):
         state.put("brain:learned", [{

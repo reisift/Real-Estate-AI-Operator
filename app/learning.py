@@ -452,6 +452,15 @@ def current_reviewer(proposal: dict[str, Any]) -> str:
     return reviewer_for(folder=folder)
 
 
+def proposal_identity_matches(proposal: dict[str, Any]) -> bool:
+    """True only when the folder still belongs to the employee who made the proposal."""
+    folder = Path(str(proposal.get("agent_cwd") or ""))
+    wanted = str(proposal.get("agent_id") or "").strip().lower()
+    if not wanted or not folder.is_dir():
+        return False
+    return agent_id(folder=folder, name=folder.name) == wanted
+
+
 def _denied(error: str) -> dict[str, Any]:
     return {"ok": False, "saved": False, "error": error}
 
@@ -484,6 +493,8 @@ def decide(
         folder = Path(str(proposal.get("agent_cwd") or ""))
         if folder and identity_conflict(folder, str(proposal.get("agent_id") or "")):
             return _denied("Duplicate agent identity. Lessons stay closed until ids are unique.")
+        if not proposal_identity_matches(proposal):
+            return _denied("This proposal belongs to a different employee identity.")
         designated = current_reviewer(proposal)
         if not _same_reviewer(reviewer, designated):
             return _denied("Only the designated reviewer can decide this lesson.")
@@ -555,6 +566,8 @@ def pending_for_reviewer(actor: str, company: str | None = None) -> list[dict[st
     for row in pending(company):
         folder = Path(str(row.get("agent_cwd") or ""))
         if folder and identity_conflict(folder, str(row.get("agent_id") or "")):
+            continue
+        if not proposal_identity_matches(row):
             continue
         if _same_reviewer(actor, current_reviewer(row)):
             visible.append(row)

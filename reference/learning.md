@@ -18,7 +18,7 @@ An inferred lesson is proposed, then approved or refused. `update_brain` does no
 
 A lesson cannot grant a skill, raise spending or change a playbook. Seller details and individual property facts stay on the record. Keep them out of the lesson, the reason and the evidence.
 
-The designated reviewer comes from the employee's current identity file. Listing, tool responses and decisions re-read that file. A previous reviewer loses access when the reviewer is reassigned. A model-supplied name or a CLI `--reviewer` flag is not authority. A missing or unrelated reviewer sees nothing, including on a rejected retry. Duplicate stable ids close private reads, prompt rendering, proposals and decisions. A display rename keeps the same id. Chat tools stay unwired until the integration owner has the real actor and the delivered question.
+The designated reviewer comes from the employee's current identity file. Listing, tool responses and decisions re-read that file and confirm the folder still holds the proposal's original stable id. A previous reviewer loses access when the reviewer is reassigned. A replaced identity cannot list, approve or refuse the previous employee's proposals. A model-supplied name or a CLI `--reviewer` flag is not authority. A missing or unrelated reviewer sees nothing, including on a rejected retry. Duplicate stable ids close private reads, prompt rendering, proposals and decisions. A display rename keeps the same id. Chat tools stay unwired until the integration owner has the real actor and the delivered question.
 
 Phone numbers and email addresses stay out of lessons, reasons, evidence and direct Brain facts. Shared privacy checks reject them.
 
@@ -26,7 +26,7 @@ A lesson, reason or evidence that exceeds the length limit is rejected. Approval
 
 ## Company boundary
 
-Learned facts, the Markdown mirror, proposals, approved lessons, claims and outcomes are company-scoped. Unconfigured local use, with `COMPANY_ID` absent, may fall back to `local`. An explicit blank, reserved `local` or invalid company id fails closed. Legacy `brain:learned` and `brain/learned.md` belong only to that unconfigured local installation.
+Learned facts, the Markdown mirror, proposals, approved lessons, claims and outcomes are company-scoped. Other companies' learned files stay closed even when the filename capitalization changes. Unconfigured local use, with `COMPANY_ID` absent, may fall back to `local`. An explicit blank, reserved `local` or invalid company id fails closed. Legacy `brain:learned` and `brain/learned.md` belong only to that unconfigured local installation.
 
 ## Outcomes
 

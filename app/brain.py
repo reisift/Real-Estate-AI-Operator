@@ -84,8 +84,12 @@ def _learned_name() -> str | None:
 
 
 def _is_learned_page(rel: str) -> bool:
-    name = Path(rel).name
+    name = Path(rel).name.casefold()
     return name == LEARNED_FILE or (name.startswith("learned.") and name.endswith(".md"))
+
+
+def _same_learned_page(left: str | None, right: str | None) -> bool:
+    return bool(left and right and Path(left).name.casefold() == Path(right).name.casefold())
 
 
 def _notes() -> list[dict[str, Any]]:
@@ -111,7 +115,7 @@ def _all_pages() -> list[tuple[str, str]]:
     pages: list[tuple[str, str]] = []
     for path in sorted(root.rglob("*.md")):
         rel = path.relative_to(root).as_posix()
-        if _is_learned_page(rel) and rel != current:
+        if _is_learned_page(rel) and not _same_learned_page(rel, current):
             continue
         text = _read(path)
         if not text:
@@ -187,7 +191,7 @@ def _resolve(target: str) -> Path | None:
     """[[datasift/people]] -> brain/datasift/people.md. Case-insensitive on the filename."""
     root = _root()
     rel = target.strip().replace("\\", "/")
-    if rel.endswith(".md"):
+    if rel.casefold().endswith(".md"):
         rel = rel[:-3]
     direct = root / f"{rel}.md"
     found = direct if direct.is_file() else None
@@ -201,7 +205,10 @@ def _resolve(target: str) -> Path | None:
     if found is None:
         return None
     shown = found.relative_to(root).as_posix()
-    if _is_learned_page(shown) and shown != _learned_name():
+    requested = Path(rel).name
+    if not requested.endswith(".md"):
+        requested = f"{requested}.md"
+    if (_is_learned_page(shown) or _is_learned_page(requested)) and not _same_learned_page(shown, _learned_name()):
         return None
     return found
 
@@ -533,7 +540,7 @@ def _page_text(path: str) -> tuple[str, bool]:
     rel = (path or "").strip().replace("\\", "/")
     if rel.startswith("brain/"):
         rel = rel[len("brain/") :]
-    target = rel[:-3] if rel.endswith(".md") else rel
+    target = rel[:-3] if rel.casefold().endswith(".md") else rel
     found = _resolve(target)
     if found is None:
         close = [hit["path"] for hit in search(target.replace("/", " ").replace("-", " "))]
