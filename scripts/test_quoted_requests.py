@@ -500,6 +500,10 @@ class QuotedRequests(unittest.TestCase):
             ("Don't invoice my account.", {"spend"}),
             ("Don't bill the account.", {"spend"}), ("I don't want to be billed.", {"spend"}),
             ("No fees.", {"spend"}), ("Don't bill my team.", {"spend"}),
+            ("Don't bill the account, the seller is in a hurry.", {"spend"}),
+            ("The seller is in a hurry, don't bill the account.", {"spend"}),
+            ("I don't want to be billed for the seller report.", {"spend"}),
+            ("Don't spend credits, the seller is waiting.", {"spend"}),
         ):
             with self.subTest(text):
                 self.assertEqual(asks.changes(text, requests)[0], rules)
@@ -634,6 +638,24 @@ class FromTheRoom(unittest.TestCase):
             ("Underwrite 12 Oak St. Don't bill the account.", []),
             ("I don't want to be billed. Underwrite 12 Oak St.", []),
             ("Underwrite 12 Oak St. I don't want to be billed.", []),
+            ("Use 0 credits. Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. Use 0 credits.", []),
+            ("Use zero credits. Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. Use zero credits.", []),
+            ("Use 0 new property usage. Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. Use 0 new property usage.", []),
+            ("Use 0 property usage. Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. Use 0 property usage.", []),
+            ("Don't use any new property usage. Underwrite 12 Oak St.", []),
+            ("Don't bill the account, the seller is in a hurry. Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. Don't bill the account, the seller is in a hurry.", []),
+            ("The seller is in a hurry, don't bill the account. Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. The seller is in a hurry, don't bill the account.", []),
+            ("I don't want to be billed for the seller report. Underwrite 12 Oak St.", []),
+            ("Underwrite 12 Oak St. I don't want to be billed for the seller report.", []),
+            ("What about billing, the seller is in a hurry. Underwrite 12 Oak St.", []),
+            ("Don't bill the seller, the account is fine. Underwrite 12 Oak St.", [(True, True)]),
+            ("Use 10 credits. Underwrite 12 Oak St.", [(True, True)]),
             ("No fees. Underwrite 12 Oak St.", []),
             ("Underwrite 12 Oak St. No fees.", []),
             ("Don't bill my team. Underwrite 12 Oak St.", []),
@@ -951,6 +973,15 @@ class FromTheRoom(unittest.TestCase):
         self.chat("Don't bill the account.")
         self.assertEqual(self.ask(self.OAK), [])
         self.fresh()
+        self.chat("Don't bill the account, the seller is in a hurry.")
+        self.assertEqual(self.ask(self.OAK), [])
+        self.fresh()
+        self.chat("The seller is in a hurry, don't bill the account.")
+        self.assertEqual(self.ask(self.OAK), [])
+        self.fresh()
+        self.chat("I don't want to be billed for the seller report.")
+        self.assertEqual(self.ask(self.OAK), [])
+        self.fresh()
         self.chat("No fees.")
         self.assertEqual(self.ask(self.OAK), [])
         self.fresh()
@@ -966,6 +997,16 @@ class FromTheRoom(unittest.TestCase):
         self.fresh()
         self.complete.side_effect = [shared.response(shared.use("hand_off", teammate="roma", request="Underwrite 12 Oak St")), shared.response("Roma has it.")]
         self.send("Have Roma underwrite 12 Oak St. Don't bill my account.", room=Room("agent", "atlas", ("atlas",)))
+        self.handle("atlas")
+        self.deliver()
+        passed, = [r["payload"] for r in bus._mem_tasks if r["target_agent"] == "roma"]
+        self.assertTrue(usage.policy(passed)["refused"])
+        self.complete.side_effect = [shared.response(shared.use("underwrite", address="12 Oak St", spend_usage=True, post=True)), *(shared.response("Okay.") for _ in range(4))]
+        self.handle("roma")
+        self.assertFalse([(a.get("spend_usage"), a.get("post")) for name, a in self.ran if name == "underwrite"])
+        self.fresh()
+        self.complete.side_effect = [shared.response(shared.use("hand_off", teammate="roma", request="Underwrite 12 Oak St")), shared.response("Roma has it.")]
+        self.send("Have Roma underwrite 12 Oak St. Don't bill the account, the seller is in a hurry.", room=Room("agent", "atlas", ("atlas",)))
         self.handle("atlas")
         self.deliver()
         passed, = [r["payload"] for r in bus._mem_tasks if r["target_agent"] == "roma"]
@@ -991,7 +1032,11 @@ class FromTheRoom(unittest.TestCase):
                      "Underwrite 12 Oak St. Do not bill my DataSift account.",
                      "Don't bill the account. Underwrite 12 Oak St.",
                      "No fees. Underwrite 12 Oak St.",
-                     "I don't want to be billed. Underwrite 12 Oak St."):
+                     "I don't want to be billed. Underwrite 12 Oak St.",
+                     "Use 0 credits. Underwrite 12 Oak St.",
+                     "Underwrite 12 Oak St. Use 0 new property usage.",
+                     "Don't bill the account, the seller is in a hurry. Underwrite 12 Oak St.",
+                     "I don't want to be billed for the seller report. Underwrite 12 Oak St."):
             payload = {"operator_id": "op", "text": text, "standing": []}
             job = jobs.branch(agent, tool, {"address": "12 Oak St"}, text, operator=runner._direct_operator(payload, "underwrite", text, ""))["payload"]
             self.ran = []

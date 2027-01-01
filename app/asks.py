@@ -254,7 +254,7 @@ _LIMITS_SPEND = re.compile(
 _LIMITS_POST = re.compile(r"\b(?:post|publish|upload|writ|sav|send|add|log)\w*(?: (?:anything|things|stuff|notes?|tags?|files?|results|reports))? (?:to|in|into|on) (?:the |my |our )?(?:datasift|sift|crm|records?|boards?|message boards?)\b")
 _ONE_THING = re.compile(  # "on the buyer search", "to find buyers", "the PDF": about one piece of work, not a rule.
     r"\b(?:for|on|to|with|about|at|from) (?!(?:be|get)\b|(?:(?:the|my|our|any) )?(?:datasift|sift|crm|siftmap|account|boards?|records?|property (?:usage|details?)|usage|credits?|data|properties|message boards?|spend|post|use|me|us|now)\b)\w"
-    r"|\b(?:the|that|his|her|their) (?!(?:datasift|sift|crm|siftmap|account|boards?|records?|message|credits?|usage)\b)\w")
+    r"|\b(?:the|that|his|her|their) (?!(?:datasift|sift|crm|siftmap|account|boards?|records?|message|credits?|usage|sellers?|buyers?|(?:home)?owners?|tenants?|heirs?|executors?)\b)\w")
 
 
 def _straight(text: str | None) -> str:
@@ -466,7 +466,9 @@ def _limits(text: str | None, requests) -> tuple[set[str], set[str]]:
     for line in _sentences(text):
         onward, names = _ONWARD.search(line) is not None, _waiting(line)
         broke = _zero_budget(line)
-        if (_FORBIDS.match(line) or broke) and (onward or _EVERYTHING.search(line) or _whole_limit(line)) and not _DEAL_SIDE.search(line):
+        held = spending(line) == "no" or posting(line) == "no"
+        said_no = _FORBIDS.match(line) or any(_FORBIDS.match(part.strip()) for part in re.split(r"[,;]", line)[1:])
+        if (said_no or broke) and (onward or _EVERYTHING.search(line) or _whole_limit(line)) and (held or not _DEAL_SIDE.search(line)):
             names |= ({"spend"} if spending(line) == "no" else set()) | ({"post"} if posting(line) == "no" else set())
         if with_request and not onward:
             continue
@@ -479,10 +481,11 @@ def _limits(text: str | None, requests) -> tuple[set[str], set[str]]:
 
 def _whole_limit(line: str) -> bool:
     """"Don't spend credits." is about all of it. "Don't post it" and "no credits on the buyer search" are about one job."""
-    if _THIS_ONE.search(line) or _ONE_THING.search(line):
+    billed = usage.our_billing(line) and usage.refuses(line)
+    if _THIS_ONE.search(line) or (_ONE_THING.search(line) and not billed):
         return False
     return (any(words.search(line) for words in (_LIMITS_SPEND, _LIMITS_POST, _POST_WORD, _IN_CHAT, _NO_CHANGES))
-            or _free_only(line) or (usage.our_billing(line) and usage.refuses(line)))
+            or _free_only(line) or billed)
 
 
 def _lifts(text: str | None, requests) -> set[str]:

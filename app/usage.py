@@ -19,18 +19,35 @@ if _CLIENTS not in sys.path:
 from datasift_account import Account  # noqa: E402
 from throttle import account_id  # noqa: E402
 
-# Paying us for this work. A billing or fee clause is about us unless it names a deal-side bill.
-# Target nouns are not listed. Unclear billing talk is not a yes to spend.
+# Paying us for this work. A billing refusal applies to whoever would be billed.
+# A deal-side party named somewhere else does not cancel it. Numeric zero is the same
+# limit as written zero. Unclear billing talk is not a yes to spend.
 _BILLING = re.compile(r"\b(?:bill(?:s|ed|ing)?|invoic(?:e|es|ed|ing)|fees?|billable)\b", re.I)
-_DEAL_BILL = re.compile(
-    r"\b(?:sellers?|buyers?|(?:home)?owners?|tenants?|heirs?|executors?|"
-    r"utility|utilities|electric(?:ity)?|water|gas|sewer|hoa|tax(?:es)?|mortgage|insurance|"
-    r"bill of sale|closing|assignment|wholesale)\b",
+_DEAL_PARTY = re.compile(r"sellers?|buyers?|(?:home)?owners?|tenants?|heirs?|executors?", re.I)
+_DEAL_BILL_NOUN = re.compile(
+    r"\b(?:utility|utilities|electric(?:ity)?|water|gas|sewer|hoa|tax(?:es)?|mortgage|insurance)\s+bills?\b"
+    r"|\bbills?\s+of\s+sale\b"
+    r"|\b(?:closing|assignment|wholesale)\s+(?:fees?|bills?|invoices?)\b",
+    re.I,
+)
+_BILL_OBJECT = re.compile(
+    r"^\s*(?:(?:for|on|to)\b|(?:(?:the|a|an|this|that|their)\s+)?(?P<who>[\w'-]+))",
+    re.I,
+)
+_AFTER_PARTY = re.compile(
+    r"^\s*(?:$|[.!?;,]|\b(?:for|on|to|please|and|but|or|then|today|now|from)\b)",
     re.I,
 )
 _NO_BILL = re.compile(
     r"\b(?:don't|dont|do not|no|without|never|avoid|zero|not)\b[^.!?;]{0,48}"
     r"\b(?:bill(?:s|ed|ing)?|invoic(?:e|es|ed|ing)|fees?|billable)\b",
+    re.I,
+)
+_ZERO_QTY = r"(?:zero|\$ ?0(?:\.0+)?|(?<![\d.])0(?:\.0+)?)(?![\d.])"
+_ZERO_SPEND = re.compile(
+    rf"\b{_ZERO_QTY}\s+(?:(?:new|more|any|paid|property|siftmap)\s+){{0,3}}(?:credits?|usage|opens?)\b"
+    rf"|\b(?:use|using|spend|spending|open|opening)\b[^.!?;\n]{{0,24}}{_ZERO_QTY}"
+    rf"[^.!?;\n]{{0,24}}\b(?:credits?|usage|opens?|details?)\b",
     re.I,
 )
 _BILL_OK = re.compile(
@@ -66,20 +83,33 @@ def _words(text: str) -> str:
     return " ".join(str(text or "").replace("’", "'").split())
 
 
-def _clauses(text: str) -> list[str]:
-    return [part.strip() for part in re.split(r"[.!?;\n]+", _words(text)) if part.strip()]
+def _bill_is_ours(text: str, found: re.Match) -> bool:
+    """True when this billing word is about paying us, not a deal-side bill or a billed deal party."""
+    start, end = found.start(), found.end()
+    if _DEAL_BILL_NOUN.search(text[max(0, start - 40):min(len(text), end + 48)]):
+        return False
+    word = found.group(0).casefold()
+    if word.startswith("fee") or word == "billable":
+        return True
+    after = _BILL_OBJECT.match(text[end:])
+    who = after.group("who") if after else ""
+    if who and _DEAL_PARTY.fullmatch(who):
+        # "bill the seller" names who pays. "bill the seller report" names the work.
+        return not _AFTER_PARTY.match(text[end + after.end():])
+    return True
 
 
 def our_billing(text: str) -> bool:
-    """True when a clause talks about billing or fees for our work, not a deal-side bill."""
-    return any(_BILLING.search(clause) and not _DEAL_BILL.search(clause) for clause in _clauses(text))
+    """True when they talk about billing or fees for our work, not a deal-side bill."""
+    words = _words(text)
+    return any(_bill_is_ours(words, found) for found in _BILLING.finditer(words))
 
 
 def refuses(text: str) -> bool:
     words = _words(text)
-    if REFUSE.search(words):
+    if REFUSE.search(words) or _ZERO_SPEND.search(words):
         return True
-    return any(_NO_BILL.search(clause) and not _DEAL_BILL.search(clause) for clause in _clauses(words))
+    return bool(_NO_BILL.search(words) and our_billing(words))
 
 
 def billing_open(text: str) -> bool:
