@@ -465,7 +465,10 @@ def _limits(text: str | None, requests) -> tuple[set[str], set[str]]:
     rules, once, with_request = set(), set(), _asked_for(text, requests)
     for line in _sentences(text):
         onward, names = _ONWARD.search(line) is not None, _waiting(line)
-        broke = _zero_budget(line)
+        # Keep a zero directive through the same lifecycle as "don't spend".
+        # A historical count ("we used 0 credits") is not a standing instruction.
+        zero_rule = usage.zero_spend(line) and (onward or re.search(r"\b(?:use|spend|open)\b", line))
+        broke = _zero_budget(line) or zero_rule
         held = spending(line) == "no" or posting(line) == "no"
         said_no = _FORBIDS.match(line) or any(_FORBIDS.match(part.strip()) for part in re.split(r"[,;]", line)[1:])
         if (said_no or broke) and (onward or _EVERYTHING.search(line) or _whole_limit(line)) and (held or not _DEAL_SIDE.search(line)):

@@ -86,7 +86,8 @@ def _words(text: str) -> str:
 def _bill_is_ours(text: str, found: re.Match) -> bool:
     """True when this billing word is about paying us, not a deal-side bill or a billed deal party."""
     start, end = found.start(), found.end()
-    if _DEAL_BILL_NOUN.search(text[max(0, start - 40):min(len(text), end + 48)]):
+    # Exclude only this occurrence. A nearby utility bill must not erase an account refusal.
+    if any(noun.start() <= start and end <= noun.end() for noun in _DEAL_BILL_NOUN.finditer(text)):
         return False
     word = found.group(0).casefold()
     if word.startswith("fee") or word == "billable":
@@ -105,9 +106,14 @@ def our_billing(text: str) -> bool:
     return any(_bill_is_ours(words, found) for found in _BILLING.finditer(words))
 
 
+def zero_spend(text: str) -> bool:
+    """A numeric or written zero limit, shared by immediate and later turns."""
+    return bool(_ZERO_SPEND.search(_words(text)))
+
+
 def refuses(text: str) -> bool:
     words = _words(text)
-    if REFUSE.search(words) or _ZERO_SPEND.search(words):
+    if REFUSE.search(words) or zero_spend(words):
         return True
     return bool(_NO_BILL.search(words) and our_billing(words))
 

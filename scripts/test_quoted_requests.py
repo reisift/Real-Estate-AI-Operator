@@ -1025,6 +1025,38 @@ class FromTheRoom(unittest.TestCase):
         self.handle("roma")
         self.assertFalse([(a.get("spend_usage"), a.get("post")) for name, a in self.ran if name == "underwrite"])
 
+    def test_zero_directives_apply_on_the_next_request(self):
+        for rule in ("Use 0 credits.", "Use zero credits from now on.",
+                     "From now on use 0 property usage.", "Use 0 new property usage from now on."):
+            with self.subTest(rule=rule):
+                self.fresh()
+                self.chat(rule, "Explain tags.")
+                with patch.object(config, "CHAT_HISTORY_MESSAGES", 1):
+                    self.assertEqual(self.ask(self.OAK), [])
+        for line in ("Use 10 credits.", "We used 0 credits yesterday."):
+            with self.subTest(control=line):
+                self.fresh()
+                self.chat(line)
+                self.assertEqual(self.ask(self.OAK), [(True, True)])
+        self.fresh()
+        self.assertEqual(self.ask("Use 0 credits. Underwrite 12 Oak St."), [])
+        self.deliver()
+        self.assertEqual(self.ask(self.OAK), [(True, True)], "One request should not change later work")
+
+    def test_a_deal_bill_exempts_only_its_own_mention(self):
+        for text in ("Don't bill the account, the seller has a utility bill.",
+                     "The seller has a utility bill. Don't bill the account.",
+                     "Don't bill the account. The seller has a utility bill.",
+                     "No fees. The seller has a utility bill."):
+            with self.subTest(text=text):
+                self.fresh()
+                self.assertTrue(usage.refuses(text))
+                self.assertEqual(self.ask(text + " " + self.OAK), [])
+        self.fresh()
+        self.assertEqual(self.ask("The seller has a utility bill. " + self.OAK), [(True, True)])
+        self.fresh()
+        self.assertEqual(self.ask("Don't bill the seller. " + self.OAK), [(True, True)])
+
     def test_a_queued_billing_refusal_still_holds_the_worker(self):
         agent, tool = next((a, t) for a in load_agents().values() for t in skills.tools_for(a) if t.name == "underwrite")
         for text in ("Underwrite 12 Oak St. Don't bill my account.",
