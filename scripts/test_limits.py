@@ -278,6 +278,9 @@ class ChildSteps(Offline):
             "zip": "33604", "county": "Hillsborough", "state": "FL", "formatted": "1 Pine St, Tampa, FL 33604"}},
             "rehab": {"ok": True, "recommended": 40000}}
         agent = self.with_settings("roma", settings)
+        # Priced on today's book, so underwrite reuses it instead of estimating again.
+        prices = skills._load_module(agent.skills_dir / "rehab-estimator" / "scripts" / "price_book.py")
+        packet["rehab"]["price_revision"] = prices.revision(None)
         with patch.object(deal_packet, "load", return_value=packet), \
                 patch.object(buyer_list, "search", lambda *a, **k: (40, [dict(r) for r in rows])), \
                 patch.object(deal_packet, "render_pdf", side_effect=lambda path, **k: (path.write_bytes(b"%PDF"), path)[1]), \

@@ -192,7 +192,12 @@ class Fingerprint(unittest.TestCase):
         users = {k for k, v in before.items() if "client:deal_packet" in v["parts"]}
         self.assertTrue(users, "no assignment imports deal_packet")
         self.assertEqual(set(touched), users)
-        self.assertTrue(all(v == ["client:deal_packet"] for v in touched.values()))
+        for name, parts in touched.items():
+            # A skill that also runs another touched skill as a step names that step too, and nothing else.
+            agent = name.split("/")[0]
+            steps = {p for p in parts if p != "client:deal_packet"}
+            self.assertIn("client:deal_packet", parts)
+            self.assertLessEqual(steps, {"step:" + k.split("/")[1] for k in touched if k.startswith(agent + "/")})
 
     def test_an_installed_resource_change_is_noticed(self):
         roma = load_agents()["roma"]

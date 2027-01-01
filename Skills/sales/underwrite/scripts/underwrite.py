@@ -63,12 +63,19 @@ def _comps(address: str, spend: bool, packet: dict) -> dict:
     return result
 
 
-def _rehab(address: str, spend: bool, packet: dict, arv: float | None) -> dict:
+def _price_revision(price_book_overrides: dict | None) -> str:
+    return _sibling("rehab-estimator", "price_book.py").revision(price_book_overrides)
+
+
+def _rehab(address: str, spend: bool, packet: dict, arv: float | None, price_book_overrides: dict | None) -> dict:
     _require("rehab-estimator")
-    if packet.get("rehab"):
-        return {**packet["rehab"], "from_cache": True}
+    cached = packet.get("rehab")
+    # A rehab priced on an older book (or before the price book existed) is estimated again.
+    if cached and cached.get("price_revision") == _price_revision(price_book_overrides):
+        return {**cached, "from_cache": True}
     result = _sibling("rehab-estimator", "rehab.py").run_safely(
         address, commit_map=spend, commit_note=False, post_note=False, arv=arv,
+        price_book_overrides=price_book_overrides,
     )
     deal_packet.save(address, "rehab", result)
     return result
@@ -87,7 +94,8 @@ def digest(out: dict) -> str:
 
 
 def run_safely(address: str, *, mode: str = "quick", arv: float | None = None, post: bool = False,
-               spend_usage: bool = True, buyers: bool = True, agent: str = "Roma", refresh: bool = False) -> dict:
+               spend_usage: bool = True, buyers: bool = True, agent: str = "Roma", refresh: bool = False,
+               price_book_overrides: dict | None = None) -> dict:
     address = (address or "").strip()
     mode = "full" if str(mode or "").strip().lower() == "full" else "quick"
     if not address:
@@ -105,7 +113,7 @@ def run_safely(address: str, *, mode: str = "quick", arv: float | None = None, p
         if wrong:
             return wrong
         comp_arv = deal_packet._anchor(comps.get("arv"))
-        rehab = _rehab(address, spend_usage, packet, arv or comp_arv)
+        rehab = _rehab(address, spend_usage, packet, arv or comp_arv, price_book_overrides)
         if rehab.get("ok") is False:
             return {"ok": False, "exit_code": rehab.get("exit_code") or 1, "step": "rehab",
                     "error": rehab.get("detail") or rehab.get("error") or "Rehab did not run.", "fix": rehab.get("fix")}
@@ -151,6 +159,7 @@ def run_safely(address: str, *, mode: str = "quick", arv: float | None = None, p
             "offer": _offer(mode, numbers),
             "numbers": numbers,
             "comps_from_cache": bool(comps.get("from_cache")), "rehab_from_cache": bool(rehab.get("from_cache")),
+            "price_revision": rehab.get("price_revision"),
             "usage_charged": comps.get("charged"),
             "buyers": ({"summary": buyer_list["summary"], "top": buyer_list["buyers"][:5],
                         "paid_opens": buyer_list["paid_opens"]} if buyer_list else None),

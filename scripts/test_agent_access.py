@@ -42,6 +42,7 @@ class Access(unittest.TestCase):
         write_tools = {
             "records_filter_presets", "siftmap_filter_presets", "account_tags", "account_lists",
             "task_presets", "siftline", "custom_fields", "account_statuses", "sequences",
+            "rehab_price_book",
         }
         seen = set()
         for agent in self.agents.values():

@@ -646,6 +646,8 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
         if refused := _transfer_refused(heard, str(args.get("teammate") or "").strip().casefold(), payload,
                                         private=tool.name == "delegate"):
             return refused
+    if tool.name == "rehab_price_book":
+        return _price_book_permission(args, payload, heard, managed=managed)
     name = args.get("tool", "") if tool.name == "delegate" else tool.name
     skill = str(name).replace("_", "-") if tool.name == "delegate" else tool.skill
     if skill in _SKILL_NAMED and not skill_was_requested(heard, skill, prior=prior):
@@ -710,6 +712,14 @@ def _revision(agent: Agent | None, tool) -> str:
     return skills.revision(fresh, tool.skill) if fresh and tool.skill else ""
 
 
+def _says_stale(out: str) -> bool:
+    try:
+        found = json.loads(out)
+    except ValueError:
+        return False
+    return isinstance(found, dict) and found.get("stale") is True
+
+
 def _run_commit(tool, inp: dict, payload: dict, attachments=None, agent: Agent | None = None) -> tuple[str, bool]:
     """An approved commit runs at most once per preview, whatever task or worker asks, and only
     while it still resolves to exactly what the operator saw."""
@@ -726,6 +736,9 @@ def _run_commit(tool, inp: dict, payload: dict, attachments=None, agent: Agent |
                                                       "operator approved. Nothing was sent. Preview it again.")}), True
         recheck = {k: v for k, v in inp.items() if k not in ("commit", "confirm")}
         fresh_out, fresh_error = skills.run_tool(tool, recheck)
+        if fresh_error and _says_stale(fresh_out):
+            jobs.retire_write(payload, tool.name, inp, "stale", "what it was based on changed after approval")
+            return fresh_out, True
         if fresh_error:
             return json.dumps({"ok": False, "error": "Couldn't recheck the change against DataSift just now. "
                                                      "Nothing was sent; try again shortly."}), True
@@ -765,6 +778,15 @@ def _run_commit(tool, inp: dict, payload: dict, attachments=None, agent: Agent |
     stale = is_error and "is not the change that was approved" in out
     jobs.finish_write(payload, tool.name, inp, out, is_error, status="stale" if stale else "done")
     return out, is_error
+
+
+def _price_book_permission(args, payload, heard, *, managed=False):
+    """Showing prices is a read. A change is the operator's own previewed, later-approved edit. Never an estimate."""
+    if str(args.get("action") or "show").strip().lower() in ("show", "interview"):
+        return ""
+    if managed or _not_operator(payload):
+        return "Only the operator can change the price book, in their own words. Showing prices is fine."
+    return jobs.check_write_approval(payload, heard, "rehab_price_book", args, managed=managed)
 
 
 def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None = None) -> RunResult:
@@ -2225,7 +2247,7 @@ def _skill_job(agent: Agent, payload: dict) -> RunResult:
 async def run_agent(agent: Agent, task_type: str, payload: dict) -> RunResult:
     payload = dict(payload or {})
     # The turn's paid-usage rule holds for every tool, child step and worker thread below it.
-    with usage.scope(payload) as allowance:
+    with skills.trusted_turn(payload), usage.scope(payload) as allowance:
         result = await _run_agent(agent, task_type, payload)
     if allowance is not None and isinstance(result.evidence, dict):
         result.evidence.update(usage.receipt(allowance))
