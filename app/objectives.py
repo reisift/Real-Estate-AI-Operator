@@ -1136,6 +1136,13 @@ class Assignment:
         before = self.calculations()
         self.calculation, self.rows, self.spec = {}, [], {}
         objective = self.goal.get("objective") or self.payload.get("text", "")
+        asked = self.payload.get("text") or objective
+        if (self.payload.get("reuse_saved") and self.tables
+                and not intent.saved_covers(asked, self.tables, spec, self.payload.get("original") or "")):
+            raise ValueError(
+                "Those saved rows don't match this request. Run a new search for the requested scope, "
+                "or name a filter the saved rows can verify."
+            )
         try:
             facts, rows = calculations.analyze(self.tables, spec, objective=objective)
         except ValueError:

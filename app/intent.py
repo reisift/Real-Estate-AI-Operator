@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from . import quotes
+from . import quotes, scope
 
 _VERBS = (
     r"check|pull|run|rerun|execute|do|redo|get|build|give|show|start|generate|create|make|"
@@ -29,20 +29,22 @@ _NO = (
     r"(?:don['’]?t|dont|do not|never|stop|avoid|skip|no need to|"
     r"i don['’]?t want you to|i do not want you to|without)"
 )
+_STATE_NAME = "|".join(sorted(map(re.escape, scope.STATE_CODES), key=len, reverse=True))
+_STATE_TOKEN = rf"(?:(?i:{_STATE_NAME})|[A-Za-z]{{2}})"
 _PLACE = re.compile(
     r"\b(?:for|in|on)\s+(?P<named>[A-Za-z][A-Za-z.'’-]+(?:\s+[A-Za-z][A-Za-z.'’-]+)?)"
-    r"(?:\s+county)?(?:\s*,)?(?:\s+(?P<state>[A-Za-z]{2}))?\b"
+    rf"(?:\s+county)?(?:\s*,)?(?:\s+(?P<state>{_STATE_TOKEN}))?\b"
 )
 _STOP_PLACE = {
     "a", "an", "the", "our", "my", "this", "that", "these", "those", "market", "analysis",
     "buy", "box", "farm", "rank", "single", "family", "county", "state",
 }
-_STATES = {
-    "al", "ak", "az", "ar", "ca", "co", "ct", "de", "fl", "ga", "hi", "ia", "id", "il", "in", "ks",
-    "ky", "la", "ma", "md", "me", "mi", "mn", "mo", "ms", "mt", "nc", "nd", "ne", "nh", "nj", "nm",
-    "nv", "ny", "oh", "ok", "or", "pa", "ri", "sc", "sd", "tn", "tx", "ut", "va", "vt", "wa", "wi",
-    "wv", "wy", "dc",
-}
+_WINDOW = re.compile(
+    r"\b(\d+)\s*[- ]\s*(days?|weeks?|months?|years?)\b"
+    r"|\b(?:last|past|previous|prior)\s+(day|week|month|year)\b",
+    re.I,
+)
+_DATE_FIELD = re.compile(r"(?:sale|sold|close|closing|record(?:ed|ing)?).{0,12}date|date.{0,12}(?:sale|sold)", re.I)
 _CONTINUE = re.compile(
     r"\b(?:the|that|those|these|this|them|it)\s+(?:list|lists|rows|results?|properties|records|ones|data|csv|file)\b"
     r"|\b(?:send|give|hand|pass|share|forward)\b[^.!?\n]{0,40}\b(?:the|that|those|them|it)\b"
@@ -149,8 +151,30 @@ _WORK_TAIL = re.compile(
 )
 _SKIP_MOD = _STOP_PLACE | {
     "fresh", "new", "full", "quick", "last", "latest", "saved", "previous", "another", "same",
-    "please", "just", "only",
+    "please", "just", "only", "months", "month", "days", "day", "weeks", "week", "years", "year",
+    "sold", "properties", "property", "report", "list", "audit", "brief", "overlay", "example",
+    "tag", "results", "rows", "csv", "account", "records", "past", "within", "over",
 }
+
+
+def _county_name(words: str) -> str:
+    """The place immediately before County, ignoring window and skill words."""
+    found = ""
+    stop = _SKIP_MOD | {"run", "pull", "check", "for", "in", "on", "fresh", "show", "me", "every"}
+    for match in re.finditer(r"\bcounty\b", words, re.I):
+        tokens = re.findall(r"[A-Za-z][A-Za-z.'’-]*", words[:match.start()])
+        place = []
+        for token in reversed(tokens):
+            if token.casefold() in stop:
+                break
+            place.append(token)
+            if len(place) == 3:
+                break
+        if place:
+            found = " ".join(reversed(place))
+    return found
+
+
 _ADDRESS = re.compile(
     r"^\d+\w*\s+[A-Za-z0-9.'’-]+(?:\s+[A-Za-z0-9.'’-]+){0,6}"
     r"(?:\s*,\s*[A-Za-z0-9 .'-]+){0,3}$"
@@ -304,6 +328,67 @@ def _norm_county(value: str | None) -> str:
     return re.sub(r"\s+county$", "", " ".join(str(value or "").split()), flags=re.I).casefold()
 
 
+def state_code(value: str | None) -> str:
+    """Resolve a spelled-out state or abbreviation through the shared registry."""
+    raw = " ".join(str(value or "").replace(".", " ").split())
+    if not raw:
+        return ""
+    up = raw.upper()
+    if up in scope.STATE_NAMES:
+        return up
+    folded = raw.casefold()
+    if folded in scope.STATE_CODES:
+        return scope.STATE_CODES[folded]
+    compact = folded.replace(" ", "")
+    if compact in {"dc", "districtcolumbia", "districtofcolumbia"}:
+        return "DC"
+    for name, code in scope.STATE_CODES.items():
+        if name.replace(" ", "") == compact:
+            return code
+    return ""
+
+
+def mentioned_states(text: str | None, county: str | None = "") -> list[str]:
+    """Every state named in the request, ignoring a county that shares a state name."""
+    words = str(text or "")
+    found: list[str] = []
+    scan = words
+    place = _norm_county(county)
+    if place:
+        scan = re.sub(rf"\b{re.escape(place)}\s+county\b", " ", scan, flags=re.I)
+        if hit := re.search(rf"\b{re.escape(place)}\s+county\b(?:\s*,)?\s+({_STATE_TOKEN})\b", words, re.I):
+            token = hit.group(1)
+            if len(token) != 2 or token.isupper():
+                if code := state_code(token):
+                    found.append(code)
+    for match in re.finditer(rf"\b(?:{_STATE_NAME})\b", scan, re.I):
+        if code := state_code(match.group(0)):
+            found.append(code)
+    for match in re.finditer(r"\b([A-Z]{2})\b", scan):
+        if code := state_code(match.group(1)):
+            found.append(code)
+    out = []
+    for code in found:
+        if code not in out:
+            out.append(code)
+    return out
+
+
+def windows(text: str | None) -> set[tuple[str, int]]:
+    """Time windows named in the request, normalized so 1 year and 12 months compare."""
+    found: set[tuple[str, int]] = set()
+    for match in _WINDOW.finditer(live(text) or ""):
+        if match.group(1):
+            count, unit = int(match.group(1)), match.group(2).casefold().rstrip("s")
+        else:
+            count, unit = 1, match.group(3).casefold()
+        if unit == "year":
+            found.add(("month", count * 12))
+        else:
+            found.add((unit, count))
+    return found
+
+
 def _mentioned_county(text: str | None, county: str | None) -> bool:
     name = _norm_county(county)
     return bool(name) and re.search(rf"\b{re.escape(name)}(?:\s+county)?\b", str(text or ""), re.I) is not None
@@ -314,26 +399,25 @@ def named_place(text: str | None) -> dict:
     words = live(text)
     found = {}
     skip = _SKIP_MOD | {"run", "pull", "check", "for", "in", "on", "fresh"}
-    if match := re.search(r"\b((?:[A-Za-z][A-Za-z.'’-]+\s+){0,2}[A-Za-z][A-Za-z.'’-]+)\s+county\b", words, re.I):
-        parts = [p for p in match[1].split() if p.casefold() not in skip]
-        if parts:
-            found["county"] = " ".join(parts[-3:])
-        if state := re.search(r"\bcounty\b(?:\s*,)?\s+([A-Za-z]{2})\b", words[match.start():], re.I):
-            if state[1].casefold() in _STATES:
-                found["state"] = state[1].upper()
+    if county := _county_name(words):
+        found["county"] = county
+        if state := re.search(rf"\bcounty\b(?:\s*,)?\s+({_STATE_TOKEN})\b", words, re.I):
+            token = state[1]
+            if (len(token) != 2 or token.isupper()) and (code := state_code(token)):
+                found["state"] = code
     for match in _PLACE.finditer(words):
         named = (match["named"] or "").strip()
         bits = named.split()
-        if bits and bits[-1].casefold() in _STATES and not match["state"]:
-            found.setdefault("state", bits[-1].upper())
+        if bits and state_code(bits[-1]) and len(bits[-1]) == 2 and bits[-1].isupper() and not match["state"]:
+            found.setdefault("state", state_code(bits[-1]))
             named = " ".join(bits[:-1])
             bits = named.split()
         head = bits[0].casefold() if bits else ""
         if named and head not in skip and named.casefold() not in skip:
             found.setdefault("county", named)
         state = (match["state"] or "").strip()
-        if state and state.casefold() in _STATES:
-            found["state"] = state.upper()
+        if state and (len(state) != 2 or state.isupper()) and (code := state_code(state)):
+            found["state"] = code
     if not found.get("county"):
         body = re.sub(
             rf"^(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:{_VERBS})\s+"
@@ -365,11 +449,20 @@ def named_place(text: str | None) -> dict:
                     r"\b(?:market\s+(?:analysis|research|weather)|buy\s+box|farm\s+rank|value\s+band)\b",
                     body, re.I))):
             found["county"] = named
-    if match := re.search(r"\b([A-Z]{2})\b", words):
-        if match[1].casefold() in _STATES:
-            found.setdefault("state", match[1])
     if found.get("county"):
         found["county"] = re.sub(r"\s+county$", "", found["county"], flags=re.I)
+    states = mentioned_states(words, found.get("county") or "")
+    if len(states) > 1:
+        found["ambiguous"] = True
+        found.pop("state", None)
+    elif len(states) == 1:
+        found["state"] = states[0]
+    elif found.get("state"):
+        found["state"] = state_code(found["state"]) or found["state"]
+    county = found.get("county") or ""
+    if (county and state_code(county)
+            and not re.search(rf"\b{re.escape(county)}\s+county\b", words, re.I)):
+        found["ambiguous"] = True
     return found
 
 
@@ -378,11 +471,18 @@ def place_mismatch(text: str | None, args: dict | None) -> bool:
     words = live(text)
     named = named_place(words)
     args = args or {}
-    given = str(args.get("county") or args.get("city") or "").strip()
-    state = str(args.get("state") or "").strip()
+    query = args.get("query") if isinstance(args.get("query"), dict) else {}
+    given = str(args.get("county") or args.get("city") or query.get("county") or query.get("city") or "").strip()
+    state = str(args.get("state") or query.get("state") or "").strip()
+    market = bool(given or state)
+    if named.get("ambiguous") and market:
+        return True
     if named.get("county") and given and _norm_county(named["county"]) != _norm_county(given):
         return True
-    if named.get("state") and state and named["state"].casefold() != state.casefold():
+    want, got = state_code(named.get("state")), state_code(state)
+    if want and state and (not got or want != got):
+        return True
+    if want and given and not state:
         return True
     if given and (named.get("county") or named.get("state")) and not _mentioned_county(words, given):
         return True
@@ -398,21 +498,128 @@ def _marks(pattern, text: str | None) -> set[str]:
 
 
 def same_scope(text: str | None, original: str | None = "") -> bool:
-    """Saved rows stay usable only while market, source and named filters still match."""
+    """Saved rows stay usable only while market, source, filters and time windows still match."""
     if not original:
         return True
     words, prior = live(text), live(original)
     here, there = named_place(words), named_place(prior)
-    for key in ("county", "state"):
-        if here.get(key) and there.get(key) and here[key].casefold() != there[key].casefold():
-            return False
+    if here.get("ambiguous") or there.get("ambiguous"):
+        return False
+    if here.get("county") and there.get("county") and _norm_county(here["county"]) != _norm_county(there["county"]):
+        return False
+    if here.get("state") and there.get("state") and state_code(here["state"]) != state_code(there["state"]):
+        return False
     sources, old = _marks(_SOURCE, words), _marks(_SOURCE, prior)
     if sources and old and sources != old:
         return False
     filters, before = _marks(_FILTERISH, words), _marks(_FILTERISH, prior)
-    if filters and before and filters != before:
+    if filters and filters != before:
+        return False
+    asked, had = windows(words), windows(prior)
+    if asked and asked != had:
         return False
     return True
+
+
+def _query(table: dict | None) -> dict:
+    scope_ = dict((table or {}).get("scope") or {})
+    query = scope_.get("query")
+    if isinstance(query, dict):
+        scope_.update(query)
+    return scope_
+
+
+def dataset_windows(table: dict | None) -> set[tuple[str, int]]:
+    query = _query(table)
+    found: set[tuple[str, int]] = set()
+    for key in ("sold_within_months", "last_months"):
+        if type(query.get(key)) is int:
+            found.add(("month", query[key]))
+    months = query.get("months")
+    if type(months) is int:
+        found.add(("month", months))
+    elif isinstance(months, list) and months and not found:
+        found.add(("month", len(months)))
+    return found
+
+
+def _table(tables, name):
+    rows = list(tables or [])
+    by_id = [t for t in rows if t.get("id") == name]
+    if len(by_id) == 1:
+        return by_id[0]
+    matches = [t for t in rows if t.get("source") == name]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _narrower(asked: set[tuple[str, int]], held: set[tuple[str, int]]) -> bool:
+    if len(asked) != 1 or len(held) != 1:
+        return False
+    (unit, want), (had_unit, have) = next(iter(asked)), next(iter(held))
+    return unit == had_unit and want < have
+
+
+def _where_proves_window(table: dict | None, where: dict | None) -> bool:
+    rows = (table or {}).get("rows") or []
+    if not rows or not where:
+        return False
+    fields = [key for key in where if _DATE_FIELD.search(str(key))]
+    if not fields:
+        return False
+    return all(any(row.get(field) not in (None, "", []) for row in rows) for field in fields)
+
+
+def covers(text: str | None, table: dict | None, where: dict | None = None) -> bool:
+    """Whether this saved dataset can answer the requested market, window and filters."""
+    if not table:
+        return False
+    words = live(text)
+    query = _query(table)
+    named = named_place(words)
+    if named.get("ambiguous"):
+        return False
+    if named.get("county") and query.get("county") and _norm_county(named["county"]) != _norm_county(query.get("county")):
+        return False
+    if named.get("state") and query.get("state") and state_code(named["state"]) != state_code(query.get("state")):
+        return False
+    asked, held = windows(words), dataset_windows(table)
+    if asked:
+        if held and asked == held:
+            pass
+        elif held and _narrower(asked, held) and _where_proves_window(table, where):
+            pass
+        else:
+            return False
+    blob = json_blob(query)
+    proof = json_blob(where or {})
+    for mark in _marks(_FILTERISH, words):
+        if mark in {"sold"} and ("sold" in blob or "month" in blob):
+            continue
+        if mark in {"inmyaccount", "inmyrecords"} and ("inmyaccount" in blob or "inmyrecords" in blob
+                                                       or "in_my_account" in blob or "in_my_records" in blob):
+            continue
+        if mark not in blob and mark not in proof:
+            return False
+    return True
+
+
+def json_blob(value) -> str:
+    if isinstance(value, dict):
+        return "".join(json_blob(k) + json_blob(v) for k, v in value.items())
+    if isinstance(value, (list, tuple, set)):
+        return "".join(json_blob(v) for v in value)
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
+
+
+def saved_covers(text: str | None, tables, spec: dict | None, original: str | None = "") -> bool:
+    """Reuse is allowed for the same query, or a narrower one the saved rows can still prove."""
+    spec = spec or {}
+    words, prior = live(text), live(original)
+    asked = prior if prior and same_scope(words, prior) and not windows(words) else words
+    table = _table(tables, spec.get("dataset"))
+    if table is None:
+        return True
+    return covers(asked, table, spec.get("where") if isinstance(spec.get("where"), dict) else {})
 
 
 def continues(text: str | None, original: str | None = "") -> bool:
@@ -422,7 +629,7 @@ def continues(text: str | None, original: str | None = "") -> bool:
         return False
     if _NEW_WORK.search(words) and not _POINTS_BACK.search(words):
         return False
-    if original and named_place(words) and not same_scope(words, original):
+    if original and not same_scope(words, original):
         return False
     return bool(_POINTS_BACK.search(words) or _CONTINUE.search(words))
 

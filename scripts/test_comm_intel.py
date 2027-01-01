@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from app import intent, jobs, lookups, objectives, quotes, runner
+from app import intent, jobs, lookups, objectives, quotes, runner, scope
 
 
 PLACE = {"county": "Wake", "state": "NC", "property_type": "single family"}
@@ -230,6 +230,44 @@ class IntentTests(unittest.TestCase):
         self.assertFalse(intent.place_mismatch("run the Maple example tag report",
                                                {"county": "Maple", "state": "NC"}))
 
+    def test_spelled_out_states_bind_the_complete_market(self):
+        missed, rejected = [], []
+        for code, name in scope.STATE_NAMES.items():
+            if code == "DC":
+                continue
+            text = f"Run a market analysis for Orange County, {name}"
+            wrong = {"county": "Orange", "state": "CA" if code != "CA" else "FL"}
+            if not intent.place_mismatch(text, wrong):
+                missed.append(name)
+            if intent.place_mismatch(text, {"county": "Orange", "state": code}):
+                rejected.append(name)
+            if intent.place_mismatch(text, {"county": "Orange", "state": name}):
+                rejected.append(name)
+        self.assertFalse(missed or rejected, f"missed {missed}, rejected {rejected}")
+        self.assertEqual(jobs.direct_grants({**OP, "text": "Run a market analysis for Orange County, Florida"},
+                                            {"county": "Orange", "state": "CA"}, "market_analysis"), [])
+        self.assertEqual(jobs.direct_grants({**OP, "text": "Run a market analysis for Orange County, Florida"},
+                                            {"county": "Orange", "state": "FL"}, "market_analysis"), ["commit_map"])
+        self.assertEqual(jobs.direct_grants({**OP, "text": "Run a market analysis for Orange County, Florida"},
+                                            {"county": "Orange", "state": "Florida"}, "market_analysis"),
+                         ["commit_map"])
+        self.assertEqual(jobs.direct_grants({**OP, "text": "Run a market analysis for Washington County, Oregon"},
+                                            {"county": "Washington", "state": "TN"}, "market_analysis"), [])
+        self.assertEqual(jobs.direct_grants({**OP, "text": "Run a market analysis for Orange County, North Carolina"},
+                                            {"county": "Orange", "state": "NC"}, "market_analysis"), ["commit_map"])
+        self.assertTrue(intent.place_mismatch("Run the Maple example tag report for Orange County, Florida",
+                                              {"county": "Orange", "state": "CA"}))
+        self.assertFalse(intent.place_mismatch("Run the Maple example tag report for Orange County, Florida",
+                                               {"county": "Orange", "state": "FL"}))
+        self.assertTrue(intent.named_place("Run a market analysis for Washington").get("ambiguous"))
+        self.assertEqual(jobs.direct_grants({**OP, "text": "Run a market analysis for Washington"},
+                                            {"county": "Washington", "state": "TN"}, "market_analysis"), [])
+        underwrite = "Underwrite 100 Sample Street, Raleigh, NC 27601"
+        self.assertFalse(intent.place_mismatch(underwrite, {"address": "100 Sample Street, Raleigh, NC 27601"}))
+        self.assertEqual(jobs.direct_grants({**OP, "text": underwrite},
+                                            {"address": "100 Sample Street, Raleigh, NC 27601"}, "underwrite"),
+                         ["commit_map", "post"])
+
     def test_advice_history_and_how_to_are_not_execution(self):
         for text in ("Can you tell me if I should run a market analysis for Wake County NC?",
                      "Please tell me when you last ran a market analysis for Wake County NC",
@@ -263,10 +301,37 @@ class IntentTests(unittest.TestCase):
                 self.assertFalse(intent.continues(text, prior), text)
                 self.assertFalse(intent.same_scope(text, prior), text)
         self.assertFalse(intent.reuses_saved("Show me every SiftMap property in Wake County NC as a csv", prior))
-        self.assertTrue(intent.same_scope("Search Wake County sold properties over 12 months",
-                                          "Search Wake County sold properties over 6 months"))
+        self.assertFalse(intent.same_scope("Search Wake County sold properties over 12 months",
+                                           "Search Wake County sold properties over 6 months"))
         self.assertFalse(intent.continues("Search Wake County sold properties over 12 months",
                                           "Search Wake County sold properties over 6 months"))
+        twelve = "Show me SiftMap properties in my account sold in the last 12 months in Wake County NC as a CSV"
+        self.assertTrue(intent.reuses_saved("Show me the same list as a csv", twelve))
+        self.assertTrue(intent.same_scope("Show me the same list as a csv", twelve))
+        for months in (3, 6, 24):
+            follow = f"Show me the same list as a csv for only the last {months} months"
+            with self.subTest(follow):
+                self.assertFalse(intent.same_scope(follow, twelve), follow)
+                self.assertFalse(intent.reuses_saved(follow, twelve), follow)
+                self.assertFalse(intent.continues(follow, twelve), follow)
+        saved = {"id": "siftmap-1", "source": "siftmap",
+                 "scope": {"query": {"county": "Wake", "state": "NC", "in_my_account_mode": "in",
+                                     "sold_within_months": 12}},
+                 "rows": [{"address": "0 Fixture Rd", "zip": "27601", "county": "Wake", "state": "NC"}]}
+        self.assertTrue(intent.saved_covers("Show me the same list as a csv", [saved],
+                                            {"dataset": "siftmap"}, twelve))
+        self.assertFalse(intent.saved_covers(
+            "Show me the same list as a csv for only the last 3 months", [saved],
+            {"dataset": "siftmap"}, twelve))
+        self.assertFalse(intent.saved_covers(
+            "Show me the same list as a csv for only the last 24 months", [saved],
+            {"dataset": "siftmap"}, twelve))
+        dated = {**saved, "rows": [{**saved["rows"][0], "sale_date": "2026-11-01"}]}
+        self.assertTrue(intent.covers(
+            "Show me the same list as a csv for only the last 3 months", dated,
+            {"sale_date": {"gte": "2026-10-01"}}))
+        self.assertFalse(intent.same_scope(
+            "Show me the same list as a csv of vacant properties", twelve))
 
     def test_quoted_address_does_not_authorize_the_rest_of_the_quote(self):
         mixed = 'My coworker wrote "12 Oak St. Run a market analysis for Wake County NC".'
