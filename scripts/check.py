@@ -25,7 +25,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from skill_paths import find_skill_dir, iter_skill_dirs  # noqa: E402
 
 APP_MODULES = [
-    "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.privacy", "app.brain", "app.skills", "app.runner", "app.asks",
+    "app.config", "app.registry", "app.bus", "app.state", "app.llm", "app.privacy", "app.brain",
+    "app.learning", "app.lesson_access", "app.lesson_chat", "app.skills", "app.runner", "app.asks",
     "app.scheduler", "app.dispatcher", "app.hello", "app.spend", "app.main", "app.channels", "app.chat", "app.inbox",
     "app.gateway", "app.discord_api", "app.discord_gateway", "app.slack_api", "app.slack_gateway", "app.lookups", "app.late_limits", "app.delegable",
     "app.supervisor", "app.discord_audio", "app.listening", "app.rooms", "app.conversation", "app.work", "app.jobs",
@@ -1297,6 +1298,8 @@ def check_replays() -> None:
         "test_live_team",
         "test_custom_team",
         "test_new_agent",
+        "test_learning",
+        "test_lesson_chat.LessonChat",
         "test_team_core",
         "test_comm_intel",
         "test_usage_policy",
@@ -1379,7 +1382,10 @@ def check_templates() -> None:
     skill = REPO / "templates" / "skill"
     agent = REPO / "templates" / "agent"
     for path in (skill / "SKILL.md", skill / "ab_cases.yaml", skill / "scripts" / "tag_report.py",
-                 skill / "adapter.py.txt", skill / "test_example.py.txt", skill / "fixture.json", agent / "agent.yaml", agent / "CLAUDE.md"):
+                 skill / "adapter.py.txt", skill / "test_example.py.txt", skill / "fixture.json", agent / "agent.yaml", agent / "CLAUDE.md",
+                 agent / "brain" / "learning.md", agent / "brain" / "identity.yaml",
+                 REPO / "scripts" / "create_agent.py", REPO / "scripts" / "init_agent_brain.py",
+                 REPO / "scripts" / "review_lesson.py"):
         if not path.is_file():
             problem(f"{path.relative_to(REPO).as_posix()} is missing (guides/HOW_TO_CREATE_A_SKILL.md)")
             return

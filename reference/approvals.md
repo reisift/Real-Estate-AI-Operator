@@ -11,6 +11,8 @@ Every write and every paid pull needs the operator's yes. This page says what co
 | Turn a sequence on | Its own preview and yes. A new one is always saved off | `clients/datasift_account.py` |
 | Comps or rehab note on a record | The operator asking for that post, for that address, in the same message | `app/jobs.py` `approvals` |
 | **Underwrite, buyer list, market analysis** | **The request itself** (below) | `app/jobs.py` `direct_grants` |
+| A proposed lesson | The designated reviewer in `LEARNING_REVIEWERS` answering the delivered question with a yes, or a plain no to decline. See `reference/learning-integration.md` | `app/jobs.py` `lesson_answer`, `app/lesson_chat.py` `settle` |
+| A direct Brain fact | An authorized sender's whole message explicitly asking to keep that exact fact | `app/lesson_chat.py` `brain_tool` |
 | Anything on a schedule | Nothing does. Scheduled runs can't write or spend | `app/runner.py` |
 | A teammate's request or handoff | Nothing does. It carries no permission | `app/jobs.py` `scoped_args`, `direct_grants` |
 

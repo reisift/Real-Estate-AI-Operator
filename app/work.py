@@ -10,7 +10,7 @@ import time
 import uuid
 from copy import deepcopy
 
-from . import bus, chat, conversation, jobs, objectives, origin, privacy, rate_queue, rooms, spend, timings
+from . import bus, chat, conversation, jobs, lesson_access, objectives, origin, privacy, rate_queue, rooms, spend, timings
 from . import evidence as checks
 
 LEASE_SECONDS = 90
@@ -63,7 +63,7 @@ def _finding(child, parent=None):
         # Checked again where the parent picks it up. Only the fact that it was withheld goes on.
         result, evidence, came = {}, origin.withheld(), None
         child = {**child, "error": ""}
-        if data.get("drew_on") or not data.get("bound") and (data.get("delegated") or child["task_type"] == "specialist") \
+        if data.get("drew_on") or lesson_access.of(data) or not data.get("bound") and (data.get("delegated") or child["task_type"] == "specialist") \
                 and child["task_type"] != "assignment_add":
             data = {**data, "text": "", "expected": ""}  # A model wrote this from what was read.
     reports = [a["file"]["name"] for a in evidence.get("attachments", []) if a.get("file")]
@@ -105,7 +105,7 @@ def _finding(child, parent=None):
         if action in jobs._READS:
             finding["action"] = action
             if data.get("delegated") and isinstance(data["args"].get("args"), dict) \
-                    and not (data.get("drew_on") and evidence.get("withheld")):
+                    and not ((data.get("drew_on") or lesson_access.of(data)) and evidence.get("withheld")):
                 finding["target"] = data["args"]["args"]
             if action not in objectives.DISCOVERY and not objectives.read_ok(evidence.get("facts")) \
                     and origin.kept(came) is None:
@@ -184,22 +184,27 @@ def start(task):
             kind=row["task_type"], hop=row["hop"], internal=bool(row["parent_task_id"]),
             task_id=str(row["id"]), conversation_id=row.get("conversation_id") or "",
         )
+        if row.get("conversation_id"):
+            data.setdefault(lesson_access.COMPANY, "")  # Queued with no company on record: no learned knowledge.
         if origin.adrift(data) and _fresh(row):
             # A retry of the operator's own words starts over from what this connection may see.
-            row["payload"].pop("drew_on")
-            data.pop("drew_on")
+            for held in ("drew_on", lesson_access.FIELD):
+                row["payload"].pop(held, None)
+                data.pop(held, None)
             if data.get("objective"):
                 row["payload"]["objective"] = objectives.contract(_asked(data))
                 data["objective"] = deepcopy(row["payload"]["objective"])
             tx.save(row)
         if row["conversation_id"] and not (data.get("checkpoint") or {}).get("prompt"):
             data["verified"] = []
-            drew_on = []
+            drew_on, lessons = [], []
             data["history"], data["active"] = conversation.context(tx, row, verified=data["verified"],
-                                                                   drew_on=drew_on)
+                                                                   drew_on=drew_on, lessons=lessons)
             reads = row["task_type"] in ("operator_message", "team_chat", "practice") and not data.get("direct_reply")
             if drew_on and reads and not data.get("drew_on"):
                 data["drew_on"] = drew_on[0]
+            if lessons and reads:
+                lesson_access.keep(data, {lesson_access.FIELD: lessons})
         if data.get("resume") or data.get("reuse_saved"):
             children = conversation.dependencies(tx, row)
             if data.get("reuse_saved") and data.get("reuse_from"):
@@ -235,6 +240,7 @@ def _asked(data):
 
 def _lean_on(data, children, earlier=None):
     """Keep the owner of saved results a resumed turn is given. Sealed work stamps its own."""
+    lesson_access.keep(data, *(s["payload"] for s in children if not origin.elsewhere(s, data)))
     if data.get("drew_on") or origin.held(data) or (data.get("checkpoint") or {}).get("seal") \
             or (data.get("objective") or {}).get("outcomes"):
         return
@@ -323,11 +329,13 @@ def save(task, started, run):
             result["evidence"] = privacy.mask_phones(run.evidence)
         if started.get("drew_on"):
             data["drew_on"] = started["drew_on"]
+        lesson_access.keep(data, started)
         if started.get("refused_skills"):
             data["refused_skills"] = list(started["refused_skills"])
             tx.event(row["id"], row["target_agent"], "refused", {"skills": list(started["refused_skills"])})
         if (result.get("evidence") or {}).get("withheld") and not run.children:
             data.pop("drew_on", None)  # Only the notice is left.
+            data.pop(lesson_access.FIELD, None)
         if getattr(run, "text_only", False):
             result["text_only"] = True
         if run.dataset and row["task_type"] == "dataset_read":
@@ -470,6 +478,7 @@ def failed(task, message, calls=None, *, started=None):
                 row["result"] = _usage(row, calls, len(calls))
             if started and started.get("drew_on"):
                 row["payload"]["drew_on"] = started["drew_on"]
+            lesson_access.keep(row["payload"], started)
             tx.event(row["id"], row["target_agent"], "run_error", {"reason": message})
             _missing(tx, row, message)
 

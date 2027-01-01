@@ -38,7 +38,7 @@ What an agent does:
 - Reads `TEAM.md` + the `brain/datasift/` course pages (always) + filled operator `brain/` pages from the interview.
 - Looks up DataSift help articles and customer stories in `brain/datasift/features/` and `brain/datasift/case-studies/` when a question needs one.
 - Decides whether a message needs a **skill** tool, then calls it.
-- Calls **`update_brain`** when a skill or the operator teaches a lasting company/operator fact (persists in `kv_state` for Fly; skips one-off seller dossiers).
+- Calls **`update_brain`** when an authorized operator explicitly asks to keep a lasting fact, and **`propose_lesson`** for its own conclusions, which wait for a reviewer's yes (persists in `kv_state` for Fly; skips one-off seller dossiers).
 - Writes the chat reply (Anthropic for normal chat; after a skill runs, that skill’s A/B-picked model writes the summary).
 
 An agent with **zero skills** can still chat, but it has no business data: every account read is refused until it holds the shared reader or a specialist skill. Diggs without `datasift-record-lookup` can talk about research; he can't run the lookup.

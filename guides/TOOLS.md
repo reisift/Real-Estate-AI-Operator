@@ -118,5 +118,5 @@ Full map: [`HOW_THE_PIECES_FIT.md`](HOW_THE_PIECES_FIT.md).
 | **Script** | Plain Python under `Skills/<skill>/scripts/` that does the work (usually DataSift). |
 | **App** | One function, not a skill. The phone is `SiftStack/apps/SiftPhone`. SMS and the county scraper are still one folder each. |
 | **Schedule** | A skill that runs on its own at a set time, like Roma's report every morning. Set in `agents/<name>/agent.yaml`. |
-| **`brain/`** | Your company facts (from the interview). Agents read filled pages and may append durable learnings via `update_brain` (saved in the cloud key/value store). |
+| **`brain/`** | Your company facts (from the interview). Agents read filled pages and save a fact an authorized operator explicitly asks to keep via `update_brain`. Their own conclusions go through `propose_lesson` for review (saved in the cloud key/value store). |
 | **`AGENTS.md`** | Instructions for the AI coding assistant. Each agent also has `agents/<name>/CLAUDE.md` (that employee's job description). |

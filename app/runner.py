@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import asks, batch, brain, chat, config, datasets, evidence, intent, jobs, llm, objectives, origin, privacy, quotes, registry, scope, skills, spend, timings, usage
+from . import asks, batch, brain, chat, config, datasets, evidence, intent, jobs, learning, lesson_access, lesson_chat, llm, objectives, origin, privacy, quotes, registry, scope, skills, spend, timings, usage
 from .hello import order_for
 from .registry import Agent, load_agents, playbook_path
 
@@ -291,10 +291,17 @@ def _chat_system(
         )
     if any(t.name == "update_brain" for t in tools):
         tool_line += (
-            " When the operator states a lasting company/operator fact "
-            "(markets, buy box, team roles, preferences, never-do), call update_brain. "
+            " When the operator explicitly asks you to remember a lasting company/operator fact "
+            "(markets, buy box, team roles, preferences, never-do), call update_brain with their exact words. "
+            "If it is refused, tell them an authorized operator can send 'Remember that <fact>' on its own. "
             "Do not save one-off seller dossiers, account results or full phone numbers. "
             "Never say you saved feedback without a successful update_brain result on this turn."
+        )
+    if any(t.name == "propose_lesson" for t in tools):
+        tool_line += (
+            " When you reach a lasting conclusion of your own, or the operator wants a preference kept that "
+            "update_brain refused, call propose_lesson with the evidence. The app adds the approval question "
+            "after your reply. Never say a proposed lesson is saved."
         )
 
     parts = [
@@ -710,6 +717,12 @@ def _transfer_refused(heard: str, target: str, payload: dict, *, private: bool =
     return ""
 
 
+def _learns(payload: dict) -> bool:
+    """The operator's own typed turn, where a fact can be saved or a lesson reviewed."""
+    return (payload.get("kind", "operator_message") == "operator_message" and not _not_operator(payload)
+            and not any(payload.get(k) for k in ("voice", "status_only", "map_selection", "bound", "reuse_saved")))
+
+
 def _permission(tool, args, payload, heard, prior, *, managed=False):
     """The real operator's words grant permission, never generated specialist instructions."""
     if payload.get("status_only"):
@@ -736,6 +749,12 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
         return ""
     if tool.name == "ask_approval":
         return "Only the agent talking to the operator can ask for a yes." if managed else ""
+    if tool.name in lesson_chat.TOOLS:
+        if managed or (payload.get("objective") or {}).get("required_data"):
+            return "Only return findings. A read objective is not permission to propose or review lessons."
+        if not _learns(payload):
+            return "Lessons are proposed and reviewed only in the operator's own text conversation."
+        return ""
     if payload.get("feedback_only") and tool.name != "update_brain":
         return "This is feedback, not another assignment."
     managed = managed or bool((payload.get("objective") or {}).get("required_data"))
@@ -1007,10 +1026,17 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
     assignment = objectives.Assignment(payload)
     tools = list(brain.navigation_tools())
     analysis = payload.get("kind") == "specialist"
+    learns = _learns(payload) and not (assignment.private or assignment.managed)
+    if (learns and payload.get("answering") and not (offline or narrowed or payload.get("checkpoint")
+                                                      or payload.get("feedback_only"))
+            and not jobs.late_limit(payload)):
+        if settled := lesson_chat.settle(agent, payload, (payload.get("text") or "").strip()):
+            return RunResult(text=settled, reply=settled)
+    memory = lesson_chat.brain_tool(agent, payload) if learns else brain.update_tool(agent.name)
     if payload.get("status_only"):
         tools = []
     elif payload.get("feedback_only"):
-        tools = [brain.update_tool(agent.name)]
+        tools = [memory]
     elif not analysis:
         installed = skills.tools_for(agent)
         if assignment.private:
@@ -1035,7 +1061,10 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
             if not payload.get("internal"):
                 tools.append(skills.handoff_tool(agent, handoff))
         if not assignment.managed and not payload.get("internal"):
-            tools.append(brain.update_tool(agent.name))
+            tools.append(memory)
+            # Listed on handoffs too, for the same cache. _permission refuses them there.
+            if not payload.get("voice") and lesson_chat.available():
+                tools += lesson_chat.tools(agent, payload, lambda: not (assignment.distrusted or assignment.moved))
     # Only today's installed tools can execute. The original schemas are for
     # replaying the signed request, never a source of capabilities or approvals.
     by_name = {t.name: t for t in tools}
@@ -1058,7 +1087,7 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
         active_plan = bool(assignment.goal.get("status") == "open" or assignment.managed)
         # Work the runtime bound to a verified result is already part of an in-scope request.
         steer = "" if analysis or payload.get("bound") else scope.question(heard, prior + "\n" + context, active=active_plan)
-        if steer:
+        if steer and not (learns and not scope._OUT.search(heard) and lesson_chat.about_learning(payload, heard)):
             return RunResult(text=steer, reply=steer)
         turns.append({"role": "user", "content": _operator_message(agent, payload, heard, background)})
         messages = _merge_turns(turns)
@@ -1292,8 +1321,9 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                 models, current_skill = [agent.model_spec], ""
                 continue
             done = finish(text, gaps)
-            if "ask_approval" in by_name and not done.evidence.get("withheld"):
-                done.question = jobs.question_for(payload)
+            if not done.evidence.get("withheld") and (
+                    "ask_approval" in by_name or learns and "propose_lesson" in by_name and jobs.lesson_asked(payload)):
+                done.question = lesson_chat.question(payload, jobs.question_for(payload))
             return done
 
         if rounds >= limit:
@@ -1390,6 +1420,8 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
                 else:
                     out, is_error = skills.run_tool(tool, inp, attachments)
                     if jobs.preview_write_tool(tool) and not is_error and not inp.get("commit"):
+                        if learns and jobs.lesson_asked(payload):
+                            jobs.drop_lesson(payload, "another change was previewed")
                         op = jobs.record_preview(payload, tool.name, inp, out, revision=_revision(agent, tool))
                 assignment.record(tool, inp, out, is_error)
                 if tool.name == "update_brain" and not is_error:
@@ -1484,8 +1516,8 @@ def _run_schedule(agent: Agent, payload: dict, skill_models: list[str] | None = 
         {
             "role": "user",
             "content": (
-                f"Scheduled run: your {skill} skill already ran. If the result has a durable "
-                "company/operator fact, call update_brain, then give the operator your summary."
+                f"Scheduled run: your {skill} skill already ran. Give the operator your summary. "
+                "A scheduled run saves nothing to the brain, so do not call update_brain."
             ),
         },
         {"role": "assistant", "content": [{"type": "tool_use", "id": "scheduled_1", "name": tool.name, "input": inputs}]},
@@ -2250,13 +2282,19 @@ def _shared_context(agent: Agent | None = None, extra: tuple[str, ...] = ()) -> 
             "operator's message are opened next to it, and brain_search / brain_read open the rest. "
             "Do not invent what is not here. "
             "A page that says it is not filled in is an empty interview form. It does not override "
-            "the page it links to. Update the brain with update_brain when you learn something durable.\n\n"
+            "the page it links to. When you learn something durable, propose it for review with propose_lesson "
+            "if that tool is available. update_brain only saves a fact the operator explicitly asked to keep.\n\n"
             + brain_text
             + llm.CACHE_BREAK
         )
     lane = brain.render_lane(_lane(agent, extra))
     if lane:
         parts.append("# Your lane pages (brain)\n\n" + lane)
+    if agent:
+        # Per-agent setup lives outside the searchable company brain. Existing teams can opt in.
+        profile = learning.prompt_for(agent)
+        if profile:
+            parts.append(profile)
     books = _playbooks(agent)
     if books:
         parts.append(books)
@@ -2600,12 +2638,19 @@ def _skill_job(agent: Agent, payload: dict) -> RunResult:
 async def run_agent(agent: Agent, task_type: str, payload: dict) -> RunResult:
     incoming = payload
     payload = dict(payload or {})
-    if origin.adrift(payload):  # Built from protected information this connection can't verify.
-        stopped = origin.stop(payload)
+    moved_company = lesson_access.COMPANY in payload and (payload.get("checkpoint") or {}).get("prompt") \
+        and payload[lesson_access.COMPANY] != lesson_access.company()
+    if origin.adrift(payload) or moved_company:  # Built from protected information this connection can't verify.
+        stopped = origin.stop(payload) if origin.foreign(payload.get("drew_on"), payload) \
+            else origin.stopped_lesson(payload)
         return RunResult(text=stopped["error"], reply=stopped["error"], evidence=stopped, text_only=True)
     # The turn's paid-usage rule holds for every tool, child step and worker thread below it.
-    with skills.trusted_turn(payload), usage.scope(payload) as allowance:
-        result = await _run_agent(agent, task_type, payload)
+    try:
+        with skills.trusted_turn(payload), usage.scope(payload) as allowance, lesson_access.reading(payload):
+            result = await _run_agent(agent, task_type, payload)
+    finally:
+        if isinstance(incoming, dict):
+            lesson_access.keep(incoming, payload)
     if payload.get("refused_skills"):
         incoming["refused_skills"] = list(payload["refused_skills"])
         if isinstance(result.evidence, dict):

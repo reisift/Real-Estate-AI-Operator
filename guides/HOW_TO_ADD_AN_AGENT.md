@@ -14,54 +14,62 @@ Add a person when a job is big enough to deserve its own owner. Smaller capabili
 
 ---
 
-## 1. Create the agent folder
+## 1. Define the job and the learning goal
 
-```text
-agents/<name>/
-  agent.yaml          # identity, Hello World intro, schedules
-  CLAUDE.md           # persona + rules (injected into the system prompt)
-  .claude/skills/     # installed skills (created by scripts/install_skill.py, never by hand)
+Ask the operator four questions before creating the employee. Reuse any answers they already gave you.
+
+1. What role should this employee own? What should they pass to someone else?
+2. What can they help you do today with the information and skills they have?
+3. What question about your business should they help answer over time?
+4. What evidence would show improvement, and who reviews a proposed change?
+
+For example, a follow-up coach could help a lead manager review seller replies. The operator wants to know which follow-up questions lead to appointments. They will compare appointments per 100 eligible conversations, and check whether the same types of sellers were eligible.
+
+Run this from the repo root in the project environment. Use a short lowercase ID for the folder. The display name can contain spaces. Keep the answers general enough to share with anyone who can read the repo.
+
+```sh
+python scripts/create_agent.py casey --display-name "Casey Lee" --role "Follow-up coach" --job "Review seller replies supplied in chat and suggest one question. Leave calls to the lead manager." --learn "Which follow-up questions lead to appointments?" --measure "Appointments per 100 eligible seller conversations, by question type." --reviewer "Sales lead"
 ```
 
-Start from the templates, not from another employee. `templates/agent/agent.yaml` and `templates/agent/CLAUDE.md` are the minimum, and `python scripts/check.py` tests them. Copying Quinn or Roma would copy their skills' settings, schedules and spending.
+The command uses the active agents directory (`AGENTS_DIR`, normally `agents/`) and the clean template. It refuses to replace existing files, and it refuses a stable id another employee already holds. A failed creation leaves the existing roster unchanged. Review these files before connecting chat.
 
-```powershell
-# Windows
-New-Item -ItemType Directory agents\casey
-Copy-Item templates\agent\agent.yaml, templates\agent\CLAUDE.md agents\casey\
+| File under `agents/casey/` | What to review |
+|---|---|
+| `agent.yaml` | Role, job, name, channel, introduction and access settings. Edit the role or job here when responsibilities change. |
+| `CLAUDE.md` | How Casey should talk, where the job stops and who takes over. |
+| `brain/identity.yaml` | Stable `id` and reviewer. Keep `id` when the display name changes. |
+| `brain/learning.md` | The business question, evidence of progress and reviewer. Change these as the business changes. |
+
+Casey starts with chat only, zero automatic paid opens, no installed skills and no schedules. The command creates no chat accounts. Use the existing skill installer when you are ready. A role or learning goal never grants access.
+
+The employee’s own prompt loads the role and job from the manifest alongside the learning page. The page stays outside the searchable company `brain/`. Anyone with file access can still read it. Keep credentials, customer details, individual records and performance logs out of this folder.
+
+Five stores stay separate. Approved company pages live in `brain/`. Casey’s goal and reviewed notes stay in Casey’s folder and company-scoped store. A proposed lesson waits for review. Verified outcomes keep the evidence. Chat history is temporary and is not written into those stores.
+
+A suggested lesson is proposed with the exact text, why it matters and the evidence. Ask the reviewer whether to remember that exact lesson. A refusal saves nothing. An approval copies only that stored lesson. Guesses, seller details, permissions, spending and business-rule changes are refused.
+
+```sh
+python scripts/review_lesson.py list
+python scripts/review_lesson.py decide <proposal-id> approve --reviewer "Sales lead" --lesson "Exact proposed lesson"
+python scripts/review_lesson.py decide <proposal-id> refuse --reviewer "Sales lead"
 ```
 
-```bash
-# Mac
-mkdir agents/casey && cp templates/agent/agent.yaml templates/agent/CLAUDE.md agents/casey/
-```
+Review needs durable `DATABASE_URL` storage. In memory mode the queue lives only in the running process, so this command stops and says so. A restart clears an in-memory queue. Set `LEARNING_ACTOR` to the designated reviewer before listing or deciding. A missing or unrelated reviewer sees no pending lessons. The `--reviewer` flag alone is not authentication.
 
-Then edit `agents/casey/agent.yaml`:
+**Review in chat.** Set `LEARNING_REVIEWERS` in `.env` or Fly secrets to the reviewer's Discord or Slack user ID and the same reviewer name, for example `LEARNING_REVIEWERS=123456789012345678=Sales lead`. Separate several with `;`. Until it is set, nobody can approve lessons or save facts in chat. Casey posts the exact lesson, and the reviewer replies `yes` or `no`. Ask Casey to "review the next pending lesson" to pick one up later. To save a company fact directly, send `Remember that <fact>` as its own message. See [learning in chat](../reference/learning-integration.md).
+
+**This sets a goal.** It does not collect outcomes, retrain a model or change a playbook. Ask Casey to review supplied evidence before suggesting a change. If outcomes are missing, Casey should tell you what is needed.
+
+For an existing employee, keep their files in place. Run `python scripts/init_agent_brain.py` to add only a missing `brain/identity.yaml`. Review `role` and `job_for_operator` in their manifest. To opt in to a learning goal, create only the missing `brain/learning.md` from [the learning template](../templates/agent/brain/learning.md). Replace the three placeholders with approved answers. Leave any existing learning page intact. Employees without this page keep their prior prompt.
+
+The team settings in `agent.yaml` are separate from the learning goal. For example, you can choose who speaks next and which shared Brain pages Casey loads.
 
 ```yaml
-name: casey
-display_name: Casey
-channel: "#casey"            # own channel (guides/HOW_TO_SET_UP_CHANNELS.md)
-icon: ":handshake:"          # Slack only: the emoji Casey posts with
-role: Acquisitions Agent
-job_for_operator: >
-  One sentence on what Casey will do for the operator.
-introduction: >
-  Casey (Acquisitions). Right now I'm a clean slate you can talk to.
 next_teammate: null          # who speaks after Casey in Hello World (null = last)
 # practice: seller           # optional: training mode practices seller calls
 model: claude-sonnet-5-5     # Chat, voice and routing use Anthropic. Skills pick their own.
 brain: []
-detail_opens_per_pull: 0     # paid SiftMap opens per pull without asking; 0 = always ask
-assignments: {}              # per-skill settings (guides/HOW_TO_ADD_A_SKILL.md step 2)
-schedules: []                # optional: guides/HOW_TO_SCHEDULE_A_SKILL.md
 ```
-
-A new employee can't spend or run anything on its own. `detail_opens_per_pull` left out means 0. Raise it only when you decide Casey may open paid property detail without a confirm code. Nothing in the persona, title or intro grants a write or spend; only installed skills, these settings and your yes in chat do.
-
-Keep `model` aligned with `AGENT_MODEL` in `app/config.py`. Copying an old manifest won't switch an employee back to an older model or route their conversations through OpenRouter.
-
-`CLAUDE.md`: change the name, role and job paragraph in the copied template. Name only what Casey's installed skills do. Right now that's nothing, so the intro says so.
 
 ## 2. Platform touchpoints
 
@@ -96,7 +104,7 @@ The same goes for everything else shared. People can call Casey by `name:` or `d
 
 `hello world` / `meet the team` in the team chat starts with the team lead from `channels.yaml`, follows each `next_teammate`, then includes everyone else. Each agent posts its own `introduction` from `agent.yaml`. No LLM call, so it works before any skill exists. Keep each intro to one or two sentences: name, role, what they do today, then hand to `next_teammate`.
 
-## 5. Give Casey a job
+## 5. Give Casey the skills for the job
 
 A new employee starts as a blank slate who can chat. **If Casey should answer from your DataSift account, add the shared reader first:**
 

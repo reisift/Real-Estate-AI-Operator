@@ -26,6 +26,8 @@ _INLINE = frozenset({
     "hand_off",
     "delegate",
     "update_brain",
+    "propose_lesson",
+    "list_lesson_proposals",
     "brain_search",
     "brain_list",
     "brain_read",
@@ -186,6 +188,7 @@ _OBJECTS = (
     ("status", r"(?:property )?status"), ("option", r"option"), ("field", r"(?:custom )?field"), ("group", r"(?:field )?group"),
     ("folder", r"folder"), ("board", r"(?:siftline )?board"), ("column", r"column|phase"), ("card", r"card"),
     ("sequence", r"sequence|automation"), ("preset", r"preset"), ("price", r"price book|price|rate|tier"),
+    ("lesson", r"lesson"),
 )
 _CALLED = {  # The same word means something narrower in these tools.
     ("siftmap_filter_presets", "preset"): rf"(?:siftmap |map )?(?:{_FILTER})",
@@ -326,6 +329,9 @@ def record_preview(payload: dict, tool_name: str, args: dict, out: str, *, super
         "account": account_id(),
         "expires_at": time.time() + APPROVAL_TTL_SECONDS,
     }
+    if tool_name == LESSON_TOOL:
+        # The exact proposal this question is about. Only the runtime reads it back.
+        entry.update(labels={}, does=["create"], old="", new="", spelled={}, lesson=dict(args))
 
     def _add(old):
         items = [i for i in (old if isinstance(old, list) else []) if isinstance(i, dict)]
@@ -855,6 +861,9 @@ def _whole_yes(heard: str, plan: list[dict], about: set[int] | None = None, *, c
     for thing in things:
         asked(rf"(?:{thing})")
     rule(rf"(?:to |for )?{_HOW_MANY}")
+    if plan and all(item.get("tool") == LESSON_TOOL for item in plan):
+        rule(r"(?:i |let's )?(?:remember|keep|accept) (?:it|this|that|(?:the |this |that )?lesson)|"
+             r"(?:i )?(?:approve|accept)|approved|accepted", True)
     if "detail" in " ".join(actions):
         for thing in (*things, r"(?:the |those )?(?:details?|records?|properties)"):
             rule(rf"(?:open|pull) (?:up )?(?:{thing})", True)
@@ -1165,6 +1174,12 @@ def _listed(words: list[str]) -> str:
 
 def _yes_or_no(those: set[int], plan: list[dict], others: bool) -> str:
     """One question a plain yes can answer: every change it covers, by what happens to it, and nothing else."""
+    if len(those) == 1 and plan[min(those)].get("tool") == LESSON_TOOL:
+        shown = plan[min(those)]["lesson"]
+        return (f"Lesson for {shown['audience_label']}: {shown['lesson']}\n"
+                f"Why it matters: {shown['why']}\n"
+                f"Evidence: {shown['evidence']}\n"
+                "Save this lesson? Reply yes to save it or no to decline it.")
     if those and all(plan[n].get("tool") == "rehab_price_book" for n in those):
         count = sum(int(plan[n].get("size") or 1) for n in those)
         lines = [str(plan[n].get("price_ask") or "the price change shown above") for n in sorted(those)]
@@ -1222,6 +1237,8 @@ def _question(those: set[int], plan: list[dict], *, choose: bool = False) -> dic
         those = {n for n in those if _is_waiting(plan[n])}
     if not those or not any(_is_waiting(plan[n]) for n in those):
         return None
+    if (choose or len(those) > 1) and any(plan[n].get("tool") == LESSON_TOOL for n in those):
+        return None  # A lesson is asked about on its own.
     if choose:
         text, postable = _which_one(_Unclear([those]), plan)
         if not postable:
@@ -1231,13 +1248,14 @@ def _question(those: set[int], plan: list[dict], *, choose: bool = False) -> dic
     return {"kind": "choose" if choose else "confirm", "ops": [plan[n]["op"] for n in sorted(those)], "text": text}
 
 
-def ask_approval(payload: dict, changes: list | None = None, choose: bool = False) -> dict:
-    """The agent picks what to ask about. We write the question. It means nothing until it's posted and answered."""
+def ask_approval(payload: dict, changes: list | None = None, choose: bool = False, *, lesson: bool = False) -> dict:
+    """The agent picks what to ask about. We write the question. It means nothing until it's posted and answered.
+    Only the runtime asks about a lesson."""
     op_id, turn = str(payload.get("operator_id") or ""), _turn_id(payload)
     items = state.get(_preview_scope(payload))
     plan = _shown_plan(items if isinstance(items, list) else [], op_id)
     waiting = {i["op"]: n for n, i in enumerate(plan) if _is_waiting(i) and i.get("agent", "") in ("", str(payload.get("owner") or ""))
-               and (i.get("shown") or i.get("turn_id") == turn)}
+               and (i.get("shown") or i.get("turn_id") == turn) and (i.get("tool") == LESSON_TOOL) == lesson}
     if not waiting:
         return {"ok": False, "error": "No previewed change of yours is waiting. Preview it first, then ask."}
     if isinstance(changes, str):
@@ -1703,6 +1721,137 @@ def finish_write(payload: dict, tool_name: str, args: dict, out: str, is_error: 
         return items, None
 
     state.update(_preview_scope(payload), _done)
+
+
+# ── lessons: one proposal, one delivered question, one answer ───────────────────
+
+LESSON_TOOL = "lesson_review"  # Never offered to a model. The runtime settles it when the answer arrives.
+_THAT = r"(?: (?:it|this|that|(?:the |this |that )?(?:lesson|proposal)))?"
+_DECLINE = (rf"(?:no|nope|nah|no thanks|no thank you|declined?|rejected?|denied|deny|refused?|discard|scrap|skip|"
+            rf"(?:don't|dont|do not) (?:save|remember|keep|approve|add|store|learn)|forget(?: about)?){_THAT}")
+_WHOLE_NO = re.compile(rf"(?:(?:please|i) )*{_DECLINE}(?: (?:please|i|{_DECLINE}))*(?: (?:please|thanks|thank you))?")
+
+
+def _previews(payload: dict) -> list[dict]:
+    items = state.get(_preview_scope(payload))
+    return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+
+
+def _mine_waiting(payload: dict) -> list[dict]:
+    op_id = str(payload.get("operator_id") or "")
+    return [i for i in _previews(payload) if i.get("operator_id") == op_id and _is_waiting(i)]
+
+
+def lesson_blocked(payload: dict) -> str:
+    """Why a lesson can't be asked about now. Asking would replace or mix with another change."""
+    if not _turn_id(payload):
+        return "A lesson needs a saved conversation turn."
+    waiting = _mine_waiting(payload)
+    if any(i.get("tool") != LESSON_TOOL for i in waiting):
+        return "Another change is waiting for approval here. Finish or cancel it before reviewing a lesson."
+    if any(i.get("turn_id") == _turn_id(payload) for i in waiting):
+        return "One lesson per reply. This one is already queued for review."
+    return ""
+
+
+def ask_lesson(payload: dict, lesson: dict) -> dict:
+    """Put one exact proposal on the delivered-question approval path."""
+    if why := lesson_blocked(payload):
+        return {"ok": False, "error": why}
+    op = record_preview(payload, LESSON_TOOL, lesson, json.dumps({"ok": True, "commit": False, "result": lesson}))
+    if not op:
+        return {"ok": False, "error": "Only the operator's own conversation can review a lesson."}
+    return ask_approval(payload, [op], lesson=True)
+
+
+def lesson_asked(payload: dict) -> bool:
+    return any(i.get("tool") == LESSON_TOOL and i.get("turn_id") == _turn_id(payload) for i in _mine_waiting(payload))
+
+
+def lesson_in(payload: dict, question: dict | None) -> dict | None:
+    """The lesson a question covers, or None when it covers anything else."""
+    ops = (question or {}).get("ops") or []
+    if not ops:
+        return None
+    return next((dict(i.get("lesson") or {}) for i in _previews(payload)
+                 if i.get("op") in ops and i.get("tool") == LESSON_TOOL), None)
+
+
+def drop_lesson(payload: dict, reason: str) -> None:
+    """Take this turn's lesson question back. The proposal itself stays pending."""
+    for item in _mine_waiting(payload):
+        if item.get("tool") == LESSON_TOOL and item.get("turn_id") == _turn_id(payload):
+            retire_write(payload, LESSON_TOOL, item["lesson"], "superseded", reason)
+
+
+def _whole_no(heard: str) -> bool:
+    """The entire reply declines. A quote, a question, a doubt or another request in it doesn't count."""
+    text = str(heard or "").strip()
+    if not text or "?" in text or quotes.cited(text) or quotes.marked(text) or quotes.own_words(text) != text:
+        return False
+    from . import registry
+
+    plain = " ".join(re.sub(r"[,.!;:]+", " ", text.replace("’", "'").casefold()).split())
+    plain = re.sub(rf"^@?(?:{registry.pattern()}) ", "", plain)
+    return bool(_WHOLE_NO.fullmatch(plain))
+
+
+def lesson_answer(payload: dict, heard: str) -> tuple[str, dict] | None:
+    """("approve" | "refuse", the exact proposal shown) when this message answers a delivered lesson question."""
+    question = payload.get("answering")
+    if not isinstance(question, dict) or len(question.get("ops") or []) != 1 or payload.get("voice"):
+        return None
+    op_id = str(payload.get("operator_id") or "")
+    if not op_id or question.get("operator_id") != op_id or question.get("agent") != payload.get("owner"):
+        return None
+    if any(payload.get(k) for k in ("internal", "delegated", "handed_off_by", "rerun", "correction",
+                                    "practice_id", "read_only")):
+        return None
+    item = next((i for i in _previews(payload) if i.get("op") == question["ops"][0]), None)
+    if not item or item.get("tool") != LESSON_TOOL or item.get("operator_id") != op_id:
+        return None
+    lesson = dict(item.get("lesson") or {})
+    if _status(item) == "done":
+        # The same turn ran again after it was settled. Report what happened; nothing else is decided.
+        return (item.get("decision") or "", lesson) if item.get("task_id") == str(payload.get("task_id") or "") else None
+    if not _is_waiting(item) or item.get("turn_id") == _turn_id(payload):
+        return None
+    if not all(_had_seen(m, item) and _had_seen(m, question) for m in _messages(payload)):
+        return None
+    if _moved_on(question, _messages(payload), state.get(_room_posts(payload.get("channel_id"), payload.get("thread")))):
+        return None
+    if batch.answered(heard, payload):
+        return None
+    if _whole_no(heard):
+        return "refuse", lesson
+    if check_write_approval(payload, heard, LESSON_TOOL, {**lesson, "commit": True}):
+        return None
+    return "approve", lesson
+
+
+def settle_lesson(payload: dict, lesson: dict, decision: str, decide) -> dict:
+    """Run the decision once for this question. `decide` is itself atomic and safe to repeat."""
+    claim = reserve_write(payload, LESSON_TOOL, lesson)
+    if claim["status"] == "done":
+        return json.loads(claim["out"])
+    if claim["status"] != "reserved":
+        return {"ok": False, "error": "That lesson question is no longer open."}
+    try:
+        out = decide()
+    except Exception:
+        finish_write(payload, LESSON_TOOL, lesson, "", True, status="previewed")
+        raise
+
+    def _mark(old):
+        items = list(old) if isinstance(old, list) else []
+        for item in items:
+            if isinstance(item, dict) and item.get("op") == claim["op"]:
+                item["decision"] = decision
+        return items, None
+
+    state.update(_preview_scope(payload), _mark)
+    finish_write(payload, LESSON_TOOL, lesson, json.dumps(out), not out.get("ok"))
+    return out
 
 
 def is_background_tool(tool: skills.Tool | None, args: dict | None = None) -> bool:

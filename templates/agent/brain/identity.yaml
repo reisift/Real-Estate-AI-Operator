@@ -1,0 +1,4 @@
+# Stable identity for this employee. Keep `id` when the display name or folder label changes.
+# Company-scoped learning stores use this id. Templates carry no customer knowledge.
+id: example
+reviewer: Operator

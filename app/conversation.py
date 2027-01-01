@@ -11,7 +11,7 @@ import time
 import uuid
 from dataclasses import replace
 
-from . import asks, batch, bus, datasets, jobs, late_limits, lookups, objectives, origin, privacy, quotes, rate_queue, registry, rooms
+from . import asks, batch, bus, datasets, jobs, late_limits, lesson_access, lookups, objectives, origin, privacy, quotes, rate_queue, registry, rooms
 from . import intent as reading
 from .channels import named_members
 from .scope import neighborhood_search
@@ -136,7 +136,7 @@ def _fit(value, room: int):
     return {key: fitted[key] for key in value}
 
 
-def carry(tx, row, *, drew_on=None) -> list[dict]:
+def carry(tx, row, *, drew_on=None, lessons=None) -> list[dict]:
     """The saved results behind a handoff, newest first. The teammate works from the data itself
     (exact ZIPs, filters, IDs), not from what the first agent remembered to repeat.
     `drew_on` collects the owner of any protected result passed on."""
@@ -145,7 +145,7 @@ def carry(tx, row, *, drew_on=None) -> list[dict]:
                and not r["payload"].get("practice_id")] if row.get("conversation_id") else []
     found, seen, left = [], set(), _CARRY_CHARS
 
-    def add(item, owner=""):
+    def add(item, owner="", *sources):
         nonlocal left
         item = privacy.mask_phones(item)  # Before measuring: a masked number can be longer.
         key = json.dumps([item["tool"], item["inputs"]], sort_keys=True, default=str)
@@ -164,6 +164,8 @@ def carry(tx, row, *, drew_on=None) -> list[dict]:
                 item = {**item, "cut_short": False}
         left -= min(_size(item) + 2, left)
         found.append(item)
+        if lessons is not None:
+            lesson_access.merge(lessons, *sources)
         if owner and drew_on is not None and not drew_on:
             drew_on.append(owner)
 
@@ -181,10 +183,10 @@ def carry(tx, row, *, drew_on=None) -> list[dict]:
                                                                       "refused", "choices")}
             add({"from": child["target_agent"], "tool": data.get("tool") or child["task_type"],
                  "inputs": data.get("args") or data.get("inputs"), "as_of": str(child.get("finished_at") or ""),
-                 "facts": facts}, origin.drawn(child) or origin.drawn(task))
+                 "facts": facts}, origin.drawn(child) or origin.drawn(task), data, task["payload"])
         if task is row:
             for item in row["payload"].get("carried") or []:
-                add(item, origin.drawn(row))
+                add(item, origin.drawn(row), row["payload"])
     return found
 
 
@@ -286,8 +288,12 @@ def _take_up(payload, previous, said=""):
     """Tie a new request that copies protected wording to its owner. False when that owner changed."""
     if origin.elsewhere(previous, payload) or origin.stopped(previous) and relayed(previous["payload"]):
         return False
-    if owner := origin.drawn(previous):
-        payload.update(drew_on=owner, relayed="\n".join(p for p in (own_words(previous["payload"]), said) if p))
+    owner = origin.drawn(previous)
+    lesson_access.keep(payload, previous["payload"])
+    if owner:
+        payload["drew_on"] = owner
+    if owner or lesson_access.of(previous["payload"]):
+        payload["relayed"] = "\n".join(p for p in (own_words(previous["payload"]), said) if p)
     return True
 
 
@@ -379,6 +385,8 @@ def _pick_search(previous, line):
 
 def _link_replies(data, payload):
     """A typed and spoken request can share one job but still need both replies."""
+    if data.get(lesson_access.COMPANY) != payload.get(lesson_access.COMPANY):
+        data[lesson_access.COMPANY] = ""  # Words taken in for two companies authorize no learning.
     if payload.get("voice") and not data.get("voice"):
         data["voice"] = payload["voice"]
     elif data.get("voice") and not payload.get("voice"):
@@ -388,6 +396,8 @@ def _link_replies(data, payload):
 def _join(data, payload):
     """Another message becomes part of this turn. Keep when it was sent and what it replied to."""
     data["text"] = quotes.sealed(quotes.closed(data["text"])) + "\n" + payload["text"]
+    if data.get(lesson_access.COMPANY) != payload.get(lesson_access.COMPANY):
+        data[lesson_access.COMPANY] = ""  # Words taken in for two companies authorize no learning.
     if "standing" in payload:  # One turn now, under the rules as they are after the last message.
         data["standing"] = payload["standing"]
     if data.get("held"):
@@ -527,6 +537,7 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                 return None
             voice = payload["voice"] = {k: v for k, v in voice.items() if k != "listener"}
         payload["arrived"] = time.time()
+        payload[lesson_access.COMPANY] = lesson_access.company()
         asked = jobs.take_question(tx, {"conversation_id": scope, "operator_id": operator}, payload)
         if asked and not voice:  # Account changes take a typed yes. We can't tell how much of a call was heard.
             payload["answering"] = asked
@@ -682,6 +693,7 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             continuation = previous["thread_id"]
             payload.update(reuse_saved=True, resume=True, reuse_from=str(previous["id"]),
                            original=previous["payload"].get("text") or "")
+            lesson_access.keep(payload, previous["payload"])
             action = True
         if (task_type == "operator_message" and history and not (possible or question or action or add or replay or rerun)
                 and history[0]["target_agent"] == target and (not ref or ref in {
@@ -791,8 +803,11 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             payload["direct_reply"] = result.get("reply") or result.get("text") or "Which answer should I repeat?"
             if last and origin.elsewhere(last, payload):
                 payload["direct_reply"] = origin.withheld()["error"]
-            elif last and (owner := origin.inherited([last])):
-                payload["seal"] = owner  # A repeat keeps the owner of what it repeats.
+            else:
+                if last and (owner := origin.inherited([last])):
+                    payload["seal"] = owner  # A repeat keeps the owner of what it repeats.
+                if last:
+                    lesson_access.keep(payload, last["payload"])
             if last and last["payload"].get("feedback"):
                 payload["feedback"] = list(last["payload"]["feedback"])
         elif rerun:
@@ -896,7 +911,7 @@ def behind(tx, row):
     return ""
 
 
-def context(tx, row, *, verified=None, drew_on=None):
+def context(tx, row, *, verified=None, drew_on=None, lessons=None):
     """Only this operator's turns, across the explicitly linked text and voice room.
     `drew_on` collects the owner of any protected information supplied."""
     scope = row.get("conversation_id")
@@ -925,6 +940,8 @@ def context(tx, row, *, verified=None, drew_on=None):
                     history.append({"role": "user", "content": "Operator: " + request})
                 continue
             owner = origin.drawn(other) if drew_on is not None else ""
+            if lessons is not None:
+                lesson_access.merge(lessons, data)
             if verified is not None and not practice and other["target_agent"] == row["target_agent"]:
                 same = (not row["payload"].get("assignment_ref")
                         or str(row["thread_id"]) == str(other["thread_id"])
@@ -944,6 +961,8 @@ def context(tx, row, *, verified=None, drew_on=None):
                             verified.append({"tool": child["payload"].get("tool"), "facts": proof["facts"],
                                              "as_of": str(child.get("finished_at") or "")})
                             note(origin.drawn(child) or owner)
+                            if lessons is not None:
+                                lesson_access.merge(lessons, child["payload"])
                     del verified[:-6]
             if (row["payload"].get("status_only") and result.get("neighborhood_pick")
                     and other["thread_id"] == row["thread_id"]):
@@ -975,6 +994,9 @@ def context(tx, row, *, verified=None, drew_on=None):
             if origin.elsewhere(other, row["payload"]):
                 continue
             running = list(_progress(tx, other))
+            if lessons is not None:
+                lesson_access.merge(lessons, data, *(c["payload"] for c in dependencies(tx, other)
+                                                     if not origin.elsewhere(c, row["payload"])))
             if drew_on is not None and not drew_on:
                 note(behind(tx, other))
             active.append({"owner": other["target_agent"], "request": data["text"], "work": running,

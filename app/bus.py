@@ -650,6 +650,14 @@ def insert_child(tx: Transaction, parent: dict, job: dict) -> dict:
         "read_only": bool(restricted or job["task_type"] == "read_objective"),
         "origin": payload.get("origin", parent["source"]),
     }
+    from . import lesson_access
+
+    if lesson_access.of(payload):
+        lesson_access.keep(child_payload, payload)
+        if payload.get("account_id"):
+            child_payload.setdefault("account_id", payload["account_id"])
+    if lesson_access.COMPANY in payload:
+        child_payload[lesson_access.COMPANY] = payload[lesson_access.COMPANY]
     for field in ("standing", "held", "since", "account"):  # The operator's limits, and the account they asked on, hold for whoever does the work.
         if field in payload:
             child_payload[field] = job["payload"].get(field, payload[field])
