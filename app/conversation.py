@@ -11,7 +11,8 @@ import time
 import uuid
 from dataclasses import replace
 
-from . import batch, bus, datasets, jobs, late_limits, lookups, objectives, privacy, quotes, rate_queue, registry, rooms
+from . import batch, bus, datasets, jobs, late_limits, lookups, objectives, origin, privacy, quotes, rate_queue, registry, rooms
+from . import intent as reading
 from .channels import named_members
 from .scope import neighborhood_search
 from .talk import conversation_mode
@@ -80,6 +81,7 @@ _APPROVES = re.compile(
 )
 _CARRY_CHARS = 16_000
 _CARRY_ITEMS = 3
+_VERIFIED_CHARS = 24_000  # One structured skill result may travel whole; bulk dumps still get fitted.
 _NOTE_CHARS = 130  # the longest _left_out note
 
 
@@ -102,6 +104,17 @@ def _left_out(value) -> str:
     return f"[LEFT OUT, too long to pass on: {kind}, {_size(value):,} characters. Look it up before using it.]"
 
 
+def _bulk_dump(value) -> bool:
+    """A long row list, huge string or huge key set. Fitting it must not look like the whole result."""
+    if isinstance(value, str):
+        return len(value) > 4_000
+    if isinstance(value, list):
+        return len(value) > 50 or _size(value) > 8_000 or any(_bulk_dump(v) for v in value[:20])
+    if isinstance(value, dict):
+        return len(value) > 100 or any(_bulk_dump(v) for v in value.values())
+    return False
+
+
 def _fit(value, room: int):
     """The value in at most `room` characters of JSON. A part is whole or replaced by a note saying it was
     left out, never trimmed: half a list, filter or address looks like a complete one."""
@@ -119,44 +132,55 @@ def _fit(value, room: int):
     return {key: fitted[key] for key in value}
 
 
-def carry(tx, row) -> list[dict]:
+def carry(tx, row, *, drew_on=None) -> list[dict]:
     """The saved results behind a handoff, newest first. The teammate works from the data itself
-    (exact ZIPs, filters, IDs), not from what the first agent remembered to repeat."""
+    (exact ZIPs, filters, IDs), not from what the first agent remembered to repeat.
+    `drew_on` collects the owner of any protected result passed on."""
     earlier = [r for r in tx.conversation(row["conversation_id"]) if r["status"] == "done"
                and r["target_agent"] == row["target_agent"] and str(r["id"]) != str(row["id"])
                and not r["payload"].get("practice_id")] if row.get("conversation_id") else []
     found, seen, left = [], set(), _CARRY_CHARS
 
-    def add(item):
+    def add(item, owner=""):
         nonlocal left
         item = privacy.mask_phones(item)  # Before measuring: a masked number can be longer.
         key = json.dumps([item["tool"], item["inputs"]], sort_keys=True, default=str)
         if key in seen or len(found) >= _CARRY_ITEMS:
             return
         seen.add(key)
-        if _size(item) + 2 > left:
+        size = _size(item) + 2
+        if size > left:
             if left < 2000:
                 return
-            item = _fit({**item, "cut_short": True}, left - 2)
-        left -= _size(item) + 2
+            # Bulk dumps stay inside the carry budget and never look complete. A structured verified
+            # result travels whole: a truncated buy box or filter looks finished and is not.
+            if _bulk_dump(item) or size > _VERIFIED_CHARS:
+                item = _fit({**item, "cut_short": True}, left - 2)
+            else:
+                item = {**item, "cut_short": False}
+        left -= min(_size(item) + 2, left)
         found.append(item)
+        if owner and drew_on is not None and not drew_on:
+            drew_on.append(owner)
 
     for task in [row, *earlier[:10]]:
         for child in reversed(tx.children(task["id"])):
             data, proof = child["payload"], (child.get("result") or {}).get("evidence") or {}
             action = (data.get("args") or {}).get("action") if data.get("tool") == "datasift_account" else ""
             if (child["status"] != "done" or not proof.get("ok") or not proof.get("facts")
-                    or child["task_type"] not in ("skill_job", "read_objective") or action in objectives.DISCOVERY):
+                    or child["task_type"] not in ("skill_job", "read_objective") or action in objectives.DISCOVERY
+                    or origin.elsewhere(child, row["payload"]) or origin.elsewhere(task, row["payload"])):
                 continue
             facts = proof["facts"]
             if isinstance(facts, dict):  # Those tell the first agent how to word its own reply.
-                facts = {k: v for k, v in facts.items() if k not in ("note", "hint", "next", "steps")}
+                facts = {k: v for k, v in facts.items() if k not in ("note", "hint", "next", "steps", "proofs",
+                                                                      "refused", "choices")}
             add({"from": child["target_agent"], "tool": data.get("tool") or child["task_type"],
                  "inputs": data.get("args") or data.get("inputs"), "as_of": str(child.get("finished_at") or ""),
-                 "facts": facts})
+                 "facts": facts}, origin.drawn(child) or origin.drawn(task))
         if task is row:
             for item in row["payload"].get("carried") or []:
-                add(item)
+                add(item, origin.drawn(row))
     return found
 
 
@@ -237,7 +261,30 @@ def operator_words(data) -> str:
     """Everything the operator said about this work. A teammate's note is never the operator's word."""
     if data.get("asked"):
         return data["asked"]
+    if "relayed" in data:
+        return data["relayed"]
     return quotes.joined(data.get("original"), _request({"text": "", **data}), *data.get("feedback", []))
+
+
+def relayed(data):
+    """Whether this request's own wording may hold what an agent read or wrote."""
+    return bool(data.get("handed_off_by")) or "relayed" in data
+
+
+def own_words(data):
+    """The part of a request that is safe to show under any connection."""
+    if relayed(data):
+        return data.get("relayed", data.get("asked")) or ""
+    return "\n".join([data.get("original", ""), _request(data)]).strip()
+
+
+def _take_up(payload, previous, said=""):
+    """Tie a new request that copies protected wording to its owner. False when that owner changed."""
+    if origin.elsewhere(previous, payload) or origin.stopped(previous) and relayed(previous["payload"]):
+        return False
+    if owner := origin.drawn(previous):
+        payload.update(drew_on=owner, relayed="\n".join(p for p in (own_words(previous["payload"]), said) if p))
+    return True
 
 
 def _resolve(candidates, line, ref):
@@ -336,6 +383,13 @@ def dependencies(tx, row):
         return children
     keep = set(data["carry_sources"])
     keys = {bus.dependency_key(c) for c in children}
+    if previous["payload"]["objective"]["awaiting"] == "record":
+        # Choosing a record changes only the work that asked. Everything else that finished stands.
+        redo = data.get("redo")
+        earlier = [c for c in dependencies(tx, previous) if (c["payload"].get("bound") or {}).get("outcome") != redo]
+        return children + [c for c in earlier if c["status"] == "done" and bus.dependency_key(c) not in keys
+                           and (c["task_type"] == "dataset_read" or c["payload"].get("bound")
+                                or _reusable(c, keep))]
     return children + [c for c in tx.children(previous["id"])
                        if c["status"] == "done" and bus.dependency_key(c) not in keys and _reusable(c, keep)]
 
@@ -365,6 +419,8 @@ def _revise(tx, row, payload, fingerprint):
             continue
         _cancel(tx, child)
     _link_replies(data, payload)
+    if "relayed" in data:
+        data["relayed"] = "\n".join(p for p in (data["relayed"], correction) if p)
     data.update(text=correction, original=original, correction=True, objective=goal,
                 scope_version=data.get("scope_version", 0) + 1, revision=data.get("revision", 0) + 1,
                 intents=[fingerprint], resume=True, asked_at=time.time())
@@ -400,7 +456,9 @@ def _extend(tx, row, payload, fingerprint, *, question):
             "target_agent": row["target_agent"], "task_type": "assignment_add",
             "retry_key": str(uuid.uuid5(uuid.NAMESPACE_URL, fingerprint)),
             "payload": {"text": payload["text"], "original": quotes.joined(data.get("original", ""), data["text"]).strip(),
-                        "safe_retry": True, "delegated": True},
+                        "safe_retry": True, "delegated": True,
+                        **(origin.seal(data) if origin.held(data) or (data.get("objective") or {}).get("outcomes")
+                           else origin.derive(data))},
         })
         if row["status"] in ("pending", "ready"):
             row.update(status="waiting", claimed_at=None, claimed_by=None, available_at=bus._now())
@@ -519,10 +577,13 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
         if not called and (add or status or feedback or _NEEDS_RESULT.fullmatch(line)) and len(active) == 1 and not voice:
             target = active[0]["target_agent"]
         picker = _pending_picker(history, target) if task_type == "operator_message" else None
+        if picker and origin.elsewhere(picker, payload):
+            picker = None
         selection = _pick_search(picker, line) if picker else None
         if selection:
             payload.update(map_selection=selection, original=picker["payload"]["text"])
             lookups.stamp(payload, picker["payload"])
+            _take_up(payload, picker, text)
             action, correction = True, False
         possible = [r for r in active if r["target_agent"] == target]
         assignment = possible[0] if len(possible) == 1 else _resolve(possible, line, ref)
@@ -565,6 +626,15 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
         # The answer to a missing input is often just "Florida" or a board title.
         # Only the immediately preceding, addressed question can bind a bare answer.
         continuation = None
+        if (task_type == "operator_message" and history
+                and reading.reuses_saved(said, history[0]["payload"].get("text") or "")
+                and history[0]["target_agent"] == target and not origin.elsewhere(history[0], payload)
+                and not origin.elsewhere(history[0], {"operator_id": operator})):
+            previous = history[0]
+            continuation = previous["thread_id"]
+            payload.update(reuse_saved=True, resume=True, reuse_from=str(previous["id"]),
+                           original=previous["payload"].get("text") or "")
+            action = True
         if (task_type == "operator_message" and history and not (possible or question or action or add or replay or rerun)
                 and history[0]["target_agent"] == target and (not ref or ref in {
                     history[0]["payload"].get("first_message_id"), (history[0]["result"] or {}).get("last_post")
@@ -572,12 +642,18 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             previous = history[0]
             prior_goal = previous["payload"].get("objective") or {}
             resumed = objectives.answer_input(prior_goal, text)
+            if origin.elsewhere(previous, payload):
+                resumed = None  # An offer made under another connection can't be taken up.
             if resumed and not _unsafe(tx, previous):
                 continuation = previous["thread_id"]
                 goal, action = resumed, True
                 keep = datasets.ZIP_SETS if prior_goal["awaiting"] == "board" else {"board"}
+                if prior_goal["awaiting"] == "record":
+                    keep, correction = set(datasets.SOURCES), False
+                    payload["redo"] = prior_goal["offer"]["outcome"]
                 payload.update(clarification_of=str(previous["id"]), original=prior_goal["objective"],
                                correction=True, resume=True, carry_sources=sorted(keep))
+                _take_up(payload, previous, text)
                 if previous["payload"].get("feedback"):
                     payload["feedback"] = list(previous["payload"]["feedback"])
                 lookups.stamp(payload, previous["payload"])
@@ -645,6 +721,9 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             elif (assignment["payload"].get("objective") or {}).get("required_data"):
                 _revise(tx, assignment, payload, fingerprint)
                 return record(assignment)
+            elif relayed(assignment["payload"]) and not _take_up(payload, assignment, text):
+                _cancel(tx, assignment)
+                payload["direct_reply"] = origin.withheld()["error"]
             else:
                 _cancel(tx, assignment)
                 previous = assignment["payload"]
@@ -652,7 +731,7 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
                 payload["original"] = quotes.joined(previous.get("original", ""), _request(previous)).strip()
                 payload["correction"] = True
                 action = True
-        elif assignment and (add or needs_result):
+        elif assignment and (add or needs_result or reading.continues(said, assignment["payload"].get("text") or "")):
             _extend(tx, assignment, payload, fingerprint, question=needs_result)
             return record(assignment)
         elif status and (assignment or picker):
@@ -662,11 +741,18 @@ def register(room, payload, *, called, source, message_id, reply_to, delay=0, ta
             last = next((r for r in history if r["target_agent"] == target and r.get("result")), None)
             result = (last or {}).get("result") or {}
             payload["direct_reply"] = result.get("reply") or result.get("text") or "Which answer should I repeat?"
+            if last and origin.elsewhere(last, payload):
+                payload["direct_reply"] = origin.withheld()["error"]
+            elif last and (owner := origin.inherited([last])):
+                payload["seal"] = owner  # A repeat keeps the owner of what it repeats.
             if last and last["payload"].get("feedback"):
                 payload["feedback"] = list(last["payload"]["feedback"])
         elif rerun:
             prior = next((r for r in history if r["target_agent"] == target and r["payload"].get("assignment")), assignment)
-            if prior and not _unsafe(tx, prior):
+            if prior and not _unsafe(tx, prior) and (relayed(prior["payload"]) or prior["payload"].get("map_selection")) \
+                    and not _take_up(payload, prior):
+                payload["direct_reply"] = origin.withheld()["error"]
+            elif prior and not _unsafe(tx, prior):
                 previous = prior["payload"]
                 payload["text"] = _request(previous)
                 if previous.get("correction"):
@@ -738,6 +824,9 @@ def _progress(tx, row):
                 "tool": data.get("tool") or child["task_type"], "inputs": data.get("args") or data.get("inputs")}
         result = child.get("result") or {}
         proof = result.get("evidence") or {}
+        if origin.elsewhere(child, row["payload"]):
+            yield {"agent": child["target_agent"], "status": child["status"], "gap": origin.withheld()["error"]}
+            continue
         if child["status"] == "done" and proof.get("ok"):
             item["verified"] = objectives.compact(proof.get("facts"))
         elif child.get("error") or proof.get("error"):
@@ -747,12 +836,30 @@ def _progress(tx, row):
         yield item
 
 
-def context(tx, row, *, verified=None):
-    """Only this operator's turns, across the explicitly linked text and voice room."""
+def behind(tx, row):
+    """The owner of protected work in progress, including what its branches found."""
+    if owner := origin.drawn(row) or (row["payload"].get("checkpoint") or {}).get("seal"):
+        return owner
+    for child in dependencies(tx, row):
+        if origin.elsewhere(child, row["payload"]):
+            continue
+        if owner := origin.drawn(child) or (behind(tx, child) if child["task_type"] == "read_objective" else ""):
+            return owner
+    return ""
+
+
+def context(tx, row, *, verified=None, drew_on=None):
+    """Only this operator's turns, across the explicitly linked text and voice room.
+    `drew_on` collects the owner of any protected information supplied."""
     scope = row.get("conversation_id")
     if not scope or row.get("parent_task_id"):
         return [], []
     history, active = [], []
+
+    def note(owner):
+        if owner and drew_on is not None and not drew_on:
+            drew_on.append(owner)
+
     practice = row["task_type"] == "practice"
     kinds = ("practice",) if practice else ("operator_message", "team_chat")
     for other in reversed(tx.conversation(scope)):
@@ -763,17 +870,43 @@ def context(tx, row, *, verified=None):
             continue
         if other["status"] == "done":
             result = other.get("result") or {}
-            if (verified is not None and not practice and other["target_agent"] == row["target_agent"]
-                    and (not row["payload"].get("assignment_ref") or str(row["thread_id"]) == str(other["thread_id"]))
-                    and result.get("evidence")):
-                verified.append(objectives.snapshot(other))
-                del verified[:-3]
+            if origin.elsewhere(other, row["payload"]) or origin.stopped(other) and relayed(data):
+                # Only the operator's own words survive. A handed-off request can quote what was read.
+                request = own_words(data)
+                if request:
+                    history.append({"role": "user", "content": "Operator: " + request})
+                continue
+            owner = origin.drawn(other) if drew_on is not None else ""
+            if verified is not None and not practice and other["target_agent"] == row["target_agent"]:
+                same = (not row["payload"].get("assignment_ref")
+                        or str(row["thread_id"]) == str(other["thread_id"])
+                        or row["payload"].get("reuse_saved")
+                        or reading.recalls(row["payload"].get("text")))
+                recall = bool(row["payload"].get("reuse_saved") or reading.recalls(row["payload"].get("text")))
+                if same and result.get("evidence"):
+                    verified.append(objectives.snapshot(other))
+                    note(owner)
+                # A skill result can sit on the child even when the parent reply has no evidence envelope.
+                if same and (recall or result.get("evidence")):
+                    for child in tx.children(other["id"]):
+                        proof = (child.get("result") or {}).get("evidence") or {}
+                        if (child["status"] == "done" and proof.get("ok") and proof.get("facts")
+                                and child["task_type"] == "skill_job"
+                                and not origin.elsewhere(child, row["payload"])):
+                            verified.append({"tool": child["payload"].get("tool"), "facts": proof["facts"],
+                                             "as_of": str(child.get("finished_at") or "")})
+                            note(origin.drawn(child) or owner)
+                    del verified[:-6]
             if (row["payload"].get("status_only") and result.get("neighborhood_pick")
                     and other["thread_id"] == row["thread_id"]):
                 active.append({"owner": other["target_agent"], "pending_neighborhood": result["neighborhood_pick"]})
+                note(owner)
+            if relayed(data):
+                note(owner)
             request = "\n".join([data.get("original", ""), _request(data), *data.get("questions", [])]).strip()
             history.append({"role": "user", "content": "Operator: " + request})
             if result.get("posts"):
+                note(owner)
                 for name, text in result["posts"]:
                     mine = name == row["target_agent"]
                     history.append({"role": "assistant" if mine else "user",
@@ -784,13 +917,18 @@ def context(tx, row, *, verified=None):
             if spoken is not None and result.get("unfinished"):
                 body = f"Delivered aloud: {spoken}\nInterrupted before: {result['unfinished']}"
             if body:
+                note(owner)
                 mine = other["target_agent"] == row["target_agent"]
                 history.append({"role": "assistant" if mine else "user",
                                 "content": body[:2200] if mine else f"{other['target_agent']} (teammate): {body[:2200]}"})
         elif other["status"] in bus.OPEN and data.get("assignment") and (
             not row["payload"].get("assignment_ref") or str(other["thread_id"]) == row["payload"]["assignment_ref"]
         ):
+            if origin.elsewhere(other, row["payload"]):
+                continue
             running = list(_progress(tx, other))
+            if drew_on is not None and not drew_on:
+                note(behind(tx, other))
             active.append({"owner": other["target_agent"], "request": data["text"], "work": running,
                            "objective": data.get("objective"),
                            "original": data.get("original"),

@@ -11,7 +11,7 @@ from typing import Any
 
 from clients import address_match
 
-from . import batch, config, privacy, quotes, skills, state, usage
+from . import batch, config, intent, privacy, quotes, skills, state, usage
 from .registry import Agent, load_agents
 
 from datasift_account import plan_digest, write_plans  # noqa: E402 — skills puts clients/ on sys.path
@@ -1656,10 +1656,25 @@ def direct_grants(payload: dict, args: dict, tool_name: str) -> list[str]:
         "internal", "delegated", "handed_off_by", "rerun", "correction", "practice_id",
     )):
         return []
-    text = " ".join(str(payload.get("text") or "").replace("’", "'").casefold().split())
-    if not pattern.search(text) or re.search(r"\b(?:how (?:do|does|would|could)|what happens|explain|(?<!where )should we)\b", text):
+    raw = str(payload.get("text") or "")
+    text = " ".join(intent.live(raw).replace("’", "'").casefold().split())
+    if not text or not pattern.search(text):
         return []
-    grants = [] if _NO_SPEND.search(text) else ["commit_map"]
+    if re.search(r"\b(?:how (?:do|does|would|could)|what happens|explain|(?<!where )should we)\b", text):
+        return []
+    if intent.about(raw):
+        return []
+    # Advice about the work is not approval. A question that is the work itself still is.
+    if not intent.orders(raw, pattern):
+        return []
+    noun = {"market_analysis": r"market\s+(?:analysis|research)",
+            "underwrite": r"underwrit\w*|offer package|quick screen",
+            "siftmap_buyer_finder": r"buyers?"}.get(tool_name, "")
+    if noun and intent.declined(raw, noun):
+        return []
+    grants = [] if _NO_SPEND.search(text) or usage.refuses(raw) else ["commit_map"]
+    if intent.place_mismatch(raw, args):
+        grants = [g for g in grants if g != "commit_map"]
     if tool_name == "underwrite":
         if not _address_matches_operator(text, str(args.get("address") or "")):
             return []

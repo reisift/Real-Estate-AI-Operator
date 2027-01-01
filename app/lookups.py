@@ -13,7 +13,7 @@ import re
 import time
 from functools import lru_cache
 
-from . import quotes
+from . import intent, quotes
 
 FIELD = "no_lookups"
 REFUSED = ("Not run. The operator ruled out live data and changes for this request. "
@@ -284,6 +284,8 @@ def _targets(text: str) -> list[re.Match]:
             continue  # "don't consult <teammate>" is about who's asked.
         if re.match(r"\s*(?:with|in with|on with|out|back|off|up on|over it)\b", m["what"], re.I):
             continue
+        if intent.skill_only_limit(m["what"]):
+            continue  # "don't run the buy box" declines a skill; it does not narrow lookups.
         found.append(m)
     return found
 

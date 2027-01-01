@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from clients.throttle import DEFAULT_RATE_BUDGET
 
-from . import bus, chat, state
+from . import bus, chat, origin, state
 
 QUEUE_KEY = "datasift:rate_queue"
 DEFAULT_TZ = "America/New_York"
@@ -221,7 +221,11 @@ def hourly_update(now: datetime | None = None, *, tz_name: str = DEFAULT_TZ, bud
             f"Hourly DataSift queue update ({len(group_items)} waiting):",
         ]
         for idx, item in enumerate(group_items, 1):
-            short_ask = (item.get("ask") or "queued DataSift task").replace("\n", " ")[:100]
+            queued = item.get("payload") or {}
+            written = queued.get("handed_off_by") or "relayed" in queued
+            hidden = written and origin.elsewhere({"payload": queued}, queued)
+            short_ask = ("queued DataSift task" if hidden else item.get("ask") or "queued DataSift task")
+            short_ask = short_ask.replace("\n", " ")[:100]
             lines.append(
                 f"{idx}. **{registry.label(item.get('agent') or 'agent')}** — \"{short_ask}\" "
                 f"(needs ~{item.get('calls_needed', 1)} {item.get('group', 'api')} calls)"

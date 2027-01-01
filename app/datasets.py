@@ -59,7 +59,7 @@ GUIDE = {
     "market-zips": "{county, state, property_types?} every Market Finder ZIP with every metric",
     "market-neighborhoods": "{county, state, property_types?} every Market Finder neighborhood with every metric",
     "sold-zips": "{county, state, last_months | months, filters?} verified investor_transactions per ZIP",
-    "sold-properties": "{county, state, last_months | months, filters?} every sale row of the Sold Properties "
+    "sold-properties": "{county, state, last_months | months (or \"all\"), filters?} every sale row of the Sold Properties "
                        "table: address, sale_amount, dates, investor/on/off-market scores, equity, beds, baths, "
                        "sqft, year_built, property_type_group, distressors, is_in_my_records. "
                        "Several ZIPs or neighborhoods in that county go in filters on one pull",
@@ -750,8 +750,12 @@ def read(agent, payload) -> tuple[dict, dict | None]:
                 table = account.neighborhood_activity(**args)
                 table["issues"] = []
             elif source == "sold-properties":
+                every = args.get("months") == "all"  # No months at all is the whole available history.
                 found = account.sold_table(args["county"], args["state"], last_months=args.get("last_months"),
-                                           months=args.get("months"), filters=args.get("filters"), cap=MAX_ROWS)
+                                           months=None if every else args.get("months"),
+                                           filters=args.get("filters"), cap=MAX_ROWS)
+                if every:
+                    found["scope"]["all_months"] = True
                 table = {"scope": found["scope"], "rows": [_sale(lib, r) for r in found["rows"]], "issues": [],
                          "coverage": {"fetched": len(found["rows"]), "total": found["scope"]["sales"]}}
             elif source in CATALOGS:

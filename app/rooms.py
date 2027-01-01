@@ -9,7 +9,7 @@ import re
 import time
 import uuid
 
-from . import bus, speech
+from . import bus, origin, speech
 
 LEASE = 6.0
 
@@ -214,6 +214,10 @@ def beat(voice, *, listening=True, idle=True, utterances=(), progress=None) -> d
                     if not task or task["status"] not in ("pending", "claimed", "running", "waiting"):
                         room["queue"].pop(0)
                         held = True
+                if not held and not first["receipt"] and first["task_id"]:
+                    task = tx.task(first["task_id"], lock=False)
+                    if task and not origin.stopped(task) and origin.elsewhere(task, task["payload"]):
+                        first["text"] = origin.withheld()["error"]  # The connection changed while it waited.
                 if not held:
                     play = room["playing"] = room["queue"].pop(0)
         tx.put(_key(voice["room"]), room)
