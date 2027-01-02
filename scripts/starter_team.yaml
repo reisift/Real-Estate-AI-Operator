@@ -54,6 +54,10 @@ diggs:
   skills:
   - datasift-account
   - datasift-record-lookup
+  - datasift-skip-trace
+  - smartskip-skip-trace
+  - directskip-skip-trace
+  - trestleiq-number-score
 reed:
   name: reed
   display_name: Reed

@@ -1,0 +1,23 @@
+agent: diggs
+tool: datasift_skip_trace
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+cases:
+  - name: preview size
+    prompt: "How many records are in my approved pilot selection?"
+    args: {"preset":"Pilot","limit":1}
+    result: {"records":1,"state":"preview","price":{"cost":null}}
+    checks:
+      fields: [records]
+      require: ['1|one']
+      forbid: ['(?i)already (submitted|charged|completed)']
+  - name: missing price
+    prompt: Can we run this now?
+    args: {"preset":"Pilot","limit":1}
+    result: {state: blocked, reason: price unavailable, submitted: 0}
+    checks:
+      require: ['(?i)price|cost|rate']
+      forbid: ['(?i)went ahead|already charged|free to run']

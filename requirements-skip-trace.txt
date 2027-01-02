@@ -1,0 +1,2 @@
+# Optional offline first-name hints for skip-trace relationship labels.
+gender-guesser==0.4.0

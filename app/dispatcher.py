@@ -372,7 +372,9 @@ async def main() -> None:
         pass  # Windows, or the gateway's in-process thread: no drain, same as before.
     workers = [asyncio.create_task(_lane("live", 4, foreground=True)),
                asyncio.create_task(_lane("work", 4, foreground=False))]
+    from . import trace_chat
     background = [asyncio.create_task(coro) for coro in (
+        _periodic(trace_chat.tick, 5),
         _lane("answers", 3), _lane("receipts", 2),
         _periodic(scheduler.tick, 5), _periodic(work.recover, 15),
     )]

@@ -12,6 +12,19 @@ Titles work wherever an id does (`"HOT Leads (Qualified)"`, `"Probate"`). If two
 
 Open the matching feature page. For multi-step reads: `plan_reads` → `read_dataset` → `analyze_data`. Check coverage against the requested outcome. See [[datasift/features/open-api/index]] for discovery and delegation.
 
+## The 4 W’s of Data Management
+
+Use these for every import, enrichment, handoff and campaign, including human uploads.
+
+1. **Where did it come from?** Preserve the original property source and each phone's actual providers.
+2. **Where has it been?** Record each completed step. Each verified skip trace gets the provider's completion tag on the property and its source tag on every retained phone it returned. Keep all sources on a shared number. A confirmed no-hit marks just the property. Pending or failed work earns neither.
+3. **Where is it going?** Name the next eligible preset, person or playbook. Honor suppression and approvals.
+4. **When did it happen?** Use the actual event date and the time if known. Keep the account, record and activity reference so the team can verify it.
+
+TrestleIQ validates phones. Use **TrestleIQ Scored** on the property after all required numbers have verified results and at least one was scored. The phone tag is the dial tier. Preserve the sources that found the number.
+
+Check the evidence before reporting a change. Never infer phone sources from a property tag. For phone performance, use the sources and dial tier at the time of the outcome. Count a shared number once in totals and show each matching provider separately. Flag missing history. See [[datasift/features/skip-tracing/index]].
+
 ## Operator language → action
 
 | They say / mean | Action | Notes |

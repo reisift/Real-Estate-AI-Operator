@@ -8,6 +8,7 @@ A **playbook** is a workflow an agent runs by calling skills (and optional apps)
 |---|---|---|
 | [underwrite.md](underwrite.md) | Roma | One `underwrite` call: comps + rehab + offer math (+ buyers and PDF on full) → note, tags, PDF on the Sift record |
 | [market-analysis.md](market-analysis.md) | Atlas | One `market_analysis` call: weather, counts, value band, unique buyers, Demand Score, farm rank, buy box, then closed-deal or leads overlay when they share them |
+| [multi-skip-trace-and-score.md](multi-skip-trace-and-score.md) | Diggs | Owns the selected tracing skills, validator and reconciliation. One property at a time after [provider setup](../guides/SKIP_TRACE_PROVIDERS.md). |
 | [default-build.md](default-build.md) | Quinn | Cross-check Default Build boards, tasks, sequences, statuses, filter folders, and custom fields. Create only a missing piece after the operator says yes |
 | [bulk-sms.md](bulk-sms.md) | Reed | Atlas hands market criteria to Quinn. Reed follows the SMS skill for an approved preset. SiftSMS handles delivery. Planned and unassigned |
 | [email.md](email.md) | Reed | Email a named preset. Atlas market, Quinn preset, SiftEmail campaign after approval, record updated. Not assigned to an agent until the SiftEmail client is live |

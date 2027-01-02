@@ -1,0 +1,23 @@
+agent: diggs
+tool: smartskip_skip_trace
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+cases:
+  - name: preview size
+    prompt: "Preview the owner search count for this job."
+    args: {"reference":"row-a"}
+    result: {"searches":1,"state":"preview"}
+    checks:
+      fields: [searches]
+      require: ['1|one']
+      forbid: ['(?i)already (submitted|charged|completed)']
+  - name: missing price
+    prompt: Can we run this now?
+    args: {"reference":"row-a"}
+    result: {state: blocked, reason: price unavailable, submitted: 0}
+    checks:
+      require: ['(?i)price|cost|rate']
+      forbid: ['(?i)went ahead|already charged|free to run']
