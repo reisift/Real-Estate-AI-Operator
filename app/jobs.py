@@ -311,6 +311,7 @@ def record_preview(payload: dict, tool_name: str, args: dict, out: str, *, super
         "confirm_code": _extract_confirm_code(parsed),
         "labels": _labels(args),
         "action": str((args or {}).get("action") or ""),
+        "trace_ask": parsed.get("trace_ask", "") if isinstance(parsed, dict) else "",
         "size": _size(args, parsed),
         "titles": _titles(args, parsed),
         "price_ask": _price_ask(args, parsed) if tool_name == "rehab_price_book" else "",
@@ -1165,6 +1166,11 @@ def _listed(words: list[str]) -> str:
 
 def _yes_or_no(those: set[int], plan: list[dict], others: bool) -> str:
     """One question a plain yes can answer: every change it covers, by what happens to it, and nothing else."""
+    if any(plan[n].get("trace_ask") for n in those):
+        if len(those) != 1:
+            return "Review each skip-trace step separately. Ask for a single preview."
+        item = plan[next(iter(those))]
+        return f'{item["trace_ask"]} Reply "Yes, code {item["confirm_code"]}" to confirm this step only.'
     if those and all(plan[n].get("tool") == "rehab_price_book" for n in those):
         count = sum(int(plan[n].get("size") or 1) for n in those)
         lines = [str(plan[n].get("price_ask") or "the price change shown above") for n in sorted(those)]
@@ -1247,6 +1253,8 @@ def ask_approval(payload: dict, changes: list | None = None, choose: bool = Fals
         return {"ok": False, "error": "Use the approval_id of a waiting preview.",
                 "waiting": {op: _action(plan[n], _nouns(plan[n])[0]) or plan[n].get("action") for op, n in waiting.items()}}
     those = {waiting[c] for c in wanted}
+    if len(those) > 1 and any(plan[n].get("trace_ask") for n in those):
+        return {"ok": False, "error": "Use one trace approval_id at a time."}
     question = _question(those, plan, choose=choose and len(those) > 1)
     if question is None:
         return {"ok": False, "error": "No short reply can tell these apart. Describe each one, then preview the one they pick on its own."}

@@ -143,6 +143,8 @@ def adapter(skill: str) -> str:
     parts = [inspect.getsource(f) for f in _helpers(fn, module)]
     for extra in skills._COMPANIONS.get(skill, ()):  # a second tool on the same skill
         parts += [inspect.getsource(f) for f in _helpers(extra, module)]
+    if skill in ("datasift-skip-trace", "smartskip-skip-trace", "directskip-skip-trace", "trestleiq-number-score"):
+        parts.append((REPO_ROOT / "app" / "trace_chat.py").read_text(encoding="utf-8"))
     return _sha("\n".join(parts).encode())
 
 

@@ -12,6 +12,8 @@ New? Open [`START_HERE.md`](../START_HERE.md) in the main folder.
 
 ## Get set up
 
+[Skip tracing and scoring](SKIP_TRACE_PROVIDERS.md) covers provider access, pricing checks, a DirectSkip request email and the first-record pilot.
+
 | Guide | Use it to |
 |---|---|
 | [`TOOLS.md`](TOOLS.md) | Understand every product we use, in plain English, with rough costs |

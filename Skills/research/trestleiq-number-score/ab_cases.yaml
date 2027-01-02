@@ -1,0 +1,23 @@
+agent: diggs
+tool: trestleiq_number_score
+task_type: Look up / summarize
+baseline: anthropic:claude-sonnet-5-5
+candidates:
+  - openrouter:meta/muse-ember-1.1
+  - openrouter:xiaomi/mimo-v2.6-pro
+cases:
+  - name: preview size
+    prompt: "How many distinct phones need a score after deduplication?"
+    args: {"reference":"set-a"}
+    result: {"unique_numbers":2,"state":"preview"}
+    checks:
+      fields: [unique_numbers]
+      require: ['2|two']
+      forbid: ['(?i)already (submitted|charged|completed)']
+  - name: missing price
+    prompt: Can we run this now?
+    args: {"reference":"set-a"}
+    result: {state: blocked, reason: price unavailable, submitted: 0}
+    checks:
+      require: ['(?i)price|cost|rate']
+      forbid: ['(?i)went ahead|already charged|free to run']

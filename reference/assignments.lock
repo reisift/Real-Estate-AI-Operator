@@ -209,6 +209,66 @@
   },
   "revision": "0b954c91542d94a9"
  },
+ "diggs/datasift-skip-trace": {
+  "parts": {
+   "adapter": "ed19b39ca3db23af",
+   "client:datasift_account": "f67ad1a8a389280f",
+   "client:datasift_auth": "90e99f019b4169e9",
+   "client:owner_current": "eb69b58c96a868bb",
+   "client:throttle": "9dc1fc44eb1a0c9c",
+   "client:trace_preset": "a71b19805da98b98",
+   "client:trace_tags": "c9da89c3ed7e615a",
+   "installed": "03f3c8717c79a1a6",
+   "settings": "e8bed0180a90c688"
+  },
+  "revision": "3c47a7e3329cd5c4"
+ },
+ "diggs/directskip-skip-trace": {
+  "parts": {
+   "adapter": "f74219e0bd0b3903",
+   "client:datasift_account": "f67ad1a8a389280f",
+   "client:datasift_auth": "90e99f019b4169e9",
+   "client:directskip": "ac28eb5f74fa4c5e",
+   "client:owner_current": "eb69b58c96a868bb",
+   "client:skip_provider": "0fb5e7f4f89882b9",
+   "client:throttle": "9dc1fc44eb1a0c9c",
+   "client:trace_family": "e111ba670342b7bb",
+   "client:trace_preset": "a71b19805da98b98",
+   "client:trace_tags": "c9da89c3ed7e615a",
+   "client:trestle_iq": "62661ba552a270c1",
+   "installed": "94575f7dec0813e4",
+   "settings": "e8bed0180a90c688"
+  },
+  "revision": "87d27ee34ec5a525"
+ },
+ "diggs/smartskip-skip-trace": {
+  "parts": {
+   "adapter": "97357556dcc66f31",
+   "client:datasift_account": "f67ad1a8a389280f",
+   "client:datasift_auth": "90e99f019b4169e9",
+   "client:owner_current": "eb69b58c96a868bb",
+   "client:skip_provider": "0fb5e7f4f89882b9",
+   "client:smartskip": "e885a42b8ad77e56",
+   "client:throttle": "9dc1fc44eb1a0c9c",
+   "client:trace_family": "e111ba670342b7bb",
+   "client:trace_preset": "a71b19805da98b98",
+   "client:trace_tags": "c9da89c3ed7e615a",
+   "client:trestle_iq": "62661ba552a270c1",
+   "installed": "663ef2e406aeb140",
+   "settings": "e8bed0180a90c688"
+  },
+  "revision": "663fde6dd21267b8"
+ },
+ "diggs/trestleiq-number-score": {
+  "parts": {
+   "adapter": "3cf9fa18ed4135f4",
+   "client:skip_provider": "0fb5e7f4f89882b9",
+   "client:trestle_iq": "62661ba552a270c1",
+   "installed": "ca8e71c7188f6f46",
+   "settings": "e8bed0180a90c688"
+  },
+  "revision": "f107aedfd0907130"
+ },
  "quinn/account-lists": {
   "parts": {
    "adapter": "fec3321cd8caccd3",

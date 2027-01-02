@@ -728,6 +728,13 @@ def _permission(tool, args, payload, heard, prior, *, managed=False):
     if (not offline and not lookups.allows(tool.name, tool.skill, args) and _guidance(payload, heard)
             and not (tool.name == "datasift_account" and args.get("action") in objectives.DISCOVERY)):
         return _GUIDANCE
+    from . import trace_chat
+    if tool.skill in trace_chat.SKILLS:
+        if managed or narrowed or offline or _not_operator(payload) or payload.get("voice"):
+            return "Use a direct written request from an authorized operator for skip tracing."
+        if (payload.get("standing") or payload.get("held") or asks.holds_spending(heard)
+                or (args.get("commit") and asks.posting(heard)) or usage.moved(payload)) and args.get("action") != "status":
+            return "An active restriction or connection change holds this trace. Nothing was submitted."
     if tool.name in batch.TOOL_NAMES:
         if managed or _not_operator(payload):
             return "Only the operator can size or start a long job, in their own words."
@@ -1012,7 +1019,8 @@ def _operator_reply(agent: Agent, payload: dict, skill_models: list[str] | None 
     elif payload.get("feedback_only"):
         tools = [brain.update_tool(agent.name)]
     elif not analysis:
-        installed = skills.tools_for(agent)
+        from . import trace_chat
+        installed = trace_chat.bind(skills.tools_for(agent), payload)
         if assignment.private:
             description = ("Unmetered account reads only. Use help for arguments or api-search for the catalog. "
                            "Allowed actions: " + ", ".join(sorted(jobs._READS)))

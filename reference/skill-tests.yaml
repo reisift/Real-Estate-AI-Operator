@@ -23,6 +23,10 @@ unique-buyers: [test_playbooks.BuyerRanking, test_usage_policy, test_limits]
 value-band: [test_usage_policy, test_limits.ChildSteps]
 
 # Diggs
+datasift-skip-trace: [test_trace_chat.Tracing]
+smartskip-skip-trace: [test_trace_chat.Tracing]
+directskip-skip-trace: [test_trace_chat.Tracing]
+trestleiq-number-score: [test_trace_chat.Tracing]
 datasift-record-lookup: [test_property_resolver]
 
 # Roma

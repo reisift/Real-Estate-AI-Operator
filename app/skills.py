@@ -1753,7 +1753,49 @@ def _underwrite(agent: Agent) -> Tool:
     )
 
 
+def _trace_tool(agent: Agent, skill: str) -> Tool:
+    from . import trace_chat
+    name = skill.replace("-", "_")
+    schema = {
+        "name": name,
+        "description": (
+            "Direct text operator only. One eligible property in a named Records preset. "
+            "Run previews this provider, status checks saved progress, save previews CRM changes. "
+            "For multiple providers, wait for all selected results before a single combined save. "
+            "Call ask_approval after each preview. Only repeat with commit true and the operator's "
+            "confirmation code on a later turn. Never pass contact data or prices."
+        ),
+        "input_schema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["run", "status", "save"]},
+            "preset": {"type": "string", "description": "Exact Records preset name or UUID, same on every step"},
+            "property_id": {"type": "string", "description": "Exact selected property UUID if the preset has multiple rows"},
+            "commit": {"type": "boolean"}, "confirm": {"type": "string"},
+        }, "required": ["action", "preset"], "additionalProperties": False},
+    }
+    return Tool(name=name, skill=skill, schema=schema, run=lambda args: trace_chat.invoke(agent, skill, args))
+
+
+def _datasift_skip_trace(agent: Agent) -> Tool:
+    return _trace_tool(agent, "datasift-skip-trace")
+
+
+def _smartskip_skip_trace(agent: Agent) -> Tool:
+    return _trace_tool(agent, "smartskip-skip-trace")
+
+
+def _directskip_skip_trace(agent: Agent) -> Tool:
+    return _trace_tool(agent, "directskip-skip-trace")
+
+
+def _trestleiq_number_score(agent: Agent) -> Tool:
+    return _trace_tool(agent, "trestleiq-number-score")
+
+
 _ADAPTERS: dict[str, Callable[[Agent], Tool]] = {
+    "datasift-skip-trace": _datasift_skip_trace,
+    "smartskip-skip-trace": _smartskip_skip_trace,
+    "directskip-skip-trace": _directskip_skip_trace,
+    "trestleiq-number-score": _trestleiq_number_score,
     "doors-to-deal": _doors_to_deal,
     "market-weather": _market_weather,
     "property-counts": _property_counts,

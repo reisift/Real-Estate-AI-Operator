@@ -1314,6 +1314,7 @@ def check_replays() -> None:
         "test_throttle",
         "test_batch",
         "test_playbooks",
+        "test_multi_skip", "test_trace_chat",
     ]
     # Linux CI can run the real kernel timeout as well as the restart simulations.
     if os.name == "posix":

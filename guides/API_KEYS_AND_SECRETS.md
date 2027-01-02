@@ -55,9 +55,13 @@ python scripts/catalog_doctor.py
 
 Never send email without a human OK. One message, from their mailbox. Not a campaign product.
 
+Only older catalog scripts use SMARTSKIP_EMAIL and SMARTSKIP_PASSWORD. Diggs uses the SmartSkip API key.
+
+For [Multi Skip Trace and Score](SKIP_TRACE_PROVIDERS.md), configure SKIP_TRACE_OPERATORS and only the services you use. The rates are operator-supplied estimates in USD. Set SMARTSKIP_USD_PER_SEARCH, DIRECTSKIP_USD_PER_SEARCH or TRESTLE_USD_PER_PHONE with the corresponding key. Leave them blank to keep those paid steps off.
+
 Phone scores use one key: `TRESTLE_API_KEY`. There is no separate free Trestle key.
 
-Optional vendor keys (only when a skill you install asks for them — property facts come from DataSift, not a second address vendor): `OPENWEBNINJA_API_KEY`, `TRESTLE_API_KEY`, `SMARTSKIP_EMAIL`, `SMARTSKIP_PASSWORD`, `TRACERFY_API_KEY`, `ENFORMION_AP_NAME`, `ENFORMION_AP_PASSWORD`, `SERPAPI_KEY`, `SERPER_API_KEY`.
+Optional vendor keys (only when a skill you install asks for them — property facts come from DataSift, not a second address vendor): `OPENWEBNINJA_API_KEY`, `TRESTLE_API_KEY`, `SMARTSKIP_KEY`, `DIRECTSKIP_API_KEY`, `TRACERFY_API_KEY`, `ENFORMION_AP_NAME`, `ENFORMION_AP_PASSWORD`, `SERPAPI_KEY`, `SERPER_API_KEY`.
 
 ## Apps (optional, not wired)
 

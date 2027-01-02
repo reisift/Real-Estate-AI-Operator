@@ -6,6 +6,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements*.txt constraints.txt ./
 RUN pip install --no-cache-dir -r requirements-cloud.txt
+RUN pip install --no-cache-dir -r requirements-skip-trace.txt
 # Voice is optional. If it can't install, text chat still deploys and the bots say voice is off.
 RUN pip install --no-cache-dir -r requirements-voice.txt \
     || echo "WARNING: the voice add-on didn't install. Text chat works; Discord voice is off."
